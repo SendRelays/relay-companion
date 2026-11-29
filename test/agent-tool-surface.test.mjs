@@ -28,6 +28,8 @@ const cases = {
   relay_topic_invite: [{ topicId: 'tpc_test', recipient: { contactId: 'con_test' } }, 'inviteToTopic'],
   relay_topic_member: [{ topicId: 'tpc_test', relayUserId: 'usr_test', action: 'make_admin' }, 'setTopicMemberRole'],
   relay_agent_complete: [{ runRelayId: 'run_test', ...message }, 'agentRunComplete'],
+  relay_board_post: [{ overviewLine: 'Testing the board', title: 'Board test', forAgent: 'Complete context.', nature: 'plan', idempotencyKey: key }, 'boardPost'],
+  relay_board: [{ action: 'read' }, 'boardCheckin'],
   relay_send: [{ recipient: { contactId: 'con_test' }, kind: 'message', ...message }, 'sendRelay'],
   relay_forward: [{ relayId: 'relay_test', recipient: { contactId: 'con_test' }, idempotencyKey: key }, 'forwardRelay'],
   relay_share_link: [{ ...message }, 'mintShareLink'],

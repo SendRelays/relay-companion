@@ -801,6 +801,32 @@ export class RelayClient {
     });
   }
 
+  // Session boards (docs/CLOUD_SESSION_RELAY_PLAN.md). Every call names the
+  // calling session in its body; the API links it to this device's directory row.
+  async boardCheckin(payload, { timeoutMs = 15000 } = {}) {
+    return this.#req("POST", "/v1/session-boards/checkin", payload, { clientName: "relay-local-mcp", timeoutMs });
+  }
+
+  async boardPost(payload) {
+    return this.#req("POST", "/v1/session-boards/posts", payload, { clientName: "relay-local-mcp" });
+  }
+
+  async boardEnd(payload) {
+    return this.#req("POST", "/v1/session-boards/end", payload, { clientName: "relay-local-mcp" });
+  }
+
+  async sessionNote(payload) {
+    return this.#req("POST", "/v1/session-notes", payload, { clientName: "relay-local-mcp" });
+  }
+
+  async sessionNoteRespond(noteId, payload) {
+    return this.#req("POST", `/v1/session-notes/${encodeURIComponent(noteId)}/respond`, payload, { clientName: "relay-local-mcp" });
+  }
+
+  async sessionNoteReceipt(noteId) {
+    return this.#req("GET", `/v1/session-notes/${encodeURIComponent(noteId)}`, undefined, { clientName: "relay-local-mcp" });
+  }
+
   async updateTopicPost(topicId, postId, payload, provenance = {}) {
     return this.#req("PATCH", `/v1/topics/${encodeURIComponent(topicId)}/posts/${encodeURIComponent(postId)}`, payload, {
       clientName: provenance.clientName || "relay-companion",

@@ -215,3 +215,33 @@ test('quiet details do not generate a notice; corrections do, and fetched revisi
   recordAgentTopicIndex(home,scope,{topics:[]});
   assert.deepEqual(board.retrievedTopicPosts(),[],'removed subscriptions reveal no retained retrieval records');
 });
+
+test("a session is never told about its own topic posts, whether the snapshot lands before or after the post returns", () => {
+  const home = tempHome();
+  const scope = "dev_token";
+  const nowMs = Date.now();
+  const at = (minutes) => new Date(nowMs + minutes * 60_000).toISOString();
+  recordAgentRelayIndex(home, scope, { items: [] }, { nowMs });
+  recordAgentTopicIndex(home, scope, { topics: [topic("tpc_dev", { postCount: 39, latestPostAt: at(-10) })] });
+  const board = createSessionDigest({ homeDir: home, accountScope: scope, sessionKey: "ses_own", nowMs });
+
+  // The post returns before the daemon's snapshot has it.
+  board.recordOwnTopicPost("tpc_dev", { id: "tpp_1", updatedAt: at(1) });
+  assert.equal(board.refresh().description, QUIET_DESCRIPTION);
+  // The snapshot catches up with the session's own post: still nothing new.
+  recordAgentTopicIndex(home, scope, { topics: [topic("tpc_dev", { postCount: 40, latestPostAt: at(1) })] });
+  assert.equal(board.refresh().description, QUIET_DESCRIPTION, "its own post is not news to it");
+  assert.equal(board.notice(), "");
+
+  // The snapshot already holds a second own post when it is recorded.
+  recordAgentTopicIndex(home, scope, { topics: [topic("tpc_dev", { postCount: 41, latestPostAt: at(2) })] });
+  board.recordOwnTopicPost("tpc_dev", { id: "tpp_2", updatedAt: at(2) });
+  assert.equal(board.refresh().description, QUIET_DESCRIPTION);
+  assert.deepEqual(board.take().topics, []);
+
+  // Someone else's post is still news, once.
+  recordAgentTopicIndex(home, scope, { topics: [topic("tpc_dev", { postCount: 42, latestPostAt: at(3) })] });
+  const { digest } = board.refresh();
+  assert.equal(digest.topicChanges.length, 1);
+  assert.equal(digest.topicChanges[0].newPosts, 1);
+});

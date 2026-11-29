@@ -18,6 +18,7 @@ const SEND_GATE = "Only send a Relay to a person or channel when the user asks."
 
 const EXPECTED_TOOLS = [
   "relay_topic_context", "relay_topic_threads", "relay_topic_edit",
+  "relay_board_post", "relay_board",
   "relay_ai_sessions",
   "relay_ai_session",
   "relay_agent_progress",

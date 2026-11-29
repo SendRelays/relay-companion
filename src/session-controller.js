@@ -1,3 +1,4 @@
+import { sessionCheckout } from "./session-workspace.js";
 import { randomUUID, createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { commandExists } from "./command-path.js";
@@ -1013,6 +1014,36 @@ export function recordPublishedObservations(ledger, { rows, full }, published, n
   return { ...published, sessions: [...ledger.sessions.values()] };
 }
 
+// Session boards key on a session's repository and show its branch and
+// worktree. Only live sessions are read, at most a few dozen folders, and each
+// folder's checkout is cached for minutes (session-workspace.js), so a large
+// directory of old sessions costs no git calls.
+const CHECKOUT_STATES = new Set(["active", "needs_input", "idle"]);
+const CHECKOUT_FOLDER_LIMIT = 40;
+export async function withCheckouts(observations, { checkout = sessionCheckout } = {}) {
+  const folders = [];
+  for (const row of observations) {
+    if (!row?.cwd || !CHECKOUT_STATES.has(row.state) || folders.includes(row.cwd)) continue;
+    if (folders.length >= CHECKOUT_FOLDER_LIMIT) break;
+    folders.push(row.cwd);
+  }
+  if (!folders.length) return observations;
+  const found = new Map();
+  await Promise.all(folders.map(async (folder) => {
+    try { found.set(folder, await checkout(folder)); } catch {}
+  }));
+  return observations.map((row) => {
+    const value = found.get(row.cwd);
+    if (!value || !CHECKOUT_STATES.has(row.state)) return row;
+    return {
+      ...row,
+      ...(value.repo ? { repo: value.repo } : {}),
+      ...(value.branch ? { branch: value.branch } : {}),
+      ...(value.worktree ? { worktree: value.worktree } : {}),
+    };
+  });
+}
+
 export async function runSessionDirectoryOnce({
   client,
   log = () => {},
@@ -1062,7 +1093,7 @@ export async function runSessionDirectoryOnce({
   };
   for (const operation of urgent) await claim(operation);
 
-  const observations = tasksOnly ? [] : await discover();
+  const observations = tasksOnly ? [] : await withCheckouts(await discover());
   const batch = selectObservationsToPublish(publishLedger, observations, now());
   // A failed upload leaves the ledger untouched, so the next tick resends the
   // same rows (or the whole inventory) rather than trusting a publish that

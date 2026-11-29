@@ -98,6 +98,9 @@ function productFeatures(options = {}) {
     // relay_ai_sessions / relay_ai_session and the daemon's session controller
     // (the observations upload + remote session operations they run on).
     aiSessions: developer,
+    // Session boards and the direct lane between a person's own sessions
+    // (docs/CLOUD_SESSION_RELAY_PLAN.md): a Dev feature first (Shane, 2026-11-29).
+    sessionBoards: developer,
     // relay_connector_* — the server-side Composio gateway.
     connectors: developer,
     // Editing or deleting a message you sent is ordinary messaging, on every

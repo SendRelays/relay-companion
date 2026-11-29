@@ -13,7 +13,7 @@ const ORDINARY_USER = { id: "usr_test", accountKind: "human", isDeveloper: false
 const DEVELOPER_SURFACES = {
   developerAccount: true, taskExecution: true,
   topics: true, peopleMentions: true, agentMentions: true,
-  relayWork: true, aiSessions: true, connectors: true, messageMutations: true,
+  relayWork: true, aiSessions: true, sessionBoards: true, connectors: true, messageMutations: true,
 };
 // Editing and deleting one's own sent messages ship to every account on every
 // channel (David, 2026-09-17), so the flag reads true on both rows.
@@ -22,7 +22,7 @@ const DEVELOPER_SURFACES = {
 const ORDINARY_SURFACES = {
   developerAccount: false, taskExecution: false,
   topics: false, peopleMentions: true, agentMentions: false,
-  relayWork: false, aiSessions: false, connectors: false, messageMutations: true,
+  relayWork: false, aiSessions: false, sessionBoards: false, connectors: false, messageMutations: true,
 };
 // The developer-account tier (Shane and David, 2026-09-21): on staging and
 // production a developer keeps the ordinary product surface except for the
@@ -114,7 +114,7 @@ test("developer status brings the complete Task substrate on dev but never Cowor
       topics: features.topics, peopleMentions: features.peopleMentions, agentMentions: features.agentMentions,
       developerAccount: features.developerAccount, taskExecution: features.taskExecution,
       relayWork: features.relayWork,
-      aiSessions: features.aiSessions, connectors: features.connectors, messageMutations: features.messageMutations,
+      aiSessions: features.aiSessions, sessionBoards: features.sessionBoards, connectors: features.connectors, messageMutations: features.messageMutations,
     },
     DEVELOPER_SURFACES,
   );
@@ -131,7 +131,7 @@ test("an explicit production environment wins over a local API URL, so the clone
       topics: clone.topics, peopleMentions: clone.peopleMentions, agentMentions: clone.agentMentions,
       developerAccount: clone.developerAccount, taskExecution: clone.taskExecution,
       relayWork: clone.relayWork,
-      aiSessions: clone.aiSessions, connectors: clone.connectors, messageMutations: clone.messageMutations,
+      aiSessions: clone.aiSessions, sessionBoards: clone.sessionBoards, connectors: clone.connectors, messageMutations: clone.messageMutations,
     },
     ORDINARY_SURFACES,
   );
@@ -186,8 +186,10 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   assert.deepEqual(toolsForAccount(productionDeveloper).map((tool) => tool.name), ordinary);
   // The complete catalog requires the role and the dev channel together.
   const developer = productFeatures({ env: { RELAY_UPDATE_CHANNEL: "dev" }, user: DEVELOPER });
-  assert.equal(toolsForAccount(developer).length, 51);
-  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 55);
+  // relay_board_post and relay_board joined the developer row on 2026-11-29.
+  assert.equal(toolsForAccount(developer).length, 53);
+  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 57);
+  assert.ok(!ordinary.includes("relay_board") && toolsForAccount(developer).some((tool) => tool.name === "relay_board"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_task_unclaim"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_message_edit"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_message_delete"));

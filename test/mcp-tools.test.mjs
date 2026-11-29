@@ -1643,7 +1643,8 @@ test("obsolete coordination protocol is absent and rejected before any API call"
   // and sends the read receipt — without it the sender sees "delivered"
   // forever). relay_acknowledge stays retired.
   // The four first-run onboarding tools joined on 2026-10-10.
-  assert.equal(TOOLS.length, 55, "the full model catalog contains only current product tools");
+  // The two session board tools joined on 2026-11-29.
+  assert.equal(TOOLS.length, 57, "the full model catalog contains only current product tools");
 
   const client = new Proxy({}, {
     get() { throw new Error("removed tool must not touch the API client"); },

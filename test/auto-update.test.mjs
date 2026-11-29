@@ -36,7 +36,10 @@ const {
   recordUpdateFailure,
   updateRetryCooldownMs,
 } = await import("../src/auto-update.js");
-const createAutoUpdater = options => createAutoUpdaterImpl({ releasePolicy: { failure() {}, decision() { return { blocked: false }; } }, ...options });
+// No Relay calls are running unless a test says so. The default reads the real
+// ~/.relay call markers, which other test files running in parallel create, so
+// on a busy runner an update read as "waiting for calls" (CI, 2026-11-28).
+const createAutoUpdater = options => createAutoUpdaterImpl({ releasePolicy: { failure() {}, decision() { return { blocked: false }; } }, runningCalls: () => [], ...options });
 const autoUpdateModule = await import("../src/auto-update.js");
 const { recoveryPolicy } = await import("../bootstrap/recovery-policy.cjs");
 const { startAutoUpdateLoop } = await import("../src/task-daemon.js");

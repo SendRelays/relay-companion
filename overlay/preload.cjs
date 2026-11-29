@@ -76,6 +76,14 @@ contextBridge.exposeInMainWorld("relay", {
   topicPostCreate: (id, input = {}) => ipcRenderer.invoke("relay:topicPostCreate", String(id || ""), input || {}),
   topicPostReply: (id, postId, input = {}) => ipcRenderer.invoke("relay:topicPostReply", String(id || ""), String(postId || ""), input || {}),
   topicPostDelete: (id, postId) => ipcRenderer.invoke("relay:topicPostDelete", String(id || ""), String(postId || "")),
+  // Sessions: the person's own AI sessions on their boards. Reads poll while
+  // the tab is open; the four writes are the person's own acts.
+  sessionsOverview: (timeZone) => ipcRenderer.invoke("relay:sessionsOverview", String(timeZone || "")),
+  sessionsBoard: (boardId) => ipcRenderer.invoke("relay:sessionsBoard", String(boardId || "")),
+  sessionsBoardUpdate: (boardId, input = {}) => ipcRenderer.invoke("relay:sessionsBoardUpdate", String(boardId || ""), input || {}),
+  sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || "")),
+  sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {}),
+  sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {}),
   requestReviewSafety: (id) => ipcRenderer.invoke("relay:requestReviewSafety", String(id || "")),
   requestCompletionSend: (id) => ipcRenderer.invoke("relay:requestCompletionSend", String(id || "")),
   // The hand-off: Send/Start opens a real session in the desktop app and

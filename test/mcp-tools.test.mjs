@@ -1756,7 +1756,9 @@ test("the send path is annotated anthropic/alwaysLoad so no serving mode defers 
   for (const developer of [true, false]) {
     const tools = toolsForAccount({ requests: developer, aiSessions: developer, connectors: developer });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    const expectedAlwaysOn = new Set([...alwaysOn, ...(developer ? ["relay_task_start", "relay_task_complete", "relay_task_unclaim"] : [])]);
+    // The session board tools load up front too (2026-11-29): their routine is
+    // in their descriptions, which a deferred tool never shows the model.
+    const expectedAlwaysOn = new Set([...alwaysOn, ...(developer ? ["relay_task_start", "relay_task_complete", "relay_task_unclaim", "relay_board_post", "relay_board"] : [])]);
     for (const name of expectedAlwaysOn) {
       assert.equal(
         byName.get(name)?._meta?.["anthropic/alwaysLoad"],

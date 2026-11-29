@@ -10475,6 +10475,43 @@ ipcMain.handle("relay:topicPostReply", async (_e, id, postId, input) => {
   return result;
 });
 
+// Sessions (Sessions tab): the person's own AI sessions on their boards
+// (docs/CLOUD_SESSION_RELAY_PLAN.md, section 11). Thin proxies over the API
+// behind the sessionBoards row. The four writes name this app relay-app in
+// the client; the API accepts a person's act from this device only then.
+// Failures carry the server's code (person_required, developer_account_required,
+// not_found) so the renderer can say what happened.
+const sessionBoardCall = async (fn) => {
+  if (currentProductFeatures().sessionBoards !== true) {
+    return { ok: false, error: "Sessions are available only to Relay developer accounts on dev.", code: "developer_account_required" };
+  }
+  try {
+    const client = await relayClient();
+    return { ok: true, result: await fn(client) };
+  } catch (error) {
+    const code = error && error.body && typeof error.body.error === "string" ? error.body.error : "";
+    return { ok: false, error: error && error.message ? error.message : String(error), code, status: Number(error && error.status) || 0 };
+  }
+};
+ipcMain.handle("relay:sessionsOverview", (_e, timeZone) => sessionBoardCall((c) => c.sessionOverview({ timeZone: String(timeZone || "").slice(0, 64) })));
+ipcMain.handle("relay:sessionsBoard", (_e, boardId) => sessionBoardCall((c) => c.sessionBoard(String(boardId || ""))));
+ipcMain.handle("relay:sessionsBoardUpdate", (_e, boardId, input) => sessionBoardCall((c) => c.updateSessionBoard(String(boardId || ""), {
+  ...(typeof input?.name === "string" ? { name: input.name.trim().slice(0, 120) } : {}),
+  ...(typeof input?.endeavour === "string" ? { endeavour: input.endeavour.trim().slice(0, 120) } : {}),
+})));
+ipcMain.handle("relay:sessionsIntentOverride", (_e, intentId) => sessionBoardCall((c) => c.overrideSessionIntent(String(intentId || ""))));
+ipcMain.handle("relay:sessionsMemberUpdate", (_e, memberId, input) => sessionBoardCall((c) => c.updateSessionMember(String(memberId || ""), {
+  ...(input?.end === true ? { end: true } : {}),
+  ...(input?.clearQuestion === true ? { clearQuestion: true } : {}),
+})));
+// The person's words to one of their sessions. One key per draft, minted in
+// the renderer, so a retry of the same words converges on one note.
+ipcMain.handle("relay:sessionsPersonNote", (_e, input) => sessionBoardCall((c) => c.personSessionNote({
+  toMemberId: String(input?.toMemberId || ""),
+  message: String(input?.message || ""),
+  idempotencyKey: String(input?.idempotencyKey || `pill_session_note_${randomUUID()}`).slice(0, 200),
+})));
+
 // Settings tab: account card + the sign-out / switch-account lifecycle.
 ipcMain.handle("relay:accountInfo", () => accountInfo());
 // An email sign-up has no name, and the first Relay link needs one: the pill

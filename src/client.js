@@ -827,6 +827,36 @@ export class RelayClient {
     return this.#req("GET", `/v1/session-notes/${encodeURIComponent(noteId)}`, undefined, { clientName: "relay-local-mcp" });
   }
 
+  // The person's side of session boards, for the Relay app's Sessions tab.
+  // Reads are open to any of the person's clients. The four writes are the
+  // person's own acts (plan, section 5): the API accepts them from this
+  // device only when the caller names itself relay-app, which the MCP server
+  // and the daemon never do.
+  async sessionOverview({ timeZone = "" } = {}) {
+    const tz = String(timeZone || "").trim();
+    return this.#req("GET", `/v1/session-overview${tz ? `?tz=${encodeURIComponent(tz)}` : ""}`);
+  }
+
+  async sessionBoard(boardId) {
+    return this.#req("GET", `/v1/session-boards/${encodeURIComponent(boardId)}`);
+  }
+
+  async updateSessionBoard(boardId, payload) {
+    return this.#req("PATCH", `/v1/session-boards/${encodeURIComponent(boardId)}`, payload, { clientName: "relay-app" });
+  }
+
+  async overrideSessionIntent(intentId) {
+    return this.#req("POST", `/v1/session-boards/intents/${encodeURIComponent(intentId)}/override`, {}, { clientName: "relay-app" });
+  }
+
+  async updateSessionMember(memberId, payload) {
+    return this.#req("PATCH", `/v1/session-boards/members/${encodeURIComponent(memberId)}`, payload, { clientName: "relay-app" });
+  }
+
+  async personSessionNote(payload) {
+    return this.#req("POST", "/v1/session-notes/person", payload, { clientName: "relay-app" });
+  }
+
   async updateTopicPost(topicId, postId, payload, provenance = {}) {
     return this.#req("PATCH", `/v1/topics/${encodeURIComponent(topicId)}/posts/${encodeURIComponent(postId)}`, payload, {
       clientName: provenance.clientName || "relay-companion",

@@ -437,11 +437,11 @@ test("ordinary Relay MCP directs Claude and Codex to the membership-scoped Granu
   assert.equal(send.inputSchema.properties.threadTitle, undefined);
   // Full composition guidance is versioned in the managed skill; essential
   // permissions, intent and retry rules must survive when it is not loaded.
-  assert.match(humanDescription, /installed Relay skill/);
+  assert.match(humanDescription, /relay_guide's writing guide/);
   assert.match(humanDescription, /complete, non-empty forAgent/);
   assert.match(humanDescription, /preserve the human's intent and invent no asks or commitments/);
   assert.match(send.inputSchema.properties.idempotencyKey.description, /Reuse the exact approved payload and key on retries, including a change of transport/);
-  assert.match(humanFieldDescription, /Writing a Relay/);
+  assert.match(humanFieldDescription, /relay_guide's writing guide/);
   assert.match(humanFieldDescription, /sender's intent and voice/);
   assert.match(humanFieldDescription, /someone arriving fresh/);
   assert.match(humanFieldDescription, /120 words/);
@@ -476,7 +476,11 @@ test("ordinary accounts list only messaging tools and reject developer operation
     new Set(toolsForAccount({ ...ordinaryFeatures, orgAdmin: true }).map((tool) => tool.name)),
     ORDINARY_RELAY_TOOL_NAMES,
   );
-  assert.deepEqual(toolsForAccount({ requests: true, aiSessions: true, connectors: true, orgAdmin: true }), TOOLS);
+  // relay_guide leads the catalogue; every other tool is TOOLS with the receipt argument added.
+  const fullCatalog = toolsForAccount({ requests: true, aiSessions: true, connectors: true, orgAdmin: true });
+  assert.equal(fullCatalog[0].name, "relay_guide");
+  assert.deepEqual(fullCatalog.slice(1).map((tool) => tool.name), TOOLS.map((tool) => tool.name));
+  assert.ok(fullCatalog.slice(1).every((tool) => tool.inputSchema.properties.guideReceipt));
   assert.ok(toolsForAccount({ requests: true, aiSessions: true, connectors: true }).every((tool) => !ORG_ADMIN_TOOL_NAMES.has(tool.name)));
 
   const calls = [];

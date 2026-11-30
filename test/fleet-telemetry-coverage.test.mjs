@@ -280,7 +280,9 @@ test("every Companion state file is reported or deliberately left out", () => {
   for (const name of PROBLEM_STATE_FILES) assert.ok(named.has(name), `${name} is still written somewhere`);
 });
 
-test("a rollback kept because the restored release was serving is reported, with the runtime still active", () => {
+// The layout is built for darwin from os.tmpdir(), which on Windows is a drive
+// path that posix joins treat as relative; CI runs this on Linux.
+test("a rollback kept because the restored release was serving is reported, with the runtime still active", { skip: process.platform === "win32" && "darwin layout from a Windows temp path" }, () => {
   const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-kept-rollback-"));
   try {
     const layout = canonicalRuntimeLayout({ homeDir, platform: "darwin", releaseId: "0.1.634-a" });

@@ -1,6 +1,6 @@
 ---
 name: relay
-description: Use Relay from Claude Code or Codex with Companion's local MCP tools and the protocol helper as fallback. Use when the person asks what Relay is or what they can do with it, to set up Relay (people install the Relay app themselves from its download page), read or send a Relay, check messages, act on a received Relay or continue that work, reply to a contact, share their invite link, or continue the first-run Relay tutorial. Preserve existing integrations. Before composing any Relay, read this file's Writing a Relay section in full.
+description: Use Relay from Claude Code or Codex with Companion's local MCP tools and the protocol helper as fallback. Use when the person asks what Relay is or what they can do with it, to set up Relay (people install the Relay app themselves from its download page), read or send a Relay, check messages, act on a received Relay or continue that work, reply to a contact, share their invite link, or continue the first-run Relay tutorial. Preserve existing integrations. Before composing any Relay, call relay_guide and read the writing guide it returns (Relay's sending tools require its receipt); without Relay's tools, read this file's Writing a Relay section in full.
 ---
 
 <!--
@@ -70,9 +70,10 @@ withhold. Returning an authorized Task's result follows the task-completion
 rule above, without a separate send request. Setup and tutorial approvals
 remain separate; setup permission alone never authorizes a message.
 
-Before composing any Relay, apply the complete writing contract in Writing a
-Relay above. It is part of this skill for every send path; no MCP tool
-description is needed.
+Before composing any Relay, call relay_guide and read the writing guide it
+returns: Relay's sending tools require its guideReceipt, and the guide is the
+same text as Writing a Relay above. When Relay's tools are unavailable and you
+use the helper, apply Writing a Relay above in full.
 
 When the person asks to gather work they did in other sessions or in another
 AI, such as "find everything I did on X in Claude Code and Codex and Relay it

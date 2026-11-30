@@ -118,7 +118,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   // A Codex agent read 28 lines of the writing rules and sent a poor
   // introduction (2026-11-13): the startup block says the whole section is
   // mandatory reading, not an excerpt.
-  assert.match(RELAY_MCP_INSTRUCTIONS, /you must read the installed Relay skill's whole Writing a Relay section/);
+  assert.match(RELAY_MCP_INSTRUCTIONS, /Before composing, read relay_guide's writing guide and pass its guideReceipt on every call/);
   // The one thing an agent creates unasked, said next to the send gate in
   // every profile so the two never read as a contradiction, and the guard on
   // the tool that delivers: a milestone Relay is a link, never a send.
@@ -140,7 +140,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   }
   assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /Plain text uses relay_chat_send/i);
   assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /optional (?:detailed forAgent|agent context)/i);
-  assert.match(sendContract, /installed Relay skill/);
+  assert.match(sendContract, /relay_guide's writing guide/);
   assert.match(skillGuide, /Supply the words, never additional meaning/);
   assert.match(skillGuide, /uncertainty would materially change the meaning or commitment/);
   assert.match(skillGuide, /History cannot\s+revive superseded intent/);
@@ -233,7 +233,7 @@ test("relay_send requires one recipient, an explicit kind, and the two-document 
   assert.match(devSkillGuide, /A Task is closed only by `relay_task_complete`/);
   assert.match(skillGuide, /A Task is closed only by `relay_task_complete`/, "Tasks ship on every deployment, so the production skill teaches them too");
   assert.match(send.inputSchema.properties.title.description, /3-6 word gist/i);
-  assert.match(humanDescription, /read the installed Relay skill/i);
+  assert.match(humanDescription, /read relay_guide's writing guide/i);
   assert.match(humanDescription, /preserve the human's intent and invent no asks or commitments/);
   assert.match(humanFieldDescription, /sender's intent and voice/);
   assert.match(humanFieldDescription, /never invent, strengthen or soften an ask or commitment/);
@@ -267,7 +267,7 @@ test("every human-message writing surface preserves the sender's intended speech
     byName.get("relay_agent_complete").description,
   ];
   for (const guidance of surfaces) {
-    assert.match(guidance, /installed (?:Relay )?skill/i);
+    assert.match(guidance, /relay_guide's writing guide/i);
     assert.match(guidance, /intent/i);
     assert.match(guidance, /(?:invent no asks|never invent, strengthen or soften an ask)/i);
   }

@@ -107,7 +107,7 @@ function conductorTaskPrompt({ id, title = "" } = {}) {
     + "Do not claim success until the requested work is finished; then call relay_task_complete for this exact Task. "
     // Same words as RELAY_SKILL_READ_RULE in packages/shared/src/agent-guide.ts;
     // this CommonJS file cannot import the generated ES module.
-    + "The result you send with relay_task_complete is a Relay: Mandatory: read the installed Relay skill's whole Writing a Relay section before composing. "
+    + "The result you send with relay_task_complete is a Relay: Mandatory: read relay_guide's writing guide before composing. "
     + "Do not send additional correspondence unless the Task asks for it. "
     + "If Relay's tools are not available in this session, say so and stop.";
 }

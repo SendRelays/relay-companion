@@ -172,6 +172,8 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   // Tasks joined the shipped catalog on 2026-09-17, with the inbox housekeeping
   // that rides the same row.
   assert.deepEqual(ordinary, [
+    // Relay's guides lead the catalogue (guide-receipts.cjs, 2026-11-30).
+    "relay_guide",
     "relay_task_start", "relay_task_complete", "relay_task_unclaim",
     "relay_send", "relay_forward", "relay_share_link", "relay_contacts_search", "relay_groups_list", "relay_group_create", "relay_group_update",
     "relay_group_delete", "relay_contact_update", "relay_session_updates", "relay_inbox_list", "relay_share_stats", "relay_share_placement", "relay_share_snapshot", "relay_sent_list", "relay_thread_fetch",
@@ -187,8 +189,9 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   // The complete catalog requires the role and the dev channel together.
   const developer = productFeatures({ env: { RELAY_UPDATE_CHANNEL: "dev" }, user: DEVELOPER });
   // relay_board_post and relay_board joined the developer row on 2026-11-29.
-  assert.equal(toolsForAccount(developer).length, 53);
-  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 57);
+  // relay_guide joined every row on 2026-11-30.
+  assert.equal(toolsForAccount(developer).length, 54);
+  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 58);
   assert.ok(!ordinary.includes("relay_board") && toolsForAccount(developer).some((tool) => tool.name === "relay_board"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_task_unclaim"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_message_edit"));
@@ -248,9 +251,9 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
     assert.doesNotMatch(JSON.stringify(tool), /todo/i, `${tool.name} must not mention Todo`);
   }
   const shippedInbox = toolsForAccount(shipped).find((tool) => tool.name === "relay_inbox_list");
-  assert.deepEqual(Object.keys(shippedInbox.inputSchema.properties), ["relayIds"]);
+  assert.deepEqual(Object.keys(shippedInbox.inputSchema.properties), ["relayIds", "guideReceipt"]);
   const developerInbox = toolsForAccount(developer).find((tool) => tool.name === "relay_inbox_list");
-  assert.deepEqual(Object.keys(developerInbox.inputSchema.properties), ["relayIds"]);
+  assert.deepEqual(Object.keys(developerInbox.inputSchema.properties), ["relayIds", "guideReceipt"]);
   assert.doesNotMatch(developerInbox.description, /todo/i);
   for (const args of [{ todoStatuses: ["triage"] }, { todoStatuses: ["triage"], cursor: "c1" }]) {
     await assert.rejects(handleCall(client, "relay_inbox_list", args, { features: shipped }), /todoStatuses was removed/);

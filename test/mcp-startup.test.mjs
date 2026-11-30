@@ -120,7 +120,7 @@ test("MCP initialize returns complete startup teachings before tools are selecte
   assert.equal(full.instructions, PRODUCTION_INSTRUCTIONS);
   assert.deepEqual(new Set(full.tools.map((tool) => tool.name)), PRODUCTION_ORDINARY_RELAY_TOOL_NAMES);
   assert.doesNotMatch(full.instructions, /relay_todo_|todoStatuses/);
-  assert.deepEqual(Object.keys(full.tools.find((tool) => tool.name === "relay_inbox_list").inputSchema.properties), ["relayIds"]);
+  assert.deepEqual(Object.keys(full.tools.find((tool) => tool.name === "relay_inbox_list").inputSchema.properties), ["relayIds", "guideReceipt"]);
 });
 
 // The 0%-reachable failure this catches: runtimeEnvironment returns

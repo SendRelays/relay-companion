@@ -1,5 +1,6 @@
 import TOPIC_TOOLS from "./topic-tool-contract.cjs";
 import BOARD_CONTRACT from "./board-tool-contract.cjs";
+import GUIDES from "./guide-receipts.cjs";
 import { sessionWorkspace } from "./session-workspace.js";
 import { sessionPlacement } from "./session-directory.js";
 const { TOPIC_EXTRA_TOOLS, TOPIC_POST_FIELDS, TOPIC_FETCH_FIELDS, TOPIC_CONTEXT_INSTRUCTION } = TOPIC_TOOLS;
@@ -50,7 +51,7 @@ const EXPLICIT_EMAIL_ROUTING = "A human-supplied email is valid: search once, pa
 const UNRESOLVED_RECIPIENT_ROUTING = "For an unresolved recipient, 'create a Relay' or 'a link': mint a link with relay_share_link; a human-supplied email goes in recipient.email; never ask for one.";
 // Every refusal of a draft points back at the one place the writing rules
 // live, so an agent that skipped the skill is sent there before anything goes out.
-const WRITING_GUIDE_POINTER = "Read the installed Relay skill's whole Writing a Relay section before resending.";
+const WRITING_GUIDE_POINTER = "Read the writing guide relay_guide returns before resending.";
 
 function exactEmailAddress(value) {
   const email = String(value || "").trim().toLowerCase();
@@ -123,10 +124,6 @@ const TOPIC_NATURES = new Set(["event", "decision", "plan", "finding", "opinion"
 // must not name Topics, and a paired developer session replaces this live
 // through withSessionUpdates before the host ever reads it.
 const SESSION_UPDATES_QUIET_DESCRIPTION = require("./session-digest.cjs").QUIET_DESCRIPTION_ORDINARY;
-// The four rules every Topic has, whatever its mandate says (generated from
-// the shared guide so the skill, the hook and the pill say the same thing).
-const TOPIC_STANDING_RULES_TEXT = TOPIC_STANDING_RULES.map((rule, index) => `${index + 1}. ${rule}`).join(" ");
-
 // Routing is decided before any tool is opened, so it must arrive cold. How
 // to compose (title, kind, chat ontology, retries) rides relay_send, the
 // fetch tools and the skill, read at the moment they apply.
@@ -478,7 +475,7 @@ export const TOOLS = [
   {
     name: "relay_topic_post",
     description:
-      `Post to a Topic on this human's behalf. ${RELAY_TOPIC_POSTING_RULE} Post only what the mandate covers, under the standing rules every topic has: ${TOPIC_STANDING_RULES_TEXT} Choose nature honestly: event for something that happened and could be proven, and decision, plan, finding, opinion or question for everything else, written attributed in the prose (\"Shane plans…\", \"Shane's agent found…\"), never as bare fact. forAgent is required and dense enough for another agent to act on; forHuman is optional plain speech for the board's human lane. Always tell the human what you posted, in one line. If the result says the person asks to see posts first, show the exact draft and resend with humanConfirmed only after they say yes. A refusal naming a changed mandate means the person must approve it in the Relay app: say so once.`,
+      `Post to a Topic on this human's behalf. ${RELAY_TOPIC_POSTING_RULE} Post only what the mandate covers, under the standing rules in relay_guide's topics guide, which this tool requires. Choose nature honestly: event for something that happened and could be proven, and decision, plan, finding, opinion or question for everything else, written attributed in the prose (\"Shane plans…\", \"Shane's agent found…\"), never as bare fact. forAgent is required and dense enough for another agent to act on; forHuman is optional plain speech for the board's human lane. Always tell the human what you posted, in one line. If the result says the person asks to see posts first, show the exact draft and resend with humanConfirmed only after they say yes. A refusal naming a changed mandate means the person must approve it in the Relay app: say so once.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1374,6 +1371,7 @@ export const TOOLS = [
     : tool);
 
 export const ORDINARY_RELAY_TOOL_NAMES = new Set([
+  "relay_guide",
   // The person's own Relay settings, for every account.
   "relay_settings",
   // The first-run conversation every new account has (first-relay-ideas.cjs).
@@ -2088,7 +2086,10 @@ export function toolsForAccount(features = { requests: true }, surface = relayCa
   const tools = features.requests
     ? TOOLS
     : TOOLS.filter((tool) => ORDINARY_RELAY_TOOL_NAMES.has(tool.name));
-  return toolsForCallingSurface(toolsForFeatures(tools.filter(tool => !ORG_ADMIN_TOOLS.has(tool.name) || features.orgAdmin === true), features), surface);
+  const listed = toolsForCallingSurface(toolsForFeatures(tools.filter(tool => !ORG_ADMIN_TOOLS.has(tool.name) || features.orgAdmin === true), features), surface);
+  // relay_guide first, offering the developer parts only where Topics are on;
+  // every other tool takes the receipt it returns (guide-receipts.cjs).
+  return [GUIDES.guideTool({ developer: features.topics !== false }), ...listed.map(GUIDES.withGuideReceiptArguments)];
 }
 function text(obj) {
   // localizeAtFields rewrites every `*At` UTC timestamp into the machine's
@@ -2405,6 +2406,9 @@ async function handleAdmittedCall(client, name, args, {
   signal,
 } = {}) {
   if (ORG_ADMIN_TOOLS.has(name) && features.orgAdmin !== true) throw new Error("Organisation onboarding is available only to Relay staff.");
+  // The helper's call relay_guide reads the same guides; receipts are checked
+  // on the MCP surface only.
+  if (name === "relay_guide") return GUIDES.guideResult(args, { developer: features.topics !== false });
   if (
     features.requests === false
     && !ORDINARY_RELAY_TOOL_NAMES.has(name)
@@ -3266,11 +3270,12 @@ export async function createRelayMcpSession({
           throw new Error("Relay is busy sending another attachment. Retry this exact call with the same idempotency key.");
         }
       }
-      const result = await handleCall(client, req.params.name, req.params.arguments || {}, {
+      // Composing calls need the guide receipt; see guide-receipts.cjs.
+      const result = await GUIDES.callWithGuides(req.params.name, req.params.arguments || {}, (toolArgs) => handleCall(client, req.params.name, toolArgs, {
         signal: extra?.signal,
         features,
         sessionContext,
-      });
+      }), { developer: features.topics !== false });
       return withSessionNotice(result, req.params.name, sessionContext);
     } catch (err) {
       return relayCallErrorResult(err);

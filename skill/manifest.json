@@ -7,11 +7,11 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "1ff9f3d2648a119850f5599e8197c27de59ca9b4548f99c2a761fe375dce9f4f",
+      "sha256": "25226c0a1b9b829638db2a80c7547f80e2731f0ec1b651970a5c700a2c4842c6",
       "variants": {
         "dev": {
           "source": "SKILL.dev.md",
-          "sha256": "787b0eb1ab1861ca9b0ff4c7402527512bdf199b91e692656a074fb0b49302c8"
+          "sha256": "14d2427bd131877d7eb5a57af4b834f8d2623341cdf391c7d8b7cb0a88e325b3"
         }
       }
     },

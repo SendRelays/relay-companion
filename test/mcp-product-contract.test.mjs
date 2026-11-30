@@ -308,7 +308,7 @@ test("the rules the schemas no longer carry are said where the agent reads them"
     assert.match(props.chatId.description, /Pass this or threadId/);
     assert.match(props.threadId.description, /Pass this or chatId/);
   }
-  assert.match(byName.get("relay_message_edit").description, /Change at least one of forHuman, forAgent, nature or asks/);
+  assert.match(byName.get("relay_message_edit").description, /Change at least one of forHuman, forAgent, nature, asks, files or removeAttachmentIds/);
   assert.equal(byName.get("relay_send").inputSchema.allOf, undefined,
     "relay_send keeps a plain object schema; the handler enforces conditional rules");
 });

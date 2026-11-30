@@ -34,7 +34,14 @@ const {
   activateLinuxRuntimeServices,
   activateMacRuntimeServices,
   exactRuntimeHealth,
+  healthTally,
+  lastReportedPillPid,
+  printedPids,
   runtimeProcessCommands: processCommands,
+  waitForWindowsProcessesGone,
+  windowsPillNeedsRestart,
+  WINDOWS_EXIT_WAIT_MS,
+  WINDOWS_PILL_RETRY_MS,
 } = require("../bootstrap/runtime-health.cjs");
 
 export { exactRuntimeHealth };
@@ -426,7 +433,15 @@ async function activateDrainedRuntime(target, {
   now = Date.now,
   repairExecutable = target,
   provisionBroker = provisionBrokerForTarget,
+  // Windows: how long to wait for stopped processes to finish exiting, how
+  // often to start the pill task again while the daemon is up and no pill is,
+  // and where the last running pill's pid comes from.
+  exitWaitMs = WINDOWS_EXIT_WAIT_MS,
+  pillRetryMs = WINDOWS_PILL_RETRY_MS,
+  readPillPid = () => lastReportedPillPid(homeDir),
 } = {}) {
+  // What the Windows stop and restart did, for the failure record.
+  const windowsStop = { stopped: 0, stillExiting: 0, exitWaitMs: 0, pillRestarts: 0 };
   if (!target?.bin || !target?.node || !target?.packageRoot) return { ok: false, reason: "activation-target-invalid" };
   if (!repairExecutable?.bin || !repairExecutable?.node) return { ok: false, reason: "repair-runtime-missing" };
   const targetOverride = repairExecutable.bin === target.bin
@@ -479,19 +494,38 @@ async function activateDrainedRuntime(target, {
       attempts,
     });
   } else if (platform === "win32") {
+    // The pill that last reported in, read before anything is stopped: if an
+    // earlier attempt stopped it and it is still closing, its command line is
+    // already unreadable, so the stop below cannot see it.
+    const lastPill = readPillPid();
     for (const task of [WINDOWS_PILL_TASK, WINDOWS_DAEMON_TASK]) run("schtasks.exe", ["/End", "/TN", task]);
     // The tasks launch through a short-lived wscript/WshShell.Run wrapper. `/End`
     // can therefore succeed while the actual node/Electron child survives. Stop
     // every Relay service process by command-line identity before starting the new
     // exact-root actions; the updater worker itself does not match either pattern.
+    // It prints the pid of every process it terminated.
     const stopRelayChildren = [
       "$relaySid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;",
       "$p=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {",
       "  $_.CommandLine -and ($_.CommandLine -match '[\\\\/]node_modules[\\\\/]relay-companion[\\\\/]') -and (($_.CommandLine -match '[\\\\/]relay\\.js.*\\bdaemon\\b') -or ($_.CommandLine -match '[\\\\/]overlay[\\\\/]main\\.cjs') -or ($_.CommandLine -match '[\\\\/]mcp-broker-entry\\.js'))",
-      "}; foreach($x in $p){ try { $relayOwner=Invoke-CimMethod -InputObject $x -MethodName GetOwnerSid -ErrorAction Stop; if($relayOwner.Sid -eq $relaySid){ Invoke-CimMethod -InputObject $x -MethodName Terminate -ErrorAction Stop | Out-Null } } catch {} }",
+      "}; foreach($x in $p){ try { $relayOwner=Invoke-CimMethod -InputObject $x -MethodName GetOwnerSid -ErrorAction Stop; if($relayOwner.Sid -eq $relaySid){ Invoke-CimMethod -InputObject $x -MethodName Terminate -ErrorAction Stop | Out-Null; [string]$x.ProcessId } } catch {} }",
     ].join(" ");
     const stopped = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", stopRelayChildren]);
     if (!commandOk(stopped)) return { ok: false, reason: "old-service-stop-failed", detail: stopped?.stderr || stopped?.stdout || "" };
+    // Start nothing until the stopped processes have left the process list. A
+    // pill that is still closing holds Electron's single-instance lock, and the
+    // new pill would quit on it at once without a word: 0.1.653 rolled back
+    // this way on Shane's laptop, 2026-11-30, and 0.1.652's first attempt the
+    // day before. Past the wait the start goes ahead; the loop below starts the
+    // pill again if it still does not come up.
+    const stoppedPids = printedPids(stopped?.stdout);
+    windowsStop.stopped = stoppedPids.length;
+    const awaited = [...stoppedPids, ...(lastPill ? [{ pid: lastPill, name: "electron" }] : [])];
+    if (awaited.length) {
+      const gone = await waitForWindowsProcessesGone(awaited, { run, sleep, now, timeoutMs: exitWaitMs });
+      windowsStop.exitWaitMs = gone.waitedMs;
+      windowsStop.stillExiting = gone.remaining.length;
+    }
     for (const task of [WINDOWS_PILL_TASK, WINDOWS_DAEMON_TASK]) {
       const started = run("schtasks.exe", ["/Run", "/TN", task]);
       if (!commandOk(started)) return { ok: false, reason: "service-start-failed", detail: `${task}: ${started?.stderr || started?.stdout || ""}` };
@@ -500,12 +534,27 @@ async function activateDrainedRuntime(target, {
     return { ok: false, reason: "activation-platform-unsupported" };
   }
 
+  // Keep what every sample saw: "the health check failed" alone could not
+  // tell a query that never answered from a service that never started
+  // (2026-11-30, 0.1.653 on Windows).
+  const tally = healthTally();
+  let pillStartedAt = now();
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const health = exactRuntimeHealth(target, { platform, run });
-    if (health.ok) return { ok: true, health };
+    tally.add(health);
+    if (health.ok) return { ok: true, health, ...(platform === "win32" ? { windowsStop } : {}) };
+    // The daemon is up and no pill is: the one the task started quit (see
+    // windowsPillNeedsRestart). Start the pill task again; a duplicate is harmless.
+    if (platform === "win32" && windowsPillNeedsRestart(health) && now() - pillStartedAt >= pillRetryMs) {
+      run("schtasks.exe", ["/Run", "/TN", WINDOWS_PILL_TASK]);
+      pillStartedAt = now();
+      windowsStop.pillRestarts += 1;
+    }
     if (attempt + 1 < attempts) await sleep(500);
   }
-  return { ok: false, reason: "exact-root-health-failed", detail: target.packageRoot };
+  const evidence = { ...tally.evidence(), ...(platform === "win32" ? windowsStop : {}) };
+  return { ok: false, reason: "exact-root-health-failed", detail: `${target.packageRoot}; ${JSON.stringify(evidence.lastKnown || evidence.last)}`,
+    evidence, processes: tally.processes() };
 }
 
 export async function runCanonicalUpdateTransaction({
@@ -539,9 +588,14 @@ export async function runCanonicalUpdateTransaction({
   const releaseChannel = updateChannel();
   const releaseFailureId = requestId || workerId || randomUUID();
   const diagnosticScope = diagnostics.configIdentity(homeDir)?.scope || null;
-  const diagnostic = (stage, outcome, code = null, elapsedMs = null) => diagnostics.record({
+  const diagnostic = (stage, outcome, code = null, elapsedMs = null, result = null) => diagnostics.record({
     component: "updater", attemptId: releaseFailureId, parentAttemptId: process.env.RELAY_RECOVERY_RUN_ID,
     channel: releaseChannel, targetVersion: version, stage, outcome, code, elapsedMs,
+    ...(result && typeof result === "object" ? {
+      evidence: { ...(result.evidence || {}), ...(result.delegated ? { delegated: true, delegatedTo: result.delegatedTo || null, delegatedCompleted: result.completed === true } : {}) },
+      error: typeof result.detail === "string" ? result.detail : undefined,
+      processes: Array.isArray(result.processes) ? result.processes : undefined,
+    } : {}),
   }, { homeDir, now, scope: diagnosticScope });
   const transactionStartedAt = now();
   // A transaction the machine slept through is recorded but does not count (recovery-policy.cjs).
@@ -556,7 +610,7 @@ export async function runCanonicalUpdateTransaction({
     log(`stage ${name} started`);
     try {
       const result = await operation();
-      diagnostic(name, result?.ok === false ? "failed" : "succeeded", result?.reason || (result?.ok === false ? result?.detail : null), now() - startedAt);
+      diagnostic(name, result?.ok === false ? "failed" : "succeeded", result?.reason || (result?.ok === false ? result?.detail : null), now() - startedAt, result?.ok === false ? result : null);
       // Relay work still running says nothing about the release: no cooldown.
       if (result?.ok === false && result.reason !== "activation-busy" && ["activation", "startup-verification"].includes(name)) {
         noteReleaseFailure(result.reason);

@@ -718,8 +718,9 @@ const DIRECT_TOOLS = {
     files: { type: "array", items: stringField }, attachments: { type: "array", items: { type: "object" } }, longForHumanConfirmed: { type: "boolean" },
   }, ["recipient", "kind", "title", "forHuman", "forAgent", "idempotencyKey"], { full: true, readOnly: false }),
   relay_forward: directTool("Forward an exact Relay only when asked. The server copies its documents and attachments; note is the person's own message.", { relayId: idField, recipient: { type: "object" }, note: stringField, idempotencyKey: { type: "string", minLength: 8 } }, ["relayId", "recipient", "idempotencyKey"], { full: true, readOnly: false }),
-  relay_message_edit: directTool("Edit the human message, the agent document, or both on a message this person sent, when they ask for the change. Sender-only; only ordinary messages can be edited; one published at a share link keeps its url and the page shows the new text. Every recipient sees the edit and it counts as unread for them again. Omit a field to leave it unchanged; an empty forAgent removes the agent document. A group message is updated for every recipient at once.", {
+  relay_message_edit: directTool("Edit the human message, the agent document, the attached files, or any of them on a message this person sent, when they ask for the change. Sender-only; only ordinary messages can be edited, within 15 minutes of sending; one published at a share link keeps its url and the page shows the new text and files. Every recipient sees the edit and it counts as unread for them again. Omit a field to leave it unchanged; an empty forAgent removes the agent document. files adds local files; removeAttachmentIds takes files off by fileId; to change a file, do both in one call. A group message is updated for every recipient at once.", {
     relayId: idField, forHuman: stringField, forAgent: { type: "string" }, expectedUpdatedAt: stringField,
+    files: { type: "array", items: stringField }, attachments: { type: "array", items: { type: "object" } }, removeAttachmentIds: { type: "array", items: stringField },
     nature: { anyOf: [{ type: "string" }, { type: "array", items: stringField }] }, asks: { type: "array", items: stringField },
     idempotencyKey: { type: "string", minLength: 8 }, longForHumanConfirmed: { type: "boolean" },
   }, ["relayId", "idempotencyKey"], { full: true, readOnly: false }),
@@ -825,8 +826,13 @@ async function directToolCommand(command, body, config) {
     const { relayId, ...forward } = args;
     value = await request("POST", `/v1/relays/${relayId}/forward`, forward);
   } else if (name === "relay_message_edit") {
-    const { relayId, longForHumanConfirmed, ...edit } = args;
-    if (edit.forHuman === undefined && edit.forAgent === undefined && edit.nature === undefined && edit.asks === undefined) throw new Error("Editing a message requires forHuman, forAgent, nature or asks.");
+    const { relayId, longForHumanConfirmed, files, attachments, removeAttachmentIds, ...edit } = args;
+    const added = await prepareOrdinaryRelayAttachments({ files, attachments, idempotencyKey: edit.idempotencyKey, trustedLocalRoot: "" });
+    if (added.length) edit.attachments = added;
+    if (Array.isArray(removeAttachmentIds) && removeAttachmentIds.length) edit.removeAttachmentIds = removeAttachmentIds.map(String);
+    if (edit.forHuman === undefined && edit.forAgent === undefined && edit.nature === undefined && edit.asks === undefined && !edit.attachments && !edit.removeAttachmentIds) {
+      throw new Error("Editing a message requires forHuman, forAgent, nature, asks, files or removeAttachmentIds.");
+    }
     value = await request("PATCH", `/v1/messages/${relayId}`, edit);
   } else if (name === "relay_message_delete") {
     const { relayId, ...remove } = args;

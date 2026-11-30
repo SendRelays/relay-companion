@@ -95,7 +95,9 @@ test("the Windows in-place restart stops only installed services, runs both task
   assert.match(commands[2], /^powershell\.exe .*node_modules\[\\\\\/\]relay-companion/);
   assert.match(commands[2], /taskkill\.exe \/PID \$_\.ProcessId \/T \/F/);
   assert.match(commands[2], /GetOwnerSid/);
-  assert.deepEqual(commands.slice(3, 5), ["schtasks.exe /Run /TN Relay Companion Daemon", "schtasks.exe /Run /TN Relay Companion Pill"]);
+  assert.match(commands[3], /Get-Process -Id 5932,22592/, "waits for the stopped processes to leave the process list");
+  assert.deepEqual(commands.filter((command) => !/Get-Process/.test(command)).slice(3, 5),
+    ["schtasks.exe /Run /TN Relay Companion Daemon", "schtasks.exe /Run /TN Relay Companion Pill"]);
 
   const missing = await health.activateWindowsRuntimeServices(target, { platform: "win32", run: () => ({ status: 1 }), sleep: async () => {} });
   assert.equal(missing.reason, "service-task-missing");
@@ -108,6 +110,62 @@ test("the Windows in-place restart stops only installed services, runs both task
 
   assert.equal((await health.restartInstalledRuntimeServices(target, { platform: "sunos" })).reason, "activation-platform-unsupported");
   assert.equal((await health.activateWindowsRuntimeServices(target, { platform: "linux" })).reason, "activation-platform-unsupported");
+});
+
+// Shane's laptop, 2026-11-30: a stopped pill took minutes to finish exiting.
+// While Windows still listed it, it held Electron's single-instance lock, the
+// new pill quit on it without a word, and the activation waited for a pill that
+// never came, then rolled back.
+test("a Windows restart starts nothing while a stopped pill is still closing, then starts the pill again if none came up", async () => {
+  const target = {
+    packageRoot: "C:\\u\\.relay\\runtime\\releases\\r\\node_modules\\relay-companion",
+    bin: "C:\\u\\.relay\\runtime\\releases\\r\\node_modules\\relay-companion\\bin\\relay.js",
+  };
+  let clock = 0, closing = 3, pillRuns = 0;
+  const events = [];
+  const run = (command, args) => {
+    const line = [command, ...args].join(" ");
+    if (/Get-Process/.test(line)) {
+      events.push("check");
+      return { status: 0, stdout: closing-- > 0 ? "22592 electron\r\n" : "" };
+    }
+    if (command === "powershell.exe") return { status: 0, stdout: "5932\r\n22592\r\n" };
+    if (args[0] === "/Run") { events.push(args[2]); if (/Pill/.test(args[2])) pillRuns += 1; }
+    return { status: 0, stdout: "" };
+  };
+  const result = await health.activateWindowsRuntimeServices(target, {
+    platform: "win32", run, now: () => clock, sleep: async (ms) => { clock += ms; },
+    // The first pill quits; the daemon is up. The second start brings it up.
+    healthCheck: () => pillRuns >= 2 ? { ok: true, known: true, daemon: true, pill: true, pillCount: 1 }
+      : { ok: false, known: true, daemon: true, pill: false, pillCount: 0, oldPill: false },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.pillRestarts, 1);
+  assert.deepEqual(events.slice(0, 5), ["check", "check", "check", "check", "Relay Companion Daemon"],
+    "polls until the closing pill is gone before starting either task");
+  assert.equal(pillRuns, 2);
+});
+
+test("only a process of the expected name counts as still present, and a failed listing is not proof of absence", async () => {
+  const run = () => ({ status: 0, stdout: "10 electron\r\n11 notepad\r\n12 node\r\n" });
+  const seen = health.windowsProcessesPresent([10, { pid: 11, name: "electron" }, { pid: 12, name: "Node" }, 13, -1, "x"], { run });
+  assert.deepEqual(seen, { known: true, present: [10, 12] }, "pid 11 was reused by another program");
+  assert.deepEqual(health.windowsProcessesPresent([], { run: () => assert.fail("nothing to ask") }), { known: true, present: [] });
+  const failing = health.windowsProcessesPresent([10], { run: () => ({ status: 1, stdout: "" }) });
+  assert.deepEqual(failing, { known: false, present: [10] });
+  let clock = 0;
+  const gaveUp = await health.waitForWindowsProcessesGone([10], { run, now: () => clock, sleep: async (ms) => { clock += ms; }, timeoutMs: 5000 });
+  assert.equal(gaveUp.ok, false);
+  assert.deepEqual(gaveUp.remaining, [10]);
+  assert.equal(gaveUp.waitedMs, 5000);
+  assert.deepEqual(health.printedPids("5932\r\n\r\nnot a pid\r\n 22592 \r\n0\r\n5932"), [5932, 22592]);
+});
+
+test("the Windows process listing skips a process that exits before its owner is read", () => {
+  const script = health.runtimeProcessQuery("win32").args.at(-1);
+  // A vanished process answers ObjectNotFound: skip it. Any other failure still fails the sample.
+  assert.match(script, /catch \{ if \(\$_\.CategoryInfo\.Category -eq 'ObjectNotFound'\) \{ return \}; throw \}/);
+  assert.match(script, /\$relayProcess\.CommandLine/);
 });
 
 // A sample between two full enumerations checks the watched pids and never

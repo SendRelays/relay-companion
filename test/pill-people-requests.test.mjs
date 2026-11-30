@@ -185,7 +185,7 @@ test("main adds only verified Relay accounts and caches the exact committed row"
     between("async function addContactByAddress(input)", "// ---- the send outbox"),
   ].join("\n");
   const make = (upsert, refreshed) => new Function("relayClient", "contactErrorText", "contactsAfterWrite", "seed",
-    `"use strict"; const onboardingAccountKey = () => "user:a"; let contactsCache = seed; let contactsFingerprint = ""; ${src}; return { add: addContactByAddress, cache: () => contactsCache };`)(
+    `"use strict"; const onboardingAccountKey = () => "user:a"; let contactsCache = seed; let contactsFingerprint = ""; let contactsKnown = false; ${src}; return { add: addContactByAddress, cache: () => contactsCache };`)(
     async () => ({ addRelayContact: upsert }), (e, f) => (e && e.message) || f, async () => refreshed, [{ id: "con_a", name: "Amy", email: "amy@x.test", emails: ["amy@x.test"], onRelay: true }]);
   assert.match(src, /client\.addRelayContact\(email\)/);
   let sent = null;
@@ -257,7 +257,7 @@ test("a request is a direct Relay room from an address you do not know and never
 
 test("a reply through your own link is a conversation, never a request", () => {
   const src = slice("  function roomAddress(room)", "  function requestAddresses()");
-  const isRequestRoom = new Function(`"use strict"; ${src}; return isRequestRoom;`)();
+  const isRequestRoom = new Function(`"use strict"; const payload = { contactsKnown: true }; ${src}; return isRequestRoom;`)();
   const known = new Set(["sam@example.test"]);
   const jo = { partyKey: "email:slm_1@guests.sendrelays.com", msgs: [{ direction: "in", source: { host: "share_link" } }] };
   assert.equal(isRequestRoom(jo, known), false, "Jo answered the link you sent her");
@@ -317,6 +317,64 @@ test("delivery-created contacts remain requests until accepted or sent to", () =
   stranger.source = "inbound";
   assert.equal(api.isRequestRoom({ ...room, isGroup: true }), false);
   assert.equal(api.isRequestRoom({ partyKey: "email:me@example.test" }), false);
+});
+
+test("an unloaded contact book locks nobody", () => {
+  // 2026-11-30: a pill that started during a DNS outage had an empty book and
+  // locked every sender, contacts included, behind Add contact.
+  const src = slice("  function knownAddresses()", "  function requestAddresses()");
+  const payload = { contacts: [], sent: [], account: { email: "me@example.test" }, contactsKnown: false };
+  const api = new Function("payload", "contactsList", "contactEmails", `${src}; return { isRequestRoom };`)(
+    payload, [], (c) => c.emails || [c.email]);
+  const room = { partyKey: "email:sven@example.test", msgs: [{ direction: "in" }] };
+  assert.equal(api.isRequestRoom(room), false, "not yet known is not a stranger");
+  payload.contactsKnown = true;
+  assert.equal(api.isRequestRoom(room), true, "once the book is known, a stranger is locked");
+});
+
+test("the last good contact book is kept on this computer for its own account only", () => {
+  const main = fs.readFileSync(new URL("../overlay/main.cjs", import.meta.url), "utf8");
+  const part = (start, end) => main.slice(main.indexOf(start), main.indexOf(end, main.indexOf(start)));
+  const src = [
+    part("function contactsFingerprintOf(list)", "async function refreshContacts()"),
+    part("function contactBookRow(c)", "function ensureContactsLoaded()"),
+  ].join("\n");
+  const files = new Map();
+  const fakeFs = {
+    readFileSync: (p) => { if (!files.has(p)) throw new Error("ENOENT"); return files.get(p); },
+    rmSync: (p) => files.delete(p),
+  };
+  let owner = "user:a";
+  const make = () => new Function("fs", "atomicWriteJsonSync", "onboardingAccountKey", "CONTACTS_CACHE_PATH",
+    `let contactsCache = []; let contactsFingerprint = ""; let contactsKnown = false;
+     ${src}
+     return {
+       restoreSavedContacts, saveContactsCopy, forgetContactsCopy,
+       set(list) { contactsCache = list; contactsKnown = true; },
+       get known() { return contactsKnown; }, get cache() { return contactsCache; },
+     };`)(fakeFs, (p, value) => files.set(p, JSON.stringify(value)), () => owner, "contacts-cache.json");
+
+  const first = make();
+  first.saveContactsCopy();
+  assert.equal(files.size, 0, "an unknown book is never saved");
+  first.set([{ id: "con_sven", name: "Sven", email: "sven@example.test", source: "manual" }]);
+  first.saveContactsCopy();
+
+  const restarted = make();
+  assert.equal(restarted.restoreSavedContacts(), true);
+  assert.equal(restarted.known, true);
+  assert.deepEqual(restarted.cache.map((c) => c.email), ["sven@example.test"]);
+
+  owner = "user:b";
+  const other = make();
+  assert.equal(other.restoreSavedContacts(), false, "another account never reads it");
+  assert.equal(other.known, false);
+
+  owner = "user:a";
+  other.forgetContactsCopy();
+  assert.equal(make().restoreSavedContacts(), false, "an account change or sign-out removes it");
+  assert.match(main, /contactsKnown = false;\n  forgetContactsCopy\(\);/, "resetAccountViewCaches forgets the copy");
+  assert.match(main, /contactsKnown: payload\.contactsKnown/, "a change in what is known repaints");
 });
 
 test("source-only acceptance invalidates the contact cache fingerprint", () => {

@@ -266,9 +266,11 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   const previous = read(stateFile);
   const runId = env.RELAY_RECOVERY_RUN_ID || crypto.randomUUID();
   const diagnosticScope = diagnostics.configIdentity(homeDir)?.scope || null;
-  const diagnostic = (stage, outcome, code, targetVersion) => diagnostics.record({
-    component: "recovery", attemptId: runId, stage, outcome, code, targetVersion, channel,
+  const diagnostic = (stage, outcome, code, targetVersion, extra = {}) => diagnostics.record({
+    component: "recovery", attemptId: runId, stage, outcome, code, targetVersion, channel, ...extra,
   }, { homeDir, now, scope: diagnosticScope });
+  // The status a failed health check wrote, as facts: every plain field of it.
+  const statusFacts = value => Object.fromEntries(Object.entries(value || {}).filter(([, item]) => item === null || ["string", "number", "boolean"].includes(typeof item)));
   let advertisedVersion = null, discoveryFailure = null;
   const log = recoveryLogger(root, runId, now);
   // A worker's exit code is all execute() sees (recovery-worker-exit-1). The
@@ -290,7 +292,9 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   const status = (value) => {
     write(stateFile, { schema: 1, channel, runId, launcherVersion: require("../package.json").version, checkedAt: now(), lastSuccessAt: previous?.lastSuccessAt || null, advertisedVersion, discoveryError: discoveryFailure, ...value });
     const inProgress = ["activating", "restarting", "reactivating", "restoring-local", "downloading", "starting", "probation"].includes(value.status);
-    diagnostic("health", value.lastError || value.status === "failed" ? "failed" : inProgress ? "started" : value.runtimeHealthy ? "succeeded" : "deferred", value.lastError, value.version);
+    const healthOutcome = value.lastError || value.status === "failed" ? "failed" : inProgress ? "started" : value.runtimeHealthy ? "succeeded" : "deferred";
+    diagnostic("health", healthOutcome, value.lastError, value.version,
+      healthOutcome === "failed" || healthOutcome === "deferred" ? { evidence: statusFacts(value), error: value.lastErrorDetail || value.lastError || undefined } : {});
     log(`status=${value.status}${value.desiredVersion ? ` desired=${value.desiredVersion}` : ""}${value.lastError ? ` error=${value.lastError}` : ""}`);
     return value;
   };

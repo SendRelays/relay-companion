@@ -1443,6 +1443,8 @@ function resetAccountViewCaches() {
   contactsCache = [];
   contactsFingerprint = "";
   contactsLoadedOnce = null;
+  contactsKnown = false;
+  forgetContactsCopy();
   tasksCache = [];
   reactionCache = new Map();
   reactionFetchSig = "";
@@ -1701,6 +1703,8 @@ function accountInfo() {
     // Settings › Milestone Relays: whether agents on this computer mint a Relay
     // link unasked when finished work matters to someone.
     milestoneRelays: milestoneRelaysEnabled(),
+    // Settings › Send diagnostics (send_diagnostics): read by the reporter.
+    sendDiagnostics: diagnosticsEnabled(),
     // Hiding is inert without a status-area icon to bring the pill back — the same
     // law the ✕ follows. The renderer disables the row rather than offering a
     // switch that would strand the user.
@@ -2675,6 +2679,13 @@ async function refreshTasks() {
 let contactsCache = [];
 let contactsLoadedOnce = null;
 let contactsFingerprint = "";
+// Whether this account's contact book is actually known: fetched from Relay, or
+// restored from this computer's copy of the last good fetch. Until it is, the
+// inbox calls nobody a stranger. A pill that started during a DNS outage once
+// had an empty book and locked every sender, contacts included, behind "Add
+// contact" (Shane, 2026-11-30).
+let contactsKnown = false;
+const CONTACTS_CACHE_PATH = path.join(RELAY_HOME, "contacts-cache.json");
 function contactsFingerprintOf(list) {
   // Include identity/link status: a formerly offline contact can become blockable.
   return JSON.stringify((list || []).map((c) => [c.id, c.name, c.email, c.relayUserId, c.onRelay, c.source]));
@@ -2684,10 +2695,13 @@ async function refreshContacts() {
   if (contactFixtures) {
     contactsCache = contactFixtures.filter((c) => c.source !== "granular");
     contactsFingerprint = contactsFingerprintOf(contactsCache);
+    contactsKnown = true;
     return contactsCache;
   }
   const credential = deviceToken();
   if (!credential) return contactsCache; // signed out: skip the poll entirely
+  // Before the network: a start with no connection still knows the book.
+  restoreSavedContacts();
   try {
     const client = await relayClient();
     const res = await client.listContacts();
@@ -2701,7 +2715,10 @@ async function refreshContacts() {
       // carries named rosters such as "Granular".
       .filter((c) => c.source !== "granular")
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const changed = !contactsKnown || contactsFingerprintOf(contactsCache) !== contactsFingerprint;
     contactsFingerprint = contactsFingerprintOf(contactsCache);
+    contactsKnown = true;
+    if (changed) saveContactsCopy();
   } catch (error) {
     // Keep the last good cache; a transient network failure must not blank the UI.
     console.error("[overlay] listContacts failed:", error && error.message);
@@ -2722,6 +2739,36 @@ function contactBookRow(c) {
     source: c.source || "",
     updatedAt: c.updatedAt || null,
   };
+}
+// This computer's copy of the last good contact book, owned by one account. A
+// copy saved for someone else is never read, and an account change or sign-out
+// removes it.
+function saveContactsCopy() {
+  const owner = onboardingAccountKey();
+  if (!owner || !contactsKnown) return;
+  try {
+    atomicWriteJsonSync(CONTACTS_CACHE_PATH, { schema: 1, owner, savedAt: new Date().toISOString(), contacts: contactsCache }, { mode: 0o600 });
+  } catch (error) {
+    console.error("[overlay] contacts copy write failed:", error && error.message);
+  }
+}
+function restoreSavedContacts() {
+  if (contactsKnown) return false;
+  const owner = onboardingAccountKey();
+  if (!owner) return false;
+  let saved;
+  try { saved = JSON.parse(fs.readFileSync(CONTACTS_CACHE_PATH, "utf8")); } catch { return false; }
+  if (!saved || saved.schema !== 1 || saved.owner !== owner || !Array.isArray(saved.contacts)) return false;
+  contactsCache = saved.contacts
+    .map(contactBookRow)
+    .filter((c) => c.source !== "granular")
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  contactsFingerprint = contactsFingerprintOf(contactsCache);
+  contactsKnown = true;
+  return true;
+}
+function forgetContactsCopy() {
+  try { fs.rmSync(CONTACTS_CACHE_PATH, { force: true }); } catch {}
 }
 function ensureContactsLoaded() {
   if (!contactsLoadedOnce) contactsLoadedOnce = refreshContacts().catch(() => contactsCache);
@@ -2785,6 +2832,7 @@ function cacheContact(saved) {
     contactsCache = [...contactsCache.filter((c) => c.id !== contact.id), contact]
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
     contactsFingerprint = contactsFingerprintOf(contactsCache);
+    saveContactsCopy();
   }
   return contact;
 }
@@ -2803,6 +2851,7 @@ async function deleteContactFromBook(input) {
   // we just deleted straight back on screen.
   contactsCache = contactsCache.filter((c) => c.id !== contactId);
   contactsFingerprint = contactsFingerprintOf(contactsCache);
+  saveContactsCopy();
   return { ok: true, contacts: await contactsAfterWrite(), deletedContactId: contactId };
 }
 
@@ -2969,6 +3018,8 @@ function buildPayload() {
     outboxRevision: outbox.revision(),
     tasks: [],
     contacts: contactsCache,
+    // False until the book is fetched or restored: the inbox then locks nobody.
+    contactsKnown,
   };
 }
 
@@ -3462,6 +3513,7 @@ async function pushInboxNow(force) {
       reactionStateFingerprint(r.reactions),
     ]),
     contacts: payload.contacts.map((c) => [c.id, c.name, c.email, c.relayUserId, c.onRelay, c.source]),
+    contactsKnown: payload.contactsKnown,
     linkChats: linkChatsFingerprintOf(payload.linkChats),
     // Without these the queue's own progress — waiting, attempted again, sent,
     // refused — would never reach the renderer: nothing else in the payload
@@ -10900,6 +10952,10 @@ function settingsContext() {
     client: null,
   };
 }
+function diagnosticsEnabled() {
+  try { return relaySettings.readStore().diagnosticsOff !== true; }
+  catch { return true; }
+}
 function milestoneRelaysEnabled() {
   try { return require("../bootstrap/relay-rules.cjs").milestoneRelaysEnabled(); }
   catch { return true; }
@@ -10933,9 +10989,9 @@ ipcMain.handle("relay:setSetting", async (_event, id, value) => {
   try {
     const result = await relaySettings.setSetting(settingsContext(), id, value, { actor: "person" });
     onSettingsFileChanged();
-    return { ok: true, ...result, milestoneRelays: milestoneRelaysEnabled() };
+    return { ok: true, ...result, milestoneRelays: milestoneRelaysEnabled(), sendDiagnostics: diagnosticsEnabled() };
   } catch (error) {
-    return { ok: false, error: (error && error.message) || String(error), milestoneRelays: milestoneRelaysEnabled() };
+    return { ok: false, error: (error && error.message) || String(error), milestoneRelays: milestoneRelaysEnabled(), sendDiagnostics: diagnosticsEnabled() };
   }
 });
 // The pill's own switches, saved whole as the person set them.
@@ -11381,6 +11437,10 @@ ipcMain.handle("relay:soundBytes", (_e, name) => {
 });
 
 if (!gotSingleInstanceLock) {
+  // Say so first: a pill that quits here leaves no other trace, and that hid
+  // why Windows updates found no pill (a stopped pill still closing held the
+  // lock; Shane's laptop, 2026-11-30).
+  console.error(`[overlay] ${new Date().toISOString()} another Relay pill holds the single-instance lock; this one (pid=${process.pid} version=${pillVersion()}) is exiting`);
   // Leave at once: quit() waits on ready and window teardown that a losing
   // second copy never needs.
   app.exit(0);

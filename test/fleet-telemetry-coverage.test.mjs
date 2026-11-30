@@ -259,6 +259,8 @@ const NOT_FAILURE_RECORDS = [
   "request.json", "restored.json", "retention.json", "runtime-good.json", "runtime-links.json", "runtime-manifest.json",
   "runtime-previous-good.json", "scheduler.json", "session-directory.json", "settings.json", "settings.local.json",
   "setup-intent.json", "state.json", "task-completion-wake.json", "task-ledger.json", "topics.json", "trust.json", "upload.json",
+  // Diagnostics bookkeeping: a pending log-extract request and when one was last sent.
+  "log-request.json", "logs-sent.json",
 ];
 
 function sourceFiles(directory) {

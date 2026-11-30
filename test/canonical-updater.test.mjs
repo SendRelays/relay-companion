@@ -381,6 +381,48 @@ test("the broker descriptor is written for the target's own release and config r
   assert.equal(provisionBrokerForTarget({ packageRoot: "/x", node: "/n" }, { env: {}, provision: () => { throw new Error("no"); } }).ok, false);
 });
 
+// 0.1.653 on Shane's laptop, 2026-11-30: the stopped pill took minutes to
+// finish exiting, the new pill quit on Electron's single-instance lock without
+// a word, and every health sample saw the new daemon and no pill.
+test("Windows activation waits for stopped processes and the last pill to exit, then starts the pill again if none came up", async () => {
+  const target = {
+    node: "C:\\Relay\\node.exe",
+    bin: "C:\\Relay\\runtime\\releases\\653\\node_modules\\relay-companion\\bin\\relay.js",
+    packageRoot: "C:\\Relay\\runtime\\releases\\653\\node_modules\\relay-companion",
+  };
+  const daemon = `node ${target.bin} daemon`;
+  const pill = `electron ${target.packageRoot}\\overlay\\main.cjs`;
+  let clock = 0, closing = 2, pillRuns = 0;
+  const events = [];
+  const run = (command, args) => {
+    const line = [command, ...args].join(" ");
+    if (/Terminate/.test(line)) { events.push("stop"); return { status: 0, stdout: "4100\r\n4200\r\n" }; }
+    if (/Get-Process -Id 4100,4200,27952/.test(line)) {
+      events.push("check");
+      return { status: 0, stdout: closing-- > 0 ? "27952 electron\r\n" : "" };
+    }
+    if (/GetOwnerSid/.test(line)) return { status: 0, stdout: pillRuns >= 2 ? `${daemon}\r\n${pill}\r\n` : `${daemon}\r\n` };
+    if (command === "schtasks.exe" && args[0] === "/Run") { events.push(args[2]); if (/Pill/.test(args[2])) pillRuns += 1; }
+    return { status: 0, stdout: "" };
+  };
+  const options = { platform: "win32", run, now: () => clock, sleep: async (ms) => { clock += ms; },
+    provisionBroker: () => ({ ok: true }), readPillPid: () => 27952, verifyReady: async () => ({ ok: true }),
+    drain: async () => () => {} };
+  const result = await activateCanonicalRuntime(target, options);
+  assert.equal(result.ok, true);
+  assert.deepEqual(events.slice(0, 6), ["stop", "check", "check", "check", "Relay Companion Pill", "Relay Companion Daemon"]);
+  assert.equal(pillRuns, 2, "the pill task ran again once the daemon was up without a pill");
+  assert.deepEqual(result.windowsStop, { stopped: 2, stillExiting: 0, exitWaitMs: 2000, pillRestarts: 1 });
+
+  // When no pill ever comes up, the failure says what the stop and restart did.
+  clock = 0; closing = 0; pillRuns = -1000;
+  const failed = await activateCanonicalRuntime(target, { ...options, attempts: 30 });
+  assert.equal(failed.reason, "exact-root-health-failed");
+  assert.equal(failed.evidence.missingPill, 30);
+  assert.equal(failed.evidence.stopped, 2);
+  assert.ok(failed.evidence.pillRestarts >= 1);
+});
+
 test("Windows activation restarts tasks pill-first and rejects processes from an old root", async () => {
   const target = {
     node: "C:\\Relay\\node.exe",

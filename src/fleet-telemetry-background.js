@@ -25,12 +25,18 @@ export async function collectFleetTelemetryInBackground(context, signal, {
   const stdout = await new Promise((resolve, reject) => {
     const child = execFile(query.command, query.args, {
       encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024,
-    }, (error, output) => {
+    }, (error, output, errorOutput) => {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
       process.removeListener("exit", cancel);
       if (signal.aborted) reject(signal.reason);
-      else if (error) reject(tagged(error, "process-query", queryTimedOut ? "timeout" : "service-process-query-failed"));
+      else if (error) {
+        // Keep why the query failed: PowerShell's own error text, its exit code.
+        error.stderr = String(errorOutput || "").trim().slice(0, 1500);
+        error.diagnosticEvidence = { exitCode: Number.isInteger(error.code) ? error.code : null, killed: error.killed === true,
+          signal: error.signal || null, timedOut: queryTimedOut, stdoutBytes: Buffer.byteLength(String(output || "")) };
+        reject(tagged(error, "process-query", queryTimedOut ? "timeout" : "service-process-query-failed"));
+      }
       else resolve(output);
     });
     const cancel = () => child.kill();
@@ -129,6 +135,8 @@ export function createFleetTelemetryCache({
           outcome: cancelled ? "skipped" : sleptThrough ? "deferred" : "failed",
           code: sleptThrough && !cancelled ? "interrupted-by-sleep" : error?.diagnosticCode || "collection-failed",
           elapsedMs: now() - run.at,
+          // The text behind the code: a process query's exit code and stderr, a timeout.
+          ...(cancelled ? {} : { error, evidence: error?.diagnosticEvidence }),
         }, { homeDir: snapshot.homeDir });
         // Diagnostic failures cannot fail the API request or escape as an
         // unhandled rejection. Retry at most once per cooldown.

@@ -2986,6 +2986,7 @@
   .sx-faint { color:var(--muted-3); }
   .sx-strong { font-weight:600; color:var(--ink); }
   .sx-warn-text { color:var(--warn); }
+  .sx-stale-text { color:var(--muted-3); }
   .sx-meta { color:var(--muted); font-size:var(--fs-meta); }
   .sx-error { color:var(--danger); font-size:var(--fs-meta); }
   .sx-none { color:var(--muted); font-size:12px; }
@@ -3031,6 +3032,20 @@
   .sx-board-link { font-size:11.5px; }
   .sx-board-link:hover, .sx-inline-link:hover { text-decoration:underline; text-underline-offset:2px; }
   .sx-section { margin-top:22px; min-width:0; }
+  .sx-cloud { padding:12px 14px; border:1px solid var(--hair); border-radius:var(--r-2, 10px); }
+  .sx-cloud.ok { padding:10px 14px; }
+  .sx-cloud .sx-section-head { margin-bottom:6px; }
+  .sx-cloud .sx-section-head h2 { font-size:16px; }
+  .sx-cloud-line { color:var(--ink); font-size:13px; line-height:1.45; }
+  .sx-cloud-line .setup-dot { display:inline-block; margin-right:7px; vertical-align:middle; }
+  .sx-cloud-note { margin-top:8px; color:var(--muted); font-size:12px; line-height:1.4; }
+  .sx-cloud .sx-actions { margin-top:10px; }
+  .sx-cloud .su-keys-row { font-size:12.5px; }
+  .sx-cloud-row { display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-top:1px solid var(--hair); }
+  .sx-cloud-row:first-of-type { border-top:0; padding-top:2px; }
+  .sx-cloud-logo { width:18px; height:18px; margin-top:1px; flex:none; }
+  .sx-cloud-body { min-width:0; flex:1; }
+  .sx-cloud-name { font-weight:600; font-size:13px; color:var(--ink); margin-bottom:2px; }
   .sx-section-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px; }
   .sx-section-head h2 { font:500 19px/1.2 var(--serif); letter-spacing:-.01em; color:var(--ink); }
   .sx-count { margin-left:7px; font:12px var(--sans); color:var(--muted); }
@@ -11020,6 +11035,8 @@
   }
   async function loadSessions({ quiet = false } = {}) {
     if (!sessionsEnabled()) return;
+    // The cloud card needs to know whether Relay is on the Claude account.
+    if (!setupSnapshot && !setupLoading) void refreshSetup().then(() => { if (activeView === "sessions") renderSessions(); });
     // A poll never stacks on a poll; an explicit refresh supersedes one.
     if (quiet && sessionsState.inFlight) return;
     const generation = ++sessionsState.generation;
@@ -11069,6 +11086,58 @@
     return { now:Date.now(), fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "", replying:s.replying, wake:s.wake, errors:s.errors,
       armed:s.armed, pending:s.pending, editingBoard:s.editingBoard, boardDraft:s.boardDraft, trailAll:s.trailAll, openDetails:s.openDetails };
   }
+  // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
+  // session in the cloud has no Relay app: it reaches Relay only through the
+  // Relay connector on the person's Claude account, and without it the
+  // session cannot see or join these boards. The overview says so plainly and
+  // offers the same "add Relay to Claude" step as You › Your AIs. Other AIs'
+  // cloud agents (Codex cloud tasks, Gemini, Grok) cannot add a connector like
+  // Relay's yet, so they are named once, honestly, with no button.
+  let sessionsCloudWaiting = false;
+  let sessionsCloudTimer = null;
+  function sessionsCloudLive() {
+    return setupConnectionsFor("claude").some((item) => item.kind === "connector" && setupConnectionLive(item));
+  }
+  function sessionsCloudHtml() {
+    if (!setupSnapshot) return "";
+    const live = sessionsCloudLive();
+    if (live && sessionsCloudWaiting) { sessionsCloudWaiting = false; stopSessionsCloudPoll(); }
+    const row = (name, mark, body) => `<div class="sx-cloud-row"><img class="sx-cloud-logo" src="${mark}" alt="" /><div class="sx-cloud-body"><p class="sx-cloud-name">${name}</p>${body}</div></div>`;
+    // Claude: cloud sessions join boards through the Claude account's connector.
+    const waiting = sessionsCloudWaiting || setupSnapshot?.claudeConnector?.started;
+    const claude = live
+      ? `<p class="sx-cloud-line">${setupDotHtml("ok")}Claude Code sessions in the cloud can join these boards.</p>`
+      : `<p class="sx-cloud-line"><b>Not set up.</b> Claude Code sessions in the cloud can't see or join these boards until Relay is connected to your Claude account.</p>
+        ${waiting
+          ? `<div class="setup-tray-copy">Relay is filled in there. Now:</div>${claudeKeysHtml(false)}
+            <div class="sx-actions"><button type="button" class="sx-btn" data-sx-cloud-connect="claude">Open Claude again</button><button type="button" class="sx-btn quiet" data-sx-cloud-check>Check again</button></div>`
+          : `<div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-cloud-connect="claude"${setupPreparing === "claude" ? " disabled" : ""}>${setupPreparing === "claude" ? "Opening Claude…" : "Add Relay to Claude"}</button></div>`}`;
+    // ChatGPT: its chats read and send Relays through Relay's ChatGPT app or a
+    // setup message; the full flow lives in You › Your AIs, so the button goes there.
+    const chatgptLive = setupConnectionsFor("chatgpt").some(setupConnectionLive);
+    const chatgpt = chatgptLive
+      ? `<p class="sx-cloud-line">${setupDotHtml("ok")}ChatGPT chats can read and send your Relays. They don't join boards.</p>`
+      : `<p class="sx-cloud-line"><b>Not set up.</b> ChatGPT chats can't read or send your Relays.</p>
+        <div class="sx-actions"><button type="button" class="sx-btn" data-sx-cloud-open="chatgpt">Set up ChatGPT</button></div>`;
+    return `<section class="sx-section sx-cloud${live ? " ok" : ""}"><div class="sx-section-head"><h2>AIs in the cloud</h2></div>
+      ${row("Claude", SETUP_WEB.claude.mark, claude)}
+      ${row("ChatGPT", SETUP_WEB.chatgpt.mark, chatgpt)}
+      ${setupError ? `<p class="sx-obs bad">${esc(setupError)}</p>` : ""}
+      <p class="sx-cloud-note">Codex cloud tasks, Gemini and Grok can't connect to Relay yet. Your sessions on this computer join boards through the Relay app.</p></section>`;
+  }
+  function stopSessionsCloudPoll() {
+    if (sessionsCloudTimer) clearInterval(sessionsCloudTimer);
+    sessionsCloudTimer = null;
+  }
+  // While the person finishes adding Relay in Claude, look again every few
+  // seconds, only while this page is on screen.
+  function startSessionsCloudPoll() {
+    stopSessionsCloudPoll();
+    sessionsCloudTimer = setInterval(() => {
+      if (activeView !== "sessions" || !sessionsCloudWaiting) { stopSessionsCloudPoll(); return; }
+      void refreshSetup({ force:true }).then(() => renderSessions());
+    }, 4000);
+  }
   function sessionsBodyHtml(wide) {
     const s = sessionsState;
     if (!sessionsEnabled()) return "";
@@ -11088,7 +11157,7 @@
         : s.boardError ? SessionsView.messageHtml(s.boardError, { back:true, tone:"bad" })
         : SessionsView.messageHtml("Loading the board…", { back:true });
     } else {
-      content = SessionsView.overviewHtml(s.overview, ctx);
+      content = sessionsCloudHtml() + SessionsView.overviewHtml(s.overview, ctx);
     }
     return header + rail + content;
   }
@@ -11161,6 +11230,25 @@
   async function onSessionsClick(event) {
     const hit = (attr) => event.target.closest(`[${attr}]`);
     let el;
+    if ((el = hit("data-sx-cloud-connect"))) {
+      sessionsCloudWaiting = true;
+      renderSessions({ force:true });
+      await setupStartWeb(el.getAttribute("data-sx-cloud-connect"));
+      renderSessions({ force:true });
+      startSessionsCloudPoll();
+      return;
+    }
+    if ((el = hit("data-sx-cloud-open"))) {
+      // The full setup for this AI lives in You › Your AIs: open it at its row.
+      setupTray = el.getAttribute("data-sx-cloud-open");
+      openSetupPage(setupTray);
+      return;
+    }
+    if ((el = hit("data-sx-cloud-check"))) {
+      await refreshSetup({ force:true });
+      renderSessions({ force:true });
+      return;
+    }
     if ((el = hit("data-sx-post"))) {
       selectSessions(el.getAttribute("data-sx-post"), { postId:el.getAttribute("data-sx-post-id") || null });
       return;
@@ -15321,6 +15409,10 @@
   }
   function isRequestRoom(room, known = knownAddresses()) {
     if (!room || room.isGroup) return false;
+    // An empty book is not proof of a stranger: until the contacts are fetched
+    // or restored, nobody is locked (2026-11-30, a start during an outage
+    // locked every sender, contacts included).
+    if (payload.contactsKnown === false) return false;
     const address = roomAddress(room);
     if (!address || known.has(address)) return false;
     if ((room.msgs || []).some((message) => message.direction === "out")) return false;
@@ -21929,6 +22021,21 @@
             ${svSwitchHtml("milestoneRelays", on, { label: "Draft a Relay when work is done" })}
           </div>`;
   }
+  // SEND DIAGNOSTICS (2026-11-30). When one of Relay's background parts fails,
+  // it sends what it saw and its own service logs, credentials removed, so the
+  // problem can be fixed without asking the person. On until they turn it off;
+  // the privacy notice says so. It is send_diagnostics underneath.
+  function diagnosticsHtml(info) {
+    const on = info.sendDiagnostics !== false;
+    return `
+          <div class="sv-row" id="sendDiagnostics">
+            <span class="sv-row-copy">
+              <span class="sv-row-name">Send diagnostics</span>
+              <span class="sv-row-sub">${on ? "When something breaks, Relay sends what happened" : "Off"}</span>
+            </span>
+            ${svSwitchHtml("sendDiagnostics", on, { label: "Send diagnostics" })}
+          </div>`;
+  }
   function blockedPeopleHtml() {
     return `<button class="sv-row" id="svBlockedPeople" type="button"><span class="sv-row-copy"><span class="sv-row-name">Blocked people</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2.5L5.5 6L2 9.5"/></svg></button>`;
   }
@@ -22049,7 +22156,7 @@
       const connections = window.relay.setupSnapshot ? setupEntryHtml() : "";
       if (connections) html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${connections}</div></div>`;
       html += yourLinkHtml();
-      html += `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">${quietPrefsHtml(info)}${milestoneRelaysHtml(info)}</div></div>`;
+      html += `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">${quietPrefsHtml(info)}${milestoneRelaysHtml(info)}${diagnosticsHtml(info)}</div></div>`;
       html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${blockedPeopleHtml()}${accountRowHtml()}</div></div>`;
       html += accountNotes;
     }
@@ -22300,6 +22407,8 @@
         ? await window.relay.setPillHidden(next)
         : key === "milestoneRelays"
           ? await window.relay.setSetting("milestone_relays", next)
+          : key === "sendDiagnostics"
+          ? await window.relay.setSetting("send_diagnostics", next)
           : await window.relay.setSoundsMuted(next);
     } catch (error) {
       result = { ok: false, error: error?.message };

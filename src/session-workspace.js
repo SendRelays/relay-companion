@@ -11,36 +11,52 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { normalizeOriginKey } from "./repo-identity.js";
 
-// The checkout of a folder rarely changes; its dirty files change constantly
-// but are read only when the session itself calls a board tool.
+// The checkout of a folder rarely changes; its dirty files change constantly.
+// A board tool call reads them at most 20 seconds old; the session-directory
+// heartbeat refreshes them for live sessions at most once a minute, so a
+// board row shows the checkout as it is now, not as it was at the session's
+// last board call. Every session in one checkout shares one reading.
 const CHECKOUT_CACHE_MS = 2 * 60_000;
 const DIRTY_CACHE_MS = 20_000;
+export const HEARTBEAT_DIRTY_CACHE_MS = 60_000;
 const DIRTY_LIMIT = 200;
 const checkouts = new Map();
 const dirty = new Map();
 
-function git(args, cwd, timeoutMs = 2_000) {
+/** stdout of a git command; "" on failure, or null when `nullOnError` is set. */
+function git(args, cwd, timeoutMs = 2_000, nullOnError = false) {
   return new Promise((resolve) => {
     execFile("git", args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout) => {
-      resolve(error ? "" : String(stdout || ""));
+      resolve(error ? (nullOnError ? null : "") : String(stdout || ""));
     });
   });
 }
 
-/** Paths from `git status --porcelain=v1 -z`, repository-relative. */
-export function parsePorcelainZ(output) {
+/**
+ * The first `limit` paths from `git status --porcelain=v1 -z`, repository-relative,
+ * and how many there are in all, so a trimmed list can say "50 of 212".
+ */
+export function summarizePorcelainZ(output, limit = DIRTY_LIMIT) {
   const entries = String(output || "").split("\0");
   const files = [];
+  const all = new Set();
+  let count = 0;
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
     if (!entry || entry.length < 4) continue;
     const status = entry.slice(0, 2);
-    files.push(entry.slice(3));
+    count += 1;
+    if (files.length < limit) files.push(entry.slice(3));
+    all.add(entry.slice(3));
     // A rename or copy is followed by its original path; skip it.
     if (status[0] === "R" || status[0] === "C") index += 1;
-    if (files.length >= DIRTY_LIMIT) break;
   }
-  return files;
+  return { files, count, all };
+}
+
+/** Paths from `git status --porcelain=v1 -z`, repository-relative. */
+export function parsePorcelainZ(output) {
+  return summarizePorcelainZ(output).files;
 }
 
 function cached(map, key, ttlMs, load, now) {
@@ -79,11 +95,23 @@ export async function sessionCheckout(cwd, { now = Date.now() } = {}) {
   return value || { folder: path.basename(key) };
 }
 
-/** Everything a board row observes about the folder, dirty files included. Never throws. */
-export async function sessionWorkspace(cwd, { now = Date.now() } = {}) {
+/**
+ * Everything a board row observes about the folder: its checkout, the first
+ * 200 uncommitted paths, how many there are in all and when git was asked.
+ * The files are the whole checkout's, not one session's. Never throws; a
+ * failed git status leaves the dirty fields out rather than reporting none.
+ */
+export async function sessionWorkspace(cwd, { now = Date.now(), dirtyTtlMs = DIRTY_CACHE_MS } = {}) {
   const checkout = await sessionCheckout(cwd, { now });
   if (!checkout.worktree) return checkout;
-  const files = await cached(dirty, checkout.worktree, DIRTY_CACHE_MS, async () =>
-    parsePorcelainZ(await git(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], checkout.worktree, 4_000)), now);
-  return { ...checkout, dirtyFiles: files || [] };
+  const reading = await cached(dirty, checkout.worktree, dirtyTtlMs, async () => {
+    const output = await git(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], checkout.worktree, 4_000, true);
+    if (output === null) return null;
+    const { files, count, all } = summarizePorcelainZ(output);
+    return { files, count, all, checkedAt: new Date().toISOString() };
+  }, now);
+  if (!reading) return checkout;
+  // dirtySet stays on this computer: it is what a session's own edits are
+  // checked against (session-edits.js), never sent.
+  return { ...checkout, dirtyFiles: reading.files, dirtyCount: reading.count, dirtyCheckedAt: reading.checkedAt, dirtySet: reading.all };
 }

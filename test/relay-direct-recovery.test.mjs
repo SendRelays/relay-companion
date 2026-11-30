@@ -235,7 +235,17 @@ test("direct HTTPS can edit and delete the person's own sent messages under the 
   assert.equal(Object.hasOwn(patch.body, "longForHumanConfirmed"), false);
   const nothing = await f.run(["--transport=https", "call", "relay_message_edit"], { relayId: "relay_sent", idempotencyKey: "direct-edit-2" });
   assert.equal(nothing.code, 1);
-  assert.match(nothing.stderr, /requires forHuman, forAgent, nature or asks/);
+  assert.match(nothing.stderr, /requires forHuman, forAgent, nature, asks, files or removeAttachmentIds/);
+  // Files ride the same edit: removals by fileId, additions as inline bytes.
+  const filesOnly = await f.run(["--transport=https", "call", "relay_message_edit"], {
+    relayId: "relay_sent", removeAttachmentIds: ["att_old"],
+    attachments: [{ name: "new.txt", contentType: "text/plain", bytes: 3, contentBase64: Buffer.from("new").toString("base64") }],
+    idempotencyKey: "direct-edit-files",
+  });
+  assert.equal(filesOnly.code, 0, filesOnly.stderr);
+  const filesPatch = f.calls.find((call) => call.method === "PATCH" && call.body.idempotencyKey === "direct-edit-files");
+  assert.deepEqual(filesPatch.body.removeAttachmentIds, ["att_old"]);
+  assert.equal(filesPatch.body.attachments[0].name, "new.txt");
   const removed = await f.run(["--transport=https", "call", "relay_message_delete"], { relayId: "relay_sent", idempotencyKey: "direct-delete-1" });
   assert.equal(removed.code, 0, removed.stderr);
   assert.ok(f.calls.some((call) => call.method === "DELETE" && call.path === "/v1/messages/relay_sent" && call.body.idempotencyKey === "direct-delete-1"));

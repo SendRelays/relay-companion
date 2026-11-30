@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "relay",
-  "version": "1.1.88",
+  "version": "1.1.89",
   "consentVersion": 2,
   "baseUrl": "https://sendrelays.com/skills/relay/v1.1.79",
   "files": [
@@ -37,7 +37,7 @@
     },
     {
       "path": "scripts/relay-protocol.mjs",
-      "sha256": "3562eecfc19824d145e93486e7717a01f71a9d5c48b40ba53bf6b6d17360d849"
+      "sha256": "5486624b11b96854f69a13cd43a652110cfc947021c396955cecd23eb5a9f532"
     },
     {
       "path": "scripts/relay-local.mjs",

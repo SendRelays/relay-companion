@@ -1,6 +1,11 @@
 // Read-only catalog entries shared by MCP annotations and Claude Code's
 // bounded allow rules. Keep writes out of this set, even if they feel routine.
 export const READ_ONLY_RELAY_TOOL_NAMES = new Set([
+  // Relay's guides: the sending tools require its receipt, so without this a
+  // person is asked to approve reading Relay's own rules before every first
+  // send (2026-11-30; developer sessions ran with permissions bypassed and
+  // never saw the prompt).
+  "relay_guide",
   "relay_ai_sessions",
   "relay_contacts_search",
   "relay_groups_list",

@@ -16,8 +16,10 @@ test("the pill leaves the Dock before anything else can happen, not only once re
   assert.ok(early < main.indexOf("app.whenReady("), "hidden before ready");
 });
 
-test("a second copy that loses the single-instance race exits at once", () => {
-  assert.match(main, /if \(!gotSingleInstanceLock\) \{\n(?:\s*\/\/[^\n]*\n)*\s*app\.exit\(0\);/);
+test("a second copy that loses the single-instance race says so, then exits at once", () => {
+  // One synchronous log line is allowed: without it a pill that quits here
+  // leaves no trace (Shane's laptop, 2026-11-30). Nothing that waits.
+  assert.match(main, /if \(!gotSingleInstanceLock\) \{\n(?:\s*\/\/[^\n]*\n)*\s*console\.error\(`\[overlay\][^\n]*single-instance lock[^\n]*`\);\n(?:\s*\/\/[^\n]*\n)*\s*app\.exit\(0\);/);
 });
 
 test("an agent is never handed the Electron binary to run the protocol helper", () => {

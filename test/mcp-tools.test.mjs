@@ -30,6 +30,7 @@ import {
 
 test("local MCP marks every retrieval tool read-only without marking writes", () => {
   const expected = new Set([
+    "relay_guide",
     "relay_ai_sessions", "relay_contacts_search", "relay_groups_list",
     "relay_session_updates", "relay_inbox_list", "relay_share_stats",
     "relay_sent_list", "relay_thread_fetch", "relay_chats_list",
@@ -39,9 +40,11 @@ test("local MCP marks every retrieval tool read-only without marking writes", ()
     "relay_onboarding_current", "relay_onboarding_recent_work", "relay_onboarding_wait_pick",
   ]);
   assert.deepEqual(READ_ONLY_RELAY_TOOL_NAMES, expected);
+  // relay_guide is added in front of TOOLS per account (toolsForAccount).
+  assert.equal(toolsForAccount({ requests: true })[0].annotations.readOnlyHint, true);
   assert.deepEqual(
     new Set(TOOLS.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name)),
-    expected,
+    new Set([...expected].filter((name) => name !== "relay_guide")),
   );
   for (const name of ["relay_topic_post", "relay_topic_edit", "relay_send", "relay_connector_call_tool", "relay_mark_read", "relay_onboarding_ideas"]) {
     assert.notEqual(TOOLS.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true, name);

@@ -12,7 +12,17 @@ const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { activateLinuxRuntimeServices, activateMacRuntimeServices, exactRuntimeHealth } = require("./runtime-health.cjs");
+const {
+  activateLinuxRuntimeServices,
+  activateMacRuntimeServices,
+  exactRuntimeHealth,
+  lastReportedPillPid,
+  printedPids,
+  waitForWindowsProcessesGone,
+  windowsPillNeedsRestart,
+  WINDOWS_EXIT_WAIT_MS,
+  WINDOWS_PILL_RETRY_MS,
+} = require("./runtime-health.cjs");
 const { isTemporaryNodePath, relayOwnedNodePath } = require("./owned-node-runtime.cjs");
 const {
   repairRuntimeExecutablePermissions,
@@ -32,7 +42,7 @@ const WINDOWS_RELAY_TASKS = ["Relay Companion Pill", "Relay Companion Daemon"];
 const WINDOWS_STOP_RELAY_SERVICES_PS = [
   "$p=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {",
   "  $_.CommandLine -and ($_.CommandLine -match '[\\\\/]relay-companion[\\\\/]') -and (($_.CommandLine -match '[\\\\/]relay\\.js.*\\bdaemon\\b') -or ($_.CommandLine -match '[\\\\/]overlay[\\\\/]main\\.cjs') -or ($_.CommandLine -match '[\\\\/]mcp-broker-entry\\.js'))",
-  "}; foreach($x in $p){ try { Invoke-CimMethod -InputObject $x -MethodName Terminate -ErrorAction Stop | Out-Null } catch {} }",
+  "}; foreach($x in $p){ try { Invoke-CimMethod -InputObject $x -MethodName Terminate -ErrorAction Stop | Out-Null; [string]$x.ProcessId } catch {} }",
 ].join(" ");
 const packageJson = require("../package.json");
 const trust = require("./trust.json");
@@ -887,21 +897,51 @@ async function waitForRuntimeHealth(runtime, {
   attempts = 60,
   intervalMs = 500,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now = Date.now,
+  // Windows: starts the pill task again while the daemon is up and no pill is
+  // (windowsPillNeedsRestart), at most once per pillRetryMs.
+  restartPill = null,
+  pillRetryMs = WINDOWS_PILL_RETRY_MS,
 } = {}) {
-  let health = null;
+  let health = null, pillStartedAt = now(), pillRestarts = 0;
+  const withRestarts = (value) => (pillRestarts ? { ...value, pillRestarts } : value);
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     health = await healthCheck(runtime, { platform });
-    if (health?.ok) return health;
+    if (health?.ok) return withRestarts(health);
+    if (restartPill && windowsPillNeedsRestart(health) && now() - pillStartedAt >= pillRetryMs) {
+      restartPill();
+      pillStartedAt = now();
+      pillRestarts += 1;
+    }
     if (attempt + 1 < attempts) await sleep(intervalMs);
   }
-  return health || { ok: false, daemon: false, pill: false };
+  return withRestarts(health || { ok: false, daemon: false, pill: false });
 }
 
 // Scheduled Tasks launch through wscript and return before their real children.
 // Ending the task can therefore leave the old daemon/pill alive, where they win
 // the singleton race and make exact-root health reject an otherwise valid runtime.
-function stopPreviousWindowsRuntime({ platform = process.platform, spawnImpl = spawnSync } = {}) {
+//
+// Terminating them is not the end either. On a machine that is paging hard, a
+// stopped pill can take minutes to finish exiting, and while Windows still lists
+// it, it holds Electron's single-instance lock: the pill setup starts next quits
+// on that lock without a word, and setup fails with "pill did not start". This
+// is how Windows updates rolled back on Shane's laptop on 2026-11-30. So this
+// waits for every process it stopped, and for the pill that last reported in
+// (the installer may already have stopped it: previous-pill.cjs), to leave the
+// process list. Past the wait setup goes ahead, and the health wait starts the
+// pill again if none came up.
+async function stopPreviousWindowsRuntime({
+  platform = process.platform,
+  spawnImpl = spawnSync,
+  homeDir = os.homedir(),
+  readPillPid = () => lastReportedPillPid(homeDir),
+  sleep,
+  now = Date.now,
+  exitWaitMs = WINDOWS_EXIT_WAIT_MS,
+} = {}) {
   if (platform !== "win32") return { ok: true, attempted: false, detail: "" };
+  const lastPill = readPillPid();
   for (const task of WINDOWS_RELAY_TASKS) {
     spawnImpl("schtasks.exe", ["/End", "/TN", task], { stdio: "ignore", windowsHide: true });
   }
@@ -910,11 +950,18 @@ function stopPreviousWindowsRuntime({ platform = process.platform, spawnImpl = s
     ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_STOP_RELAY_SERVICES_PS],
     { encoding: "utf8", windowsHide: true },
   );
-  return {
-    ok: Boolean(stopped && !stopped.error && stopped.status === 0),
-    attempted: true,
-    detail: stopped?.error?.message || String(stopped?.stderr || stopped?.stdout || "").trim(),
-  };
+  const ok = Boolean(stopped && !stopped.error && stopped.status === 0);
+  if (!ok) return { ok, attempted: true, detail: stopped?.error?.message || String(stopped?.stderr || stopped?.stdout || "").trim() };
+  const pids = printedPids(stopped.stdout);
+  const awaited = [...pids, ...(lastPill ? [{ pid: lastPill, name: "electron" }] : [])];
+  let gone = null;
+  if (awaited.length) {
+    gone = await waitForWindowsProcessesGone(awaited, {
+      run: (command, args) => spawnImpl(command, args, { encoding: "utf8", windowsHide: true }),
+      now, timeoutMs: exitWaitMs, ...(sleep ? { sleep } : {}),
+    });
+  }
+  return { ok, attempted: true, detail: "", stopped: pids.length, stillExiting: gone?.remaining.length || 0 };
 }
 
 const SETUP_COMPATIBILITY_VALUE_FLAGS = new Set([
@@ -1009,6 +1056,10 @@ async function activateRuntime(layout, runtime, version, {
   activationDeadlineMs = 90_000,
   now = Date.now,
   setupCompatibilityArgs = [],
+  // Windows (stopPreviousWindowsRuntime, waitForRuntimeHealth).
+  readPillPid = null,
+  exitWaitMs = WINDOWS_EXIT_WAIT_MS,
+  pillRetryMs = WINDOWS_PILL_RETRY_MS,
 } = {}) {
   let previous = null;
   try { previous = JSON.parse(readFileSync(layout.pointerPath, "utf8")); } catch {}
@@ -1105,7 +1156,8 @@ async function activateRuntime(layout, runtime, version, {
     fail(message);
   }
 
-  const stopped = stopPreviousWindowsRuntime({ platform, spawnImpl });
+  const stopped = await stopPreviousWindowsRuntime({ platform, spawnImpl, homeDir, now, exitWaitMs,
+    ...(readPillPid ? { readPillPid } : {}), ...(sleep ? { sleep } : {}) });
   if (!stopped.ok) {
     const message = `Relay runtime activation could not stop the previous desktop services${stopped.detail ? ` (${stopped.detail})` : ""}.`;
     rollback(message);
@@ -1163,9 +1215,15 @@ async function activateRuntime(layout, runtime, version, {
     health = activated.health;
   } else {
     health = await waitForRuntimeHealth(runtime, {
+      platform,
       healthCheck,
       attempts: healthAttempts,
       intervalMs: healthIntervalMs,
+      now,
+      pillRetryMs,
+      ...(platform === "win32" ? {
+        restartPill: () => spawnImpl("schtasks.exe", ["/Run", "/TN", WINDOWS_RELAY_TASKS[0]], { stdio: "ignore", windowsHide: true }),
+      } : {}),
       ...(sleep ? { sleep } : {}),
     });
   }

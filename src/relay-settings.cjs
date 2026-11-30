@@ -328,6 +328,18 @@ const SETTINGS = [
     },
   },
   {
+    // Read directly by the diagnostics reporter (bootstrap/diagnostics-reporter.cjs),
+    // which runs without the app: the field name is part of that contract.
+    id: "send_diagnostics",
+    label: "Send diagnostics",
+    where: "You › Send diagnostics",
+    description: "Whether Relay sends what it saw when one of its background parts fails (the error, its own processes, free memory and disk, and the recent lines of its own service logs, with credentials removed), so Relay can fix problems on this computer without asking. On by default.",
+    type: "boolean",
+    scope: "device",
+    read: (ctx) => readStore(ctx.options).diagnosticsOff !== true,
+    write: (ctx, value) => patchDevice({ diagnosticsOff: value !== true }, ctx.options),
+  },
+  {
     id: "play_sounds",
     label: "Sounds",
     where: "You › Sounds",

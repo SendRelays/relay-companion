@@ -105,7 +105,7 @@ try {
   assert.ok((await page.evaluate(() => window.calls.filter(c => c[0] === 'overview').map(c => c[1]))).every(value => value === tz), 'the overview is asked for in this computer\'s time zone');
   const text = await page.locator('#sessionsBody').innerText();
   for (const words of ['Need you', 'Working', 'Done today', 'Boards', 'Needs you · 2', 'Asked you, word for word', 'Should I drop the old table now?', 'Or wait a release?',
-    'A session answered that this needs you', 'Overlaps with another session', 'Stale claim', 'Active claim', 'Achieved', 'Shipped the API', 'Session m_ask planned:',
+    'A session answered that this needs you', 'Overlaps with another session', 'Plan', 'Achieved', 'Shipped the API', 'Session m_ask planned:',
     'Between sessions', 'From you', 'Accepted', 'Delivered', 'directive the human line', 'Codex', 'cloud']) {
     assert.ok(text.toLowerCase().includes(words.toLowerCase()), `overview shows ${words}`);
   }

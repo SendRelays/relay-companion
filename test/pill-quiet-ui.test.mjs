@@ -87,9 +87,10 @@ test("only arrivals the style lets through are queued; the rest are presented by
 
 test("the notification section stops clicks, so flipping a switch never folds the card", () => {
   // The preferences card is one .sv-group wrapping the Notifications row, the
-  // sound switch and the draft-a-Relay switch; the wrapper itself stops clicks.
+  // sound switch, the draft-a-Relay switch and the diagnostics switch; the
+  // wrapper itself stops clicks.
   const settings = between(html, "function renderSettings()", "function wireSettings()");
-  assert.match(settings, /html \+= `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">\$\{quietPrefsHtml\(info\)\}\$\{milestoneRelaysHtml\(info\)\}<\/div><\/div>`;/);
+  assert.match(settings, /html \+= `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">\$\{quietPrefsHtml\(info\)\}\$\{milestoneRelaysHtml\(info\)\}\$\{diagnosticsHtml\(info\)\}<\/div><\/div>`;/);
   // and wireSettings really stops every data-stop zone.
   const wire = between(html, "function wireSettings()", "// Managing addresses lives on the web");
   assert.match(wire, /for \(const z of settingsViewEl\.querySelectorAll\('\[data-stop="1"\]'\)\) \{\s*z\.addEventListener\("click", \(e\) => e\.stopPropagation\(\)\);/);

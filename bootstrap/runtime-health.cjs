@@ -5,6 +5,7 @@ const os = require("node:os");
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const { systemdImportEnvironmentArgs } = require("./linux-systemd.cjs");
+const { relayProcesses, scrub } = require("./diagnostic-evidence.cjs");
 
 const DAEMON_LABEL = "work.relay.companion";
 const PILL_LABEL = "work.relay.companion.pill";
@@ -34,7 +35,13 @@ function defaultRun(command, args, options = {}) {
 
 function runtimeProcessQuery(platform) {
   if (platform === "win32") {
-    const script = "$ErrorActionPreference = 'Stop'; $relaySid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -match 'node_modules[\\\\/]relay-companion[\\\\/]' } | ForEach-Object { $relayOwner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction Stop; if (-not $relayOwner.Sid) { throw 'service-owner-query-failed' }; if ($relayOwner.Sid -eq $relaySid) { $_.CommandLine } }";
+    // A matching process can exit between the listing and its owner lookup;
+    // WMI then answers "Not found" (0x80041002, ObjectNotFound). That process
+    // is gone, so it is skipped. Before, it failed the whole sample: during an
+    // activation, when short-lived Relay commands come and go, about one sample
+    // in ten, and three in four during a rollback (Shane's laptop, 2026-11-30).
+    // Any other owner-lookup failure still fails the sample.
+    const script = "$ErrorActionPreference = 'Stop'; $relaySid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.CommandLine -match 'node_modules[\\\\/]relay-companion[\\\\/]' } | ForEach-Object { $relayProcess = $_; try { $relayOwner = Invoke-CimMethod -InputObject $relayProcess -MethodName GetOwnerSid -ErrorAction Stop } catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { return }; throw }; if (-not $relayOwner.Sid) { throw 'service-owner-query-failed' }; if ($relayOwner.Sid -eq $relaySid) { $relayProcess.CommandLine } }";
     return { command: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", script] };
   }
   return { command: "/bin/ps", args: ["-axo", "uid=,command="] };
@@ -63,6 +70,78 @@ function processAlive(pid) {
   try { process.kill(value, 0); return true; } catch (error) { return error?.code === "EPERM"; }
 }
 
+// Windows keeps a terminated process in its process list until it has really
+// finished exiting, and on a machine that is paging hard an Electron pill can
+// take minutes to get there: Shane's laptop, 2026-11-30, had one stuck for over
+// eight minutes with 0 handles, one thread in Wait:Executive and an empty
+// command line. Until it is gone it still holds Electron's single-instance
+// lock, so a new pill started meanwhile quits at once without a word, and the
+// activation waits for a pill that never comes. process.kill(pid, 0) already
+// reports such a process as dead; Get-Process still lists it, which is the
+// answer that matters here. An entry with a `name` counts only while the pid
+// belongs to a process of that name, so a stale pid reused by another program
+// is not waited for.
+function windowsProcessesPresent(entries, { run = defaultRun } = {}) {
+  const wanted = new Map();
+  for (const entry of entries || []) {
+    const pid = Number(entry?.pid ?? entry);
+    if (Number.isSafeInteger(pid) && pid > 0) wanted.set(pid, entry?.name ? String(entry.name).toLowerCase() : null);
+  }
+  if (!wanted.size) return { known: true, present: [] };
+  const script = `Get-Process -Id ${[...wanted.keys()].join(",")} -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Id + ' ' + $_.ProcessName }; exit 0`;
+  let result;
+  try { result = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]); } catch (error) { result = { error }; }
+  if (!commandOk(result)) return { known: false, present: [...wanted.keys()] };
+  const present = new Set();
+  for (const line of String(result.stdout || "").split(/\r?\n/)) {
+    const match = line.trim().match(/^(\d+)\s+(\S+)$/);
+    if (!match || !wanted.has(Number(match[1]))) continue;
+    const name = wanted.get(Number(match[1]));
+    if (name && match[2].toLowerCase() !== name) continue;
+    present.add(Number(match[1]));
+  }
+  return { known: true, present: [...present] };
+}
+
+/** Wait until none of `entries` is in Windows' process list, or `timeoutMs` passes. */
+async function waitForWindowsProcessesGone(entries, {
+  run = defaultRun,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now = Date.now,
+  timeoutMs = 90_000,
+  pollMs = 1000,
+} = {}) {
+  const started = now();
+  let observed = windowsProcessesPresent(entries, { run });
+  while (observed.present.length && now() - started < timeoutMs) {
+    await sleep(pollMs);
+    observed = windowsProcessesPresent(entries, { run });
+  }
+  return { ok: observed.present.length === 0, remaining: observed.present, known: observed.known, waitedMs: now() - started };
+}
+
+/**
+ * The pid the running pill last wrote to its heartbeat file
+ * (~/.relay/recovery/pill.json, src/pill-liveness.cjs), or null. Read before a
+ * stop: a pill that an earlier attempt stopped and that is still closing has an
+ * unreadable command line, so no stop script can see it.
+ */
+function lastReportedPillPid(homeDir = os.homedir()) {
+  try {
+    const pid = JSON.parse(fs.readFileSync(path.join(homeDir, ".relay", "recovery", "pill.json"), "utf8"))?.pid;
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  } catch { return null; }
+}
+
+/** The pids a Windows stop script printed, one per line. */
+function printedPids(stdout) {
+  const pids = new Set();
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    if (/^\s*\d+\s*$/.test(line) && Number(line) > 0) pids.add(Number(line));
+  }
+  return [...pids];
+}
+
 function exactRuntimeHealth(target, {
   platform = process.platform,
   run = defaultRun,
@@ -88,7 +167,12 @@ function exactRuntimeHealth(target, {
     let result;
     try { result = run(query.command, query.args); } catch (error) { result = { error }; }
     // An unavailable observer is not evidence that either service disappeared.
-    if (!commandOk(result)) return { ok: false, known: false, reason: "service-process-query-failed", packageRoot: target.packageRoot };
+    // Say why it was unavailable: a timeout, an exit code and its stderr.
+    if (!commandOk(result)) {
+      const queryError = result?.error?.code === "ETIMEDOUT" ? "timeout"
+        : scrub([result?.error?.message, Number.isInteger(result?.status) ? `exit ${result.status}` : null, String(result?.stderr || "").trim()].filter(Boolean).join(" | ")).slice(0, 600);
+      return { ok: false, known: false, reason: "service-process-query-failed", queryError, packageRoot: target.packageRoot };
+    }
     observed = parseRuntimeProcessCommands(result.stdout, platform, userId);
   }
   const lines = withoutWindowsShellWrappers(observed);
@@ -105,7 +189,45 @@ function exactRuntimeHealth(target, {
   const oldBroker = brokers.some((line) => !normalize(line).includes(normalize(target.packageRoot)));
   const oldDaemon = relayDaemons.some((line) => !normalize(line).includes(daemonNeedle));
   const oldPill = relayPills.some((line) => !normalize(line).includes(pillNeedle));
-  return { ok: daemon && pill && !oldDaemon && !oldPill && !oldBroker, known: true, daemon, pill, daemonCount, pillCount, brokerCount: brokers.length, oldBroker, oldDaemon, oldPill, packageRoot: target.packageRoot };
+  return { ok: daemon && pill && !oldDaemon && !oldPill && !oldBroker, known: true, daemon, pill, daemonCount, pillCount, brokerCount: brokers.length, oldBroker, oldDaemon, oldPill, packageRoot: target.packageRoot,
+    processes: relayProcesses(lines, { packageRoot: target.packageRoot }) };
+}
+
+/** The facts of one health sample, for a failure record: no paths, no command lines. */
+function healthFacts(health) {
+  if (!health || typeof health !== "object") return null;
+  const facts = {};
+  for (const key of ["ok", "known", "reason", "daemon", "pill", "daemonCount", "pillCount", "brokerCount", "oldDaemon", "oldPill", "oldBroker", "queryError", "cheap"]) {
+    if (health[key] !== undefined) facts[key] = health[key];
+  }
+  return facts;
+}
+
+/** Every sample an activation took, summed, plus the last one: what the deadline saw. */
+function healthTally() {
+  const tally = { attempts: 0, unknown: 0, unhealthy: 0, missingDaemon: 0, missingPill: 0, duplicates: 0, oldDaemon: 0, oldPill: 0, oldBroker: 0, queryTimeouts: 0 };
+  let last = null, lastKnown = null;
+  return {
+    add(health) {
+      tally.attempts += 1;
+      if (!health || health.known === false) {
+        tally.unknown += 1;
+        if (health?.queryError === "timeout") tally.queryTimeouts += 1;
+      } else if (!health.ok) {
+        tally.unhealthy += 1;
+        if (health.daemonCount === 0) tally.missingDaemon += 1;
+        if (health.pillCount === 0) tally.missingPill += 1;
+        if (health.daemonCount > 1 || health.pillCount > 1) tally.duplicates += 1;
+        if (health.oldDaemon) tally.oldDaemon += 1;
+        if (health.oldPill) tally.oldPill += 1;
+        if (health.oldBroker) tally.oldBroker += 1;
+        lastKnown = health;
+      }
+      last = health;
+    },
+    evidence() { return { ...tally, last: healthFacts(last), lastKnown: healthFacts(lastKnown) }; },
+    processes() { return (lastKnown || last)?.processes || null; },
+  };
 }
 
 function linuxPillStatusPath({ homeDir = os.homedir(), env = process.env } = {}) {
@@ -329,14 +451,23 @@ async function activateLinuxRuntimeServices(target, {
     }
   }
   let healthySamples = 0;
+  const tally = healthTally();
+  let pillNotReady = 0, lastReady = null;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const health = await healthCheck(target, { platform, run });
     const ready = pillReadyCheck(target, { homeDir, env, fsImpl });
+    tally.add(health);
+    if (!ready?.ok) pillNotReady += 1;
+    lastReady = ready;
     healthySamples = health?.ok && ready?.ok ? healthySamples + 1 : 0;
     if (healthySamples >= Math.max(1, requiredHealthySamples)) return { ok: true, health, ready, healthySamples };
     if (attempt + 1 < attempts) await sleep(healthPollMs);
   }
-  return { ok: false, reason: "exact-root-readiness-failed", detail: `${target.packageRoot}; ${statusPath}` };
+  return { ok: false, reason: "exact-root-readiness-failed", detail: `${target.packageRoot}; ${statusPath}`,
+    evidence: { ...tally.evidence(), pillNotReady, pillStatusReady: lastReady?.status?.ready === true,
+      pillStatusForTarget: lastReady?.status ? lastReady.ok === true || String(lastReady.status.packageRoot || "") === String(target.packageRoot) : false,
+      pillStatusError: lastReady?.detail ? scrub(lastReady.detail).slice(0, 300) : null },
+    processes: tally.processes() };
 }
 
 // Physical memory left for new work. A machine this starved cannot extract a
@@ -402,6 +533,8 @@ async function activateWindowsRuntimeServices(target, {
   activationDeadlineMs = 90_000,
   healthPollMs = 1000,
   settleMs = 800,
+  exitWaitMs = WINDOWS_EXIT_WAIT_MS,
+  pillRetryMs = WINDOWS_PILL_RETRY_MS,
 } = {}) {
   if (platform !== "win32") return { ok: false, reason: "activation-platform-unsupported" };
   if (!target?.packageRoot || !target?.bin) return { ok: false, reason: "activation-target-invalid" };
@@ -414,10 +547,12 @@ async function activateWindowsRuntimeServices(target, {
   if (!commandOk(stopped)) {
     return { ok: false, reason: "service-process-stop-failed", detail: String(stopped?.stderr || stopped?.error?.message || "").trim() };
   }
-  const terminated = String(stopped.stdout || "").split(/\r?\n/)
-    .map((line) => Number(line.trim()))
-    .filter((pid) => Number.isInteger(pid) && pid > 0);
-  if (terminated.length) await sleep(settleMs);
+  const terminated = printedPids(stopped.stdout);
+  if (terminated.length) {
+    await sleep(settleMs);
+    // Start nothing while a stopped pill is still closing (windowsProcessesPresent).
+    await waitForWindowsProcessesGone(terminated, { run, sleep, now, timeoutMs: exitWaitMs });
+  }
   for (const task of tasks) {
     const started = run("schtasks.exe", ["/Run", "/TN", task]);
     if (!commandOk(started)) {
@@ -425,13 +560,33 @@ async function activateWindowsRuntimeServices(target, {
     }
   }
   const deadline = now() + Math.max(1, activationDeadlineMs);
-  let health = null;
+  let health = null, pillStartedAt = now(), pillRestarts = 0;
   while (now() <= deadline) {
     health = await healthCheck(target, { platform, run });
-    if (health?.ok) return { ok: true, health, terminated };
+    if (health?.ok) return { ok: true, health, terminated, pillRestarts };
+    if (windowsPillNeedsRestart(health) && now() - pillStartedAt >= pillRetryMs) {
+      run("schtasks.exe", ["/Run", "/TN", WINDOWS_PILL_TASK]);
+      pillStartedAt = now();
+      pillRestarts += 1;
+    }
     await sleep(healthPollMs);
   }
-  return { ok: false, reason: "activation-deadline-exceeded", detail: target.packageRoot, health, terminated };
+  return { ok: false, reason: "activation-deadline-exceeded", detail: target.packageRoot, health, terminated, pillRestarts };
+}
+
+// How long a Windows restart waits for stopped processes to leave the process
+// list before starting anything, and how often it starts the pill task again
+// while the daemon is up and no pill is.
+const WINDOWS_EXIT_WAIT_MS = 90_000;
+const WINDOWS_PILL_RETRY_MS = 10_000;
+
+// The daemon came up but no pill did. The pill the task started quit, most
+// likely on Electron's single-instance lock because a pill that was stopped had
+// not finished closing; nothing else starts one again during an activation. A
+// duplicate start is harmless: the task ignores a start while one runs, and a
+// second pill quits on the lock.
+function windowsPillNeedsRestart(health) {
+  return Boolean(health && health.known !== false && health.daemon && health.pillCount === 0 && !health.oldPill);
 }
 
 // Use the existing OS service's idempotent start operation. Never spawn a second
@@ -543,6 +698,8 @@ async function restartInstalledRuntimeServices(target, { platform = process.plat
 }
 
 module.exports = {
+  healthFacts,
+  healthTally,
   restoreMissingPill,
   activateLinuxRuntimeServices,
   activateMacRuntimeServices,
@@ -559,6 +716,13 @@ module.exports = {
   parseRuntimeProcessCommands,
   terminateInstalledServiceProcesses,
   WINDOWS_STOP_INSTALLED_SERVICES_PS,
+  WINDOWS_EXIT_WAIT_MS,
+  WINDOWS_PILL_RETRY_MS,
+  windowsProcessesPresent,
+  waitForWindowsProcessesGone,
+  windowsPillNeedsRestart,
+  printedPids,
+  lastReportedPillPid,
 };
 
 module.exports.processAlive = processAlive;

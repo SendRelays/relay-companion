@@ -14,7 +14,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { activateCanonicalRuntime, ACTIVATION_RESULT_PREFIX } from "./canonical-updater.js";
+
+const require = createRequire(import.meta.url);
 
 export const ACTIVATION_WORKER_ENV = "RELAY_ACTIVATION_WORKER";
 const OWN_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -94,6 +98,36 @@ function compact(result) {
     detail: String(result?.detail || "").slice(0, 2000), unchanged: result?.unchanged === true, truncated: true });
 }
 
+/**
+ * The update worker that ran this is the older release, and it records only a
+ * failure's code. This release records what it saw itself and sends the report
+ * at once with its own reporter, so a release that never activates still
+ * explains why (2026-11-30). Best effort: never changes the verdict.
+ */
+export function reportOwnFailure(result, payload, { record, spawnImpl = spawn, ownPackageRoot = OWN_PACKAGE_ROOT } = {}) {
+  try {
+    let request = null;
+    try { request = JSON.parse(Buffer.from(String(payload || ""), "base64url").toString("utf8")); } catch {}
+    const homeDir = typeof request?.homeDir === "string" ? request.homeDir : os.homedir();
+    const diagnostics = require("../bootstrap/diagnostics.cjs");
+    (record || ((event) => diagnostics.record(event, { homeDir })))({
+      component: "updater", stage: request?.mode === "restore" ? "rollback" : "activation", outcome: "failed",
+      code: result.reason || "unclassified", targetVersion: request?.target?.version || null,
+      evidence: { ...(result.evidence || {}), ownCode: true, mode: request?.mode || null },
+      error: typeof result.detail === "string" ? result.detail : undefined,
+      processes: Array.isArray(result.processes) ? result.processes : undefined,
+    });
+    const reporter = path.join(ownPackageRoot, "bootstrap", "diagnostics-reporter.cjs");
+    if (!fs.existsSync(reporter)) return false;
+    const child = spawnImpl(process.execPath, [reporter], {
+      detached: true, stdio: "ignore", windowsHide: true,
+      env: { ...process.env, RELAY_DIAGNOSTICS_IMMEDIATE: "1", ELECTRON_RUN_AS_NODE: undefined, [ACTIVATION_WORKER_ENV]: undefined },
+    });
+    child.unref?.();
+    return true;
+  } catch { return false; }
+}
+
 if (process.env[ACTIVATION_WORKER_ENV] === "1" && process.argv[2]) {
   (async () => {
     let result;
@@ -106,5 +140,6 @@ if (process.env[ACTIVATION_WORKER_ENV] === "1" && process.argv[2]) {
       result = { ok: false, reason: "delegated-activation-threw", detail: String(error?.message || error).slice(0, 2000) };
     }
     process.stdout.write(`\n${ACTIVATION_RESULT_PREFIX}${compact(result)}\n`);
+    if (result?.ok === false) reportOwnFailure(result, process.argv[2]);
   })().finally(() => { process.exitCode = 0; });
 }

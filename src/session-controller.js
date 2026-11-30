@@ -1,4 +1,5 @@
-import { sessionCheckout } from "./session-workspace.js";
+import { HEARTBEAT_DIRTY_CACHE_MS, sessionWorkspace } from "./session-workspace.js";
+import { sessionOwnEdits } from "./session-edits.js";
 import { randomUUID, createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { commandExists } from "./command-path.js";
@@ -1014,13 +1015,26 @@ export function recordPublishedObservations(ledger, { rows, full }, published, n
   return { ...published, sessions: [...ledger.sessions.values()] };
 }
 
-// Session boards key on a session's repository and show its branch and
-// worktree. Only live sessions are read, at most a few dozen folders, and each
-// folder's checkout is cached for minutes (session-workspace.js), so a large
-// directory of old sessions costs no git calls.
+// Session boards key on a session's repository and show its branch, worktree
+// and the checkout's uncommitted files. Only live sessions are read, at most a
+// few dozen folders; each folder's checkout is cached for minutes and its git
+// status for a minute (session-workspace.js), shared by every session in that
+// checkout, so a large directory of old sessions costs no git calls. Only the
+// first 50 dirty paths travel, the number a board shows, with the full count.
 const CHECKOUT_STATES = new Set(["active", "needs_input", "idle"]);
 const CHECKOUT_FOLDER_LIMIT = 40;
-export async function withCheckouts(observations, { checkout = sessionCheckout } = {}) {
+const HEARTBEAT_DIRTY_FILES = 50;
+const heartbeatWorkspace = (folder) => sessionWorkspace(folder, { dirtyTtlMs: HEARTBEAT_DIRTY_CACHE_MS });
+const HEARTBEAT_EDITED_FILES = 100;
+
+/** The transcript a directory row was read from, for its own edits (session-edits.js). */
+function observationTranscript(row) {
+  if (row.provider === "claude") return row.nativeRef?.transcriptPath || "";
+  if (row.provider === "codex") return row.nativeRef?.sessionPath || "";
+  return "";
+}
+
+export async function withCheckouts(observations, { checkout = heartbeatWorkspace, ownEdits = sessionOwnEdits } = {}) {
   const folders = [];
   for (const row of observations) {
     if (!row?.cwd || !CHECKOUT_STATES.has(row.state) || folders.includes(row.cwd)) continue;
@@ -1032,16 +1046,39 @@ export async function withCheckouts(observations, { checkout = sessionCheckout }
   await Promise.all(folders.map(async (folder) => {
     try { found.set(folder, await checkout(folder)); } catch {}
   }));
-  return observations.map((row) => {
+  return Promise.all(observations.map(async (row) => {
     const value = found.get(row.cwd);
-    if (!value || !CHECKOUT_STATES.has(row.state)) return row;
+    if (!value) return row;
+    // The session's own uncommitted edits are its claim on the board. Left
+    // out (not sent empty) when its transcript cannot be read. A stopped
+    // session in a checkout that is read anyway is checked again from what
+    // was read of its transcript while it ran, so its claim ends when another
+    // session commits or discards its changes.
+    const live = CHECKOUT_STATES.has(row.state);
+    let editedFiles;
+    try {
+      editedFiles = await ownEdits({
+        provider: row.provider,
+        transcriptPath: observationTranscript(row),
+        workspace: value,
+        cwd: row.cwd,
+        cachedOnly: !live,
+      });
+    } catch {
+      editedFiles = undefined;
+    }
+    if (!live) return Array.isArray(editedFiles) ? { ...row, editedFiles: editedFiles.slice(0, HEARTBEAT_EDITED_FILES) } : row;
     return {
       ...row,
       ...(value.repo ? { repo: value.repo } : {}),
       ...(value.branch ? { branch: value.branch } : {}),
       ...(value.worktree ? { worktree: value.worktree } : {}),
+      ...(Array.isArray(value.dirtyFiles) && Number.isInteger(value.dirtyCount)
+        ? { dirtyFiles: value.dirtyFiles.slice(0, HEARTBEAT_DIRTY_FILES), dirtyCount: value.dirtyCount, dirtyCheckedAt: value.dirtyCheckedAt }
+        : {}),
+      ...(Array.isArray(editedFiles) ? { editedFiles: editedFiles.slice(0, HEARTBEAT_EDITED_FILES) } : {}),
     };
-  });
+  }));
 }
 
 export async function runSessionDirectoryOnce({

@@ -574,7 +574,7 @@ test("thin runtime health loads with bootstrap files alone", () => {
   try {
     const bootstrap = path.join(root, "bootstrap");
     fs.mkdirSync(bootstrap, { recursive: true });
-    for (const name of ["linux-systemd.cjs", "runtime-health.cjs"]) {
+    for (const name of ["linux-systemd.cjs", "runtime-health.cjs", "diagnostic-evidence.cjs", "diagnostic-scrub-patterns.cjs"]) {
       fs.copyFileSync(new URL(`../bootstrap/${name}`, import.meta.url), path.join(bootstrap, name));
     }
     const isolatedRequire = createRequire(path.join(root, "smoke.cjs"));
@@ -2030,6 +2030,7 @@ test("bootstrap stops Windows Relay grandchildren before candidate setup", async
           return { status: 0, stdout: "", stderr: "" };
         },
         healthCheck: () => ({ ok: true }),
+        readPillPid: () => null,
       },
     );
     assert.deepEqual(calls.slice(0, 2).map(({ command, args }) => [command, ...args]), [
@@ -2041,6 +2042,52 @@ test("bootstrap stops Windows Relay grandchildren before candidate setup", async
     assert.match(calls[2].args.join(" "), /overlay.*main\\\.cjs/);
     assert.equal(fs.realpathSync(calls[3].command), fs.realpathSync(process.execPath), "candidate setup uses the same Node (possibly through its stable symlink) only after the old grandchildren are swept");
     assert.equal(calls[3].args[0], nextBin);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Shane's laptop, 2026-11-30: a stopped pill took minutes to finish exiting,
+// held Electron's single-instance lock meanwhile, and the next pill quit on it
+// without a word. Setup must not start a pill into that, and must start the
+// pill again if the one it started does not come up.
+test("Windows setup waits for stopped processes and the last pill to exit, then starts the pill again if none came up", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-bootstrap-windows-closing-pill-"));
+  try {
+    const nextPackageRoot = path.join(root, "next", "node_modules", "relay-companion");
+    const nextBin = path.join(nextPackageRoot, "bin", "relay.js");
+    const pointerPath = path.join(root, "current.json");
+    fs.mkdirSync(path.dirname(nextBin), { recursive: true });
+    fs.writeFileSync(nextBin, "// next");
+    let clock = 0, closing = 2, pillRuns = 0;
+    const events = [];
+    const spawnImpl = (command, args) => {
+      const line = [command, ...args].join(" ");
+      if (/Terminate/.test(line)) { events.push("stop"); return { status: 0, stdout: "4100\r\n", stderr: "" }; }
+      if (/Get-Process -Id 4100,27952/.test(line)) {
+        events.push("check");
+        return { status: 0, stdout: closing-- > 0 ? "27952 electron\r\n" : "", stderr: "" };
+      }
+      if (args[0] === nextBin && args[1] === "setup") { events.push("setup"); pillRuns += 1; }
+      if (command === "schtasks.exe" && args[0] === "/Run") { events.push(args[2]); pillRuns += 1; }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const activated = await activateRuntime(
+      { pointerPath, releaseId: "next", releaseRoot: path.dirname(path.dirname(nextPackageRoot)) },
+      { bin: nextBin, packageRoot: nextPackageRoot },
+      version,
+      {
+        platform: "win32", spawnImpl, homeDir: root, readPillPid: () => 27952,
+        now: () => clock, sleep: async (ms) => { clock += ms; },
+        verifyReady: async () => ({ ok: true }),
+        // The pill setup started quit on the lock; the daemon is up.
+        healthCheck: () => pillRuns >= 2 ? { ok: true, known: true, daemon: true, pill: true, pillCount: 1 }
+          : { ok: false, known: true, daemon: true, pill: false, pillCount: 0, oldPill: false },
+      },
+    );
+    assert.ok(activated);
+    assert.deepEqual(events, ["stop", "check", "check", "check", "setup", "Relay Companion Pill"],
+      "setup starts only after the closing pill is gone, and the pill task runs again once");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

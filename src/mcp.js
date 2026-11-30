@@ -2,7 +2,8 @@ import TOPIC_TOOLS from "./topic-tool-contract.cjs";
 import BOARD_CONTRACT from "./board-tool-contract.cjs";
 import GUIDES from "./guide-receipts.cjs";
 import { sessionWorkspace } from "./session-workspace.js";
-import { sessionPlacement } from "./session-directory.js";
+import { claudeTranscriptPath, sessionPlacement } from "./session-directory.js";
+import { codexRolloutPath, sessionOwnEdits } from "./session-edits.js";
 const { TOPIC_EXTRA_TOOLS, TOPIC_POST_FIELDS, TOPIC_FETCH_FIELDS, TOPIC_CONTEXT_INSTRUCTION } = TOPIC_TOOLS;
 import { classificationArguments, classificationToolProperties } from "./message-classification.js";
 import { RELAY_MCP_ESSENTIALS, RELAY_COMPOSITION_SUMMARY, RELAY_TOPIC_POSTING_RULE, RELAY_MILESTONE_STARTUP_RULE, RELAY_MILESTONE_GUIDE, RELAY_TASK_COMPLETION_RULE, RELAY_TASK_START_GUIDE } from "./agent-instructions.js";
@@ -25,7 +26,7 @@ import { accountDriftMessage } from "./account.js";
 import fs from "node:fs";
 import path from "node:path";
 import { apiUrl, configDir, readConfig } from "./config.js";
-import { claudeProjectsDir, codexHome, codexStateDbPath, storeDir } from "./host-paths.js";
+import { claudeHome, claudeProjectsDir, codexHome, codexStateDbPath, storeDir } from "./host-paths.js";
 import { createHostWitness } from "./host-evidence.js";
 import { resolveAccountProductFeatures, retryAccountProductFeatures } from "./product-features.js";
 import { recordOutboundTaskOrigin } from "./task-completion-wake.js";
@@ -1146,7 +1147,7 @@ export const TOOLS = [
   {
     name: "relay_message_edit",
     description:
-      `Edit the human-facing payload, agent-facing payload, or both on a message this human sent, when the human asks for the change. Use an exact relayId from relay_sent_list or relay_chat_fetch. Sender-only; only ordinary messages can be edited. A message published at a share link keeps its url and the page shows the new text. Every recipient sees the edit and it counts as unread for them again. Change at least one of forHuman, forAgent, nature or asks; omit a payload to leave it unchanged, and pass an empty forAgent to remove the agent document. For group messages Relay updates every fan-out copy atomically. ${FOR_HUMAN_COMPOSITION_SUMMARY}`,
+      `Edit a message this human sent, when the human asks for the change: the human-facing payload, the agent-facing payload, its attached files, or any of them. Use an exact relayId from relay_sent_list or relay_chat_fetch. Sender-only; only ordinary messages can be edited, within 15 minutes of sending. A message published at a share link keeps its url and the page shows the new text and files. Every recipient sees the edit and it counts as unread for them again. Change at least one of forHuman, forAgent, nature, asks, files or removeAttachmentIds; omit a payload to leave it unchanged, and pass an empty forAgent to remove the agent document. To change a file, put its fileId in removeAttachmentIds and the new copy in files in the same call. For group messages Relay updates every fan-out copy atomically. ${FOR_HUMAN_COMPOSITION_SUMMARY}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1154,6 +1155,20 @@ export const TOOLS = [
         relayId: { type: "string" },
         forHuman: { type: "string", description: `Optional replacement human-facing message. Omit to leave it unchanged. ${FOR_HUMAN_COMPOSITION_SUMMARY}` },
         forAgent: { type: "string", description: "Optional complete replacement for the agent-facing document. Omit to leave it unchanged; pass an empty string to remove it." },
+        files: { type: "array", items: { type: "string" }, description: "Absolute local file paths to add to the message." },
+        attachments: {
+          type: "array",
+          description: "Optional files to add, as on relay_send: an item with path (and revises when it is an edited copy of a file in an earlier message of this chat), or a fully prepared attachment with contentBase64.",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string" }, filePath: { type: "string" }, filename: { type: "string" },
+              revises: { type: "string", description: "The fileId of a file in an earlier message of this conversation that this file replaces, exactly as a read showed it." },
+              id: { type: "string" }, name: { type: "string" }, contentType: { type: "string" }, bytes: { type: "number" }, sha256: { type: "string" }, contentBase64: { type: "string" },
+            },
+          },
+        },
+        removeAttachmentIds: { type: "array", items: { type: "string" }, description: "fileIds of files on this message to take off it, exactly as relay_sent_list, relay_chat_fetch or relay_send showed them." },
         expectedUpdatedAt: { type: "string", description: "Optional updatedAt from the last read; prevents overwriting a newer edit." },
         longForHumanConfirmed: { type: "boolean", description: `Set true to resend the exact edit Relay held for review as over ${FOR_HUMAN_SOFT_WORD_LIMIT} words, once you have read it back and the length is what the message needs; it is then accepted as-is. Never set it preemptively, and never shorten a message the person wanted whole just to avoid setting it.` },
         idempotencyKey: { type: "string" },
@@ -1647,7 +1662,28 @@ async function boardSessionIdentity(sessionContext = DEFAULT_MCP_SESSION_CONTEXT
     ...(workspace.branch ? { branch: workspace.branch } : {}),
     ...(workspace.worktree ? { worktree: workspace.worktree } : {}),
     ...(Array.isArray(workspace.dirtyFiles) ? { dirtyFiles: workspace.dirtyFiles } : {}),
+    ...(Number.isInteger(workspace.dirtyCount) ? { dirtyCount: workspace.dirtyCount } : {}),
+    ...(workspace.dirtyCheckedAt ? { dirtyCheckedAt: workspace.dirtyCheckedAt } : {}),
+    ...(await boardOwnEdits(sessionContext, binding, workspace)),
   };
+}
+
+/** The files this session itself edited that are still uncommitted: its claim on the board. */
+async function boardOwnEdits(sessionContext, binding, workspace) {
+  if (!binding.sourceNativeId || !workspace?.worktree) return {};
+  try {
+    let transcriptPath = "";
+    if (binding.sourceProvider === "claude") {
+      const configDir = sessionContext.env?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || claudeHome();
+      transcriptPath = claudeTranscriptPath(configDir, sessionContext.cwd, binding.sourceNativeId);
+    } else if (binding.sourceProvider === "codex") {
+      transcriptPath = codexRolloutPath(binding.sourceNativeId);
+    }
+    const editedFiles = await sessionOwnEdits({ provider: binding.sourceProvider, transcriptPath, workspace, cwd: sessionContext.cwd });
+    return Array.isArray(editedFiles) ? { editedFiles: editedFiles.slice(0, 100) } : {};
+  } catch {
+    return {};
+  }
 }
 
 function sessionSourceBinding(sessionContext = DEFAULT_MCP_SESSION_CONTEXT) {
@@ -2994,9 +3030,15 @@ async function handleAdmittedCall(client, name, args, {
       let sessionBoard = null;
       if (features.sessionBoards === true) {
         try {
-          sessionBoard = await client.boardCheckin({ session: await boardSessionIdentity(sessionContext) }, { timeoutMs: 4000 });
+          sessionBoard = await client.boardCheckin({ session: await boardSessionIdentity(sessionContext) }, { timeoutMs: 10_000 });
         } catch (error) {
-          sessionBoard = { unavailable: String(error?.message || error).slice(0, 200) };
+          // A failed check-in must not read as an empty board: say so, and
+          // send the agent to the read that waits for its answer.
+          sessionBoard = {
+            unavailable: String(error?.message || error).slice(0, 200),
+            agentInstruction:
+              "The session board did not answer, so this says nothing about what the person's other sessions are doing. Call relay_board with action read now, before starting work.",
+          };
         }
       }
       return text({
@@ -3088,15 +3130,23 @@ async function handleAdmittedCall(client, name, args, {
       retainSentAttachmentsLocally(chatAttachments, chatSent, { log: (m) => console.error(`[relay] ${m}`) });
       return text(relaySendResultForAgent(chatSent, { linkWarning: fragileLinkWarning(forHuman) }));
     }
-    case "relay_message_edit":
+    case "relay_message_edit": {
       if (args.forHuman !== undefined) requireLongForHumanReview("relay_message_edit", args, sessionContext);
+      const addedFiles = await prepareOrdinaryRelayAttachments(
+        { files: args.files, attachments: args.attachments, idempotencyKey: args.idempotencyKey },
+        { baseDir: sessionContext.cwd },
+      );
+      const removeAttachmentIds = Array.isArray(args.removeAttachmentIds) ? args.removeAttachmentIds.map(String) : [];
       return text(await client.editMessage(args.relayId, {
         ...classificationArguments(args),
         ...(args.forHuman !== undefined ? { forHuman: args.forHuman } : {}),
         ...(args.forAgent !== undefined ? { forAgent: args.forAgent } : {}),
+        ...(addedFiles.length ? { attachments: addedFiles } : {}),
+        ...(removeAttachmentIds.length ? { removeAttachmentIds } : {}),
         ...(args.expectedUpdatedAt ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
         idempotencyKey: args.idempotencyKey,
       }));
+    }
     case "relay_message_delete":
       return text(await client.deleteMessage(args.relayId, {
         ...(args.expectedUpdatedAt ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),

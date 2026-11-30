@@ -123,7 +123,8 @@
   function closeReasonLabel(reason) {
     switch (reason) {
       case "overridden": return "released by you";
-      case "lapsed": return "lapsed (session went quiet)";
+      case "lapsed": return "lapsed (a cloud session went quiet for a day)";
+      case "session_ended": return "the session ended";
       case "done": return "done";
       case "abandoned": return "abandoned";
       case "impossible": return "impossible";
@@ -132,9 +133,8 @@
   }
 
   function intentStateLabel(intent) {
-    if (intent?.state === "stale") return "Stale claim";
     if (intent?.state === "closed") return intent.closeReason ? `Closed: ${closeReasonLabel(intent.closeReason)}` : "Closed";
-    return "Active claim";
+    return "Plan";
   }
 
   function safeHttpUrl(value) {
@@ -229,11 +229,13 @@
     const kind = provider === "claude" || provider === "codex" ? provider : "agent";
     return `<span class="sx-provider"><span class="sx-sq ${kind}" aria-hidden="true"></span>${esc(providerLabel(provider))}<span class="sx-sep">·</span>${placement === "cloud" ? "cloud" : "local"}</span>`;
   }
-  function monoList(items, max = 8) {
+  // `total` counts items the API trimmed off, so "+N more" stays true.
+  function monoList(items, max = 8, total) {
     const all = list(items).map(String);
     if (!all.length) return "";
     const shown = all.slice(0, max).map((item) => `<code>${esc(item)}</code>`).join("");
-    const more = all.length > max ? `<span class="sx-more">+${all.length - max} more</span>` : "";
+    const hidden = Math.max(Number.isInteger(total) ? total : all.length, all.length) - Math.min(all.length, max);
+    const more = hidden > 0 ? `<span class="sx-more">+${hidden} more</span>` : "";
     return `<span class="sx-mono-list">${shown}${more}</span>`;
   }
   function labelled(label, items, max) {
@@ -269,33 +271,64 @@
     return `<div class="sx-callout warn"><p class="sx-callout-head">Asked you, word for word</p><blockquote>${esc(question)}</blockquote></div>`;
   }
 
-  /** The observed layer as one mono line: board, branch, worktree, shared checkout, dirty files. */
-  function observedLineHtml(session, showBoard = false) {
+  // A dirty-file reading older than this is dimmed: the checkout may have moved on.
+  const DIRTY_STALE_MS = 10 * 60_000;
+
+  /**
+   * How the checkout's uncommitted files read on a session: "19 uncommitted in
+   * the checkout · checked 7m ago". The files are the checkout's, not the
+   * session's, and the reading is from a moment in time, so both are said.
+   */
+  function dirtySummary(session, now = Date.now()) {
+    const shown = list(session.dirtyFiles).length;
+    const total = Math.max(Number.isInteger(session.dirtyCount) ? session.dirtyCount : shown, shown);
+    if (!total) return null;
+    const count = `${total}${session.dirtyCountAtLeast ? "+" : ""}`;
+    const checked = session.dirtyCheckedAt ? relativeTime(session.dirtyCheckedAt, now) : "";
+    const checkedAt = session.dirtyCheckedAt ? Date.parse(session.dirtyCheckedAt) : NaN;
+    return {
+      label: `${count} uncommitted in ${session.sharesCheckout ? "the shared checkout" : "the checkout"}`,
+      checked: checked ? `checked ${checked}` : "",
+      shownOfTotal: shown < total || session.dirtyCountAtLeast ? `${shown} of ${count}` : `${total}`,
+      stale: Number.isFinite(checkedAt) && now - checkedAt > DIRTY_STALE_MS,
+    };
+  }
+
+  /** The session's own uncommitted edits, as counted on its observed line. */
+  function editedLabel(count) {
+    return count ? `changed ${count} file${count === 1 ? "" : "s"}, not committed` : "nothing of its own uncommitted";
+  }
+
+  /** The observed layer as one mono line: board, branch, worktree, shared checkout, the checkout's dirty files. */
+  function observedLineHtml(session, showBoard = false, now = Date.now()) {
     const parts = [];
     if (showBoard && session.boardName) parts.push(`<span>${esc(session.boardName)}</span>`);
     if (session.branch) parts.push(`<span>⎇ ${esc(session.branch)}</span>`);
     if (session.worktree) parts.push(`<span class="sx-break">${esc(session.worktree)}</span>`);
     if (session.sharesCheckout) parts.push(`<span class="sx-warn-text">shares a checkout</span>`);
-    if (list(session.dirtyFiles).length) parts.push(`<span>${list(session.dirtyFiles).length} uncommitted</span>`);
+    if (Array.isArray(session.editedFiles)) parts.push(`<span>${esc(editedLabel(session.editedFiles.length))}</span>`);
+    const dirty = dirtySummary(session, now);
+    if (dirty) {
+      parts.push(`<span${dirty.stale ? ' class="sx-stale-text" title="An old reading: the checkout may have changed since"' : ""}>${esc(dirty.label)}${dirty.checked ? ` · ${esc(dirty.checked)}` : ""}</span>`);
+    }
     if (!parts.length) return "";
     return `<p class="sx-observed" title="Observed by Relay">${parts.join('<span class="sx-sep">·</span>')}</p>`;
   }
 
   function intentHtml(intent, ctx, { releasable = true, by = "" } = {}) {
-    const stale = intent.state === "stale";
     const closed = intent.state === "closed";
     const armed = ctx?.armed === `release:${intent.intentId}`;
     const key = `intent:${intent.intentId}`;
     let actions = "";
     if (!closed && releasable) {
       actions = armed
-        ? `<div class="sx-confirm"><p>Release this claim? The session keeps running; other sessions stop seeing this scope as claimed.</p>
-            <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-release-confirm="${esc(intent.intentId)}"${busy(ctx, key)}>Release claim</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button></div></div>`
-        : `<div class="sx-actions"><button type="button" class="sx-btn quiet" data-sx-release="${esc(intent.intentId)}"${busy(ctx, key)}>Release claim</button><span class="sx-obs">updated ${esc(relativeTime(intent.updatedAt, ctx?.now))}</span></div>`;
+        ? `<div class="sx-confirm"><p>Close this plan? The session keeps running, and files it has changed stay its claim until they are committed. Other sessions stop being warned about the rest of this plan.</p>
+            <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-release-confirm="${esc(intent.intentId)}"${busy(ctx, key)}>Close plan</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button></div></div>`
+        : `<div class="sx-actions"><button type="button" class="sx-btn quiet" data-sx-release="${esc(intent.intentId)}"${busy(ctx, key)}>Close plan</button><span class="sx-obs">updated ${esc(relativeTime(intent.updatedAt, ctx?.now))}</span></div>`;
       actions += errorLine(ctx, key);
     }
-    return `<li class="sx-intent${stale ? " stale" : closed ? " closed" : ""}">
-      <div class="sx-intent-head"><p class="sx-intent-goal">${esc(intent.goal)}</p>${chip(esc(intentStateLabel(intent)), stale ? "warn" : "neutral")}</div>
+    return `<li class="sx-intent${closed ? " closed" : ""}">
+      <div class="sx-intent-head"><p class="sx-intent-goal">${esc(intent.goal)}</p>${chip(esc(intentStateLabel(intent)), "neutral")}</div>
       ${by ? `<p class="sx-meta">${esc(by)}</p>` : ""}
       ${labelled("Expects to change", intent.paths)}
       ${labelled("Interfaces", intent.interfaces)}
@@ -308,10 +341,10 @@
     const items = list(overlaps);
     if (!items.length) return "";
     return `<div class="sx-callout warn" role="note"><p class="sx-callout-head">Overlaps with another session</p><ul class="sx-overlaps">${items.map((overlap) => `<li>
-        <span class="sx-strong">${esc(overlap.label)}</span> <span class="sx-obs">(${esc(stateLabel(overlap.state).toLowerCase())}, claim ${esc(overlap.claim)})</span>
+        <span class="sx-strong">${esc(overlap.label)}</span> <span class="sx-obs">(${esc(stateLabel(overlap.state).toLowerCase())}${overlap.observedOnly ? ", not checked in" : ""})</span>
         ${list(overlap.goals).length ? `<span class="sx-muted"> — said it is: ${esc(list(overlap.goals).map((goal) => clipText(goal, 80)).join("; "))}</span>` : ""}
-        ${labelled("Both claim", overlap.claimedPaths, 5)}
-        ${labelled("It has uncommitted edits in", overlap.editingNow, 5)}
+        ${labelled("Both plan to change", overlap.claimedPaths, 5)}
+        ${labelled(overlap.editingNowIsCheckout ? "Its checkout has uncommitted edits in" : "It changed and has not committed", overlap.editingNow, 5)}
         ${labelled("Both change", overlap.sharedInterfaces, 5)}
       </li>`).join("")}</ul></div>`;
   }
@@ -349,13 +382,14 @@
     return `<article class="sx-card${ended ? " ended" : ""}" data-sx-member="${esc(session.memberId)}">
       <header class="sx-card-head">${dot(session.state)}<h3>${esc(session.label)}</h3>${providerBadge(session.provider, session.placement)}<span class="sx-when" title="${esc(session.lastActivityAt)}">${esc(relativeTime(session.lastActivityAt, ctx?.now))}</span></header>
       <div class="sx-chips">${stateBadge(session.state)}${list(session.reasons).map((reason) => chip(esc(reasonLabel(reason)), reason === "failed" ? "bad" : "warn")).join("")}${showBoard && session.boardId ? `<button type="button" class="sx-board-link" data-sx-open="${esc(session.boardId)}">${esc(session.boardName || "Board")}</button>` : ""}</div>
-      ${observedLineHtml(session)}
+      ${observedLineHtml(session, false, ctx?.now)}
       ${session.overviewLine ? `<p class="sx-said">${esc(session.overviewLine)}</p>` : `<p class="sx-said none">No overview line posted yet.</p>`}
       ${session.pendingQuestion ? pendingQuestionHtml(session.pendingQuestion) : ""}
       ${ended ? `<p class="sx-obs">ended ${esc(relativeTime(session.endedAt || session.lastActivityAt, ctx?.now))}${session.endedReason ? ` · ${esc(session.endedReason)}` : ""}</p>` : ""}
       ${intents.length ? `<ul class="sx-intents">${intents.map((intent) => intentHtml(intent, ctx, { releasable: !ended })).join("")}</ul>` : ""}
       ${overlapsHtml(session.overlaps)}
-      ${detailed && dirty.length ? details(ctx, `dirty:${session.memberId}`, `Uncommitted files (${dirty.length})`, `<div class="sx-details-body">${monoList(dirty, 50)}</div>`) : ""}
+      ${detailed && list(session.editedFiles).length ? labelled("Changed by this session", session.editedFiles, 20) : ""}
+      ${detailed && dirty.length ? details(ctx, `dirty:${session.memberId}`, `Uncommitted files in ${session.sharesCheckout ? "the shared checkout" : "the checkout"} (${dirtySummary(session, ctx?.now)?.shownOfTotal})`, `<div class="sx-details-body">${monoList(dirty, 50, session.dirtyCount)}</div>`) : ""}
       ${detailed && session.aiSessionId ? `<p class="sx-obs faint sx-break">${esc(session.aiSessionId)}</p>` : ""}
       ${sessionActionsHtml(session, ctx)}
     </article>`;
@@ -507,16 +541,22 @@
     </section>`;
   }
 
+  // Sessions Relay only observed: they have not checked in, so there is nothing they said.
+  function observedListHtml(sessions, ctx) {
+    return `<ul class="sx-grid">${list(sessions).map((session) => `<li class="sx-card">
+          <div class="sx-card-head">${dot(session.state === "active" ? "working" : session.state)}<h3>${esc(session.title || session.projectName || "Untitled session")}</h3>${providerBadge(session.provider, session.placement)}</div>
+          <p class="sx-observed">${[esc(session.state), session.projectName ? esc(session.projectName) : "", session.repo ? `<span class="sx-break">${esc(session.repo)}</span>` : "",
+            session.branch ? `⎇ ${esc(session.branch)}` : "", esc(relativeTime(session.lastActiveAt, ctx?.now))].filter(Boolean).join('<span class="sx-sep">·</span>')}</p>
+          ${labelled("Changed, not committed", session.editedFiles, 5)}
+        </li>`).join("")}</ul>`;
+  }
+
   function unboardedHtml(sessions, ctx) {
     const items = list(sessions);
     return `<section class="sx-section" aria-label="Not on a board">
       <h2 class="sx-view-title">Not on a board</h2>
-      <p class="sx-note-text">The Relay app sees these sessions on your computer, but they have not checked in to a board today, so Relay knows only what it observed.</p>
-      ${items.length ? `<ul class="sx-grid">${items.map((session) => `<li class="sx-card">
-          <div class="sx-card-head">${dot(session.state === "active" ? "working" : session.state)}<h3>${esc(session.title || session.projectName || "Untitled session")}</h3>${providerBadge(session.provider, session.placement)}</div>
-          <p class="sx-observed">${[esc(session.state), session.projectName ? esc(session.projectName) : "", session.repo ? `<span class="sx-break">${esc(session.repo)}</span>` : "",
-            session.branch ? `⎇ ${esc(session.branch)}` : "", esc(relativeTime(session.lastActiveAt, ctx?.now))].filter(Boolean).join('<span class="sx-sep">·</span>')}</p>
-        </li>`).join("")}</ul>` : `<p class="sx-none">Every session Relay sees today is on a board.</p>`}
+      <p class="sx-note-text">The Relay app sees these sessions on your computer today, but cannot tell which repository or project folder they are in, or their board is archived. Relay knows only what it observed.</p>
+      ${items.length ? observedListHtml(items, ctx) : `<p class="sx-none">Every session Relay sees today is on a board.</p>`}
     </section>`;
   }
 
@@ -556,11 +596,16 @@
     const closed = list(detail.recentlyClosedIntents);
     const notes = list(detail.notes);
     const ordered = [...live, ...tombstones];
+    const observed = list(detail.observed);
     return `<div class="sx-board" data-sx-board="${esc(detail.board.boardId)}">
       ${boardHeaderHtml(detail.board, ctx)}
       <section class="sx-section" aria-label="Sessions on this board">${sectionTitle("Sessions", live.length, tombstones.length ? `<span class="sx-meta">${tombstones.length} ended</span>` : "")}
         ${ordered.length ? `<div class="sx-grid">${ordered.map((session) => sessionCardHtml(session, ctx, { detailed: true })).join("")}</div>` : `<p class="sx-none">No session has checked in to this board in the last day.</p>`}
       </section>
+      ${observed.length ? `<section class="sx-section" aria-label="Seen here, not checked in">${sectionTitle("Seen here, not checked in", observed.length)}
+        <p class="sx-note-text">The Relay app sees these sessions working in this ${detail.board.kind === "repo" ? "repository" : "folder"}, but they have not checked in to the board, so Relay knows only what it observed.</p>
+        ${observedListHtml(observed, ctx)}
+      </section>` : ""}
       <div class="sx-board-cols">
         <section class="sx-section" aria-label="Posts">${sectionTitle("Posts", posts.length)}
           <p class="sx-note-text">Each post is a session’s own report. Only events carry proof.</p>

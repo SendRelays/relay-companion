@@ -238,7 +238,11 @@ export function validateInstalledPackageShape(packageRoot, { version, distributi
     // Telling a sleeping computer from a hung service (2026-11-20): reads
     // os.uptime and process.hrtime only.
     const sleepClockBootstrap = [...electronAsNodeBootstrap, "sleep-clock.cjs"].sort();
-    if (![legacyBootstrap, recoveryBootstrap, resilientBootstrap, monitoredBootstrap, macRecoveryBootstrap, responsiveRecoveryBootstrap, configRecoveryBootstrap, bundledNodeBootstrap, daemonProgressBootstrap, applicationBootstrap, handoffBootstrap, rulesBootstrap, transactionBootstrap, lifecycleBootstrap, diagnosticBootstrap, installerRecoveryBootstrap, previousPillBootstrap, backgroundIdentityBootstrap, electronAsNodeBootstrap, sleepClockBootstrap].some(shape => JSON.stringify(bootstrapFiles) === JSON.stringify(shape))) {
+    // Failure evidence for fleet diagnostics (2026-11-30): bounded evidence,
+    // credential scrubbing (generated patterns) and the tails of Relay's own
+    // service logs. Node builtins and sibling bootstrap only.
+    const fleetEvidenceBootstrap = [...sleepClockBootstrap, "diagnostic-evidence.cjs", "diagnostic-scrub-patterns.cjs"].sort();
+    if (![legacyBootstrap, recoveryBootstrap, resilientBootstrap, monitoredBootstrap, macRecoveryBootstrap, responsiveRecoveryBootstrap, configRecoveryBootstrap, bundledNodeBootstrap, daemonProgressBootstrap, applicationBootstrap, handoffBootstrap, rulesBootstrap, transactionBootstrap, lifecycleBootstrap, diagnosticBootstrap, installerRecoveryBootstrap, previousPillBootstrap, backgroundIdentityBootstrap, electronAsNodeBootstrap, sleepClockBootstrap, fleetEvidenceBootstrap].some(shape => JSON.stringify(bootstrapFiles) === JSON.stringify(shape))) {
       throw new Error("Thin installer bootstrap contents do not match the reviewed shape");
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, "skill", "manifest.json"), "utf8"));

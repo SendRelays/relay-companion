@@ -12,8 +12,8 @@ const GUIDES = require("../src/guide-receipts.cjs");
 const LIMIT = 2_048;
 const PROFILES = [
   { requests: true },
-  { requests: true, aiSessions: true, connectors: true, orgAdmin: true },
-  { requests: false, aiSessions: false, connectors: false },
+  { requests: true, aiSessions: true, orgAdmin: true },
+  { requests: false, aiSessions: false },
   { requests: true, topics: false, sessionBoards: false },
   { requests: true, milestoneRelays: false },
 ];

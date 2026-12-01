@@ -18,17 +18,16 @@ function healthFixture() {
 test("real receiver loop survives optional synchronous and asynchronous failures across iterations", async () => {
   const { health } = healthFixture();
   const client = { token: "test", url: "https://example.invalid", accountDrift: () => ({ status: "same" }) };
-  let cycles = 0, deliveries = 0, sessions = 0;
+  let cycles = 0, wakes = 0, sessions = 0;
   await runReceiverLoop({ client, me: { user: { id: "test" } }, health,
     getFeatures: () => ({ requests: true, topics: true }),
     followAccount: async () => null, makeClient: () => client,
     sessionTick: () => { sessions++; throw new ReferenceError("removedIntegration is not defined"); },
     topicsPoll: async () => { throw Error("topics unavailable"); },
-    attachments: async () => {}, completionWakes: async () => {},
-    deliveryTick: async () => { deliveries++; return { ordinaryOnly: true, ordinaryRelays: [], inboxOk: true }; },
+    attachments: async () => {}, completionWakes: async () => { wakes++; },
     stop: () => cycles === 4, sleep: async () => { cycles++; await flush(); },
   });
-  assert.equal(deliveries, 4); assert.equal(sessions, 4);
+  assert.equal(wakes, 4); assert.equal(sessions, 4);
   assert.equal(health.snapshot().sequence, 4); assert.equal(health.ready(), true);
   assert.equal(health.snapshot().components["agent-sessions"], "failed");
   assert.equal(health.snapshot().components.topics, "failed");
@@ -85,15 +84,15 @@ test("a stalled part names the job that is still running", async () => {
 test("hung task and agent operations cannot stop the real receiver scheduler or duplicate work", async () => {
   const { health } = healthFixture();
   const client = { token: "test", url: "https://example.invalid", accountDrift: () => ({ status: "same" }) };
-  let cycles = 0, tasks = 0, sessions = 0;
+  let cycles = 0, wakes = 0, sessions = 0;
   await runReceiverLoop({ client, me: { user: { id: "test" } }, health,
     getFeatures: () => ({ topics: true }), followAccount: async () => null, makeClient: () => client,
     sessionTick: () => { sessions++; return new Promise(() => {}); },
-    deliveryTick: () => { tasks++; return new Promise(() => {}); },
-    topicsPoll: async () => {}, attachments: async () => {}, completionWakes: async () => {},
+    completionWakes: () => { wakes++; return new Promise(() => {}); },
+    topicsPoll: async () => {}, attachments: async () => {},
     stop: () => cycles === 4, sleep: async () => { cycles++; await flush(); },
   });
-  assert.equal(health.snapshot().sequence, 4); assert.equal(tasks, 1); assert.equal(sessions, 1);
+  assert.equal(health.snapshot().sequence, 4); assert.equal(wakes, 1); assert.equal(sessions, 1);
 });
 
 test("account switches close the old connection before rebinding and read the new user's features", async () => {
@@ -106,7 +105,7 @@ test("account switches close the old connection before rebinding and read the ne
     closeLocalAgentConnection: async () => { events.push("closed"); },
     followAccount: async () => { if (!switching) return null; assert.equal(events.at(-1), "closed"); switching = false; return { user: { id: "new" } }; },
     bindLocalAgentConnection: async () => { events.push("bound"); },
-    sessionTick: async () => {}, deliveryTick: async () => ({ ordinaryOnly: true, ordinaryRelays: [], inboxOk: true }),
+    sessionTick: async () => {},
     topicsPoll: async () => {}, attachments: async () => {}, completionWakes: async () => {},
     stop: () => cycles === 3, sleep: async () => { cycles++; if (cycles === 1) switching = true; await flush(); },
   });

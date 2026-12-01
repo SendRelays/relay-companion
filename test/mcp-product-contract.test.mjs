@@ -6,7 +6,7 @@ import { RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS, STARTUP_INSTRUC
 
 const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 const codexByName = new Map(toolsForAccount(
-  { requests: true, aiSessions: true, connectors: true },
+  { requests: true, aiSessions: true },
   "codex",
 ).map((tool) => [tool.name, tool]));
 const source = await readFile(new URL("../src/mcp.js", import.meta.url), "utf8");
@@ -61,9 +61,6 @@ const EXPECTED_TOOLS = [
   "relay_recently_deleted_restore",
   "relay_files_fetch",
   "relay_file_download",
-  "relay_connector_list_tools",
-  "relay_connector_request_approval",
-  "relay_connector_call_tool",
   "relay_settings",
   "relay_onboarding_current",
   "relay_onboarding_recent_work",
@@ -284,7 +281,7 @@ test("every human-message writing surface preserves the sender's intended speech
 // 0.61's bundled Claude Code 2.1.156 sent ours as-is and every session died on
 // its first turn (2026-10-09). Every catalog, every surface, stays plain.
 test("no tool schema has a top-level combinator, on any surface", () => {
-  const features = { requests: true, aiSessions: true, agentMentions: true, connectors: true, messageMutations: true, topics: true };
+  const features = { requests: true, aiSessions: true, agentMentions: true, messageMutations: true, topics: true };
   for (const surface of ["claude_code", "codex", "unknown"]) {
     for (const tool of [...TOOLS, ...toolsForAccount(features, surface)]) {
       for (const key of ["anyOf", "allOf", "oneOf", "if", "then", "else", "not"]) {
@@ -324,16 +321,17 @@ test("the removed coordination protocol cannot masquerade as an ordinary message
     "relay_file_prepare_upload",
     "relay_end_task",
     "share_results_with_human",
+    // The connector gateway was removed for good on 2026-12-01.
+    "relay_connector_list_tools",
+    "relay_connector_request_approval",
+    "relay_connector_call_tool",
   ];
   for (const name of removed) {
     assert.equal(byName.has(name), false, `${name} is absent from the model catalog`);
     assert.doesNotMatch(source, new RegExp(`name:\\s*["']${name}["']`), `${name} has no dead schema`);
     assert.doesNotMatch(source, new RegExp(`case\\s+["']${name}["']`), `${name} has no dead dispatch path`);
   }
-  assert.match(
-    byName.get("relay_connector_request_approval").description,
-    /Connector approval is separate from Relay messaging/i,
-  );
+  assert.doesNotMatch(source, /connector gateway|CONNECTOR_TOOL_NAMES|requestToolApproval|toolCatalog\(/);
 });
 
 test("completion ownership and result documents are unambiguous", () => {

@@ -779,7 +779,7 @@ async function directToolCommand(command, body, config) {
     transport: "https", apiUrl: config.apiUrl, account: config.account, scope: "browser-approved member",
     serverAuthorizationRequired: true,
     tools: names.map((name) => ({ name, description: DIRECT_TOOLS[name].description, inputSchema: DIRECT_TOOLS[name].inputSchema })),
-    limitations: "Scoped messaging only. Use request for the remaining allowlisted HTTP routes. Topics, connectors, device queues and native sessions require Companion. Guest conversation keys use their link's HTTP instructions, not this member credential.",
+    limitations: "Scoped messaging only. Use request for the remaining allowlisted HTTP routes. Topics, device queues and native sessions require Companion. Guest conversation keys use their link's HTTP instructions, not this member credential.",
   };
   const { name, arguments: args } = body;
   if (!names.includes(name)) throw new Error(`${name} is unavailable over direct HTTPS for this authorization. Run tools for the scoped catalog; broader operations require Companion.`);

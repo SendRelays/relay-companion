@@ -24,7 +24,9 @@ try {
     };
     const api = {isTestOverlay:true,refresh:async()=>structuredClone(window.fixture),refreshSent:async()=>({items:[]}),contacts:async()=>[],
       groups:async()=>({ok:true,result:[]}),accountInfo:async()=>window.fixture.account,agentSurfaces:async()=>({}),setupSnapshot:async()=>({hosts:[],scannedAt:Date.now()}),
-      viewState:(view, cause)=>{ window.views.push(`${view}:${cause}`); }};
+      viewState:(view, cause)=>{ window.views.push(`${view}:${cause}`); },
+      // Main answers whether it minimised the window (to the Dock or taskbar).
+      minimizeApp:async()=>{ window.minimizeCalls = (window.minimizeCalls || 0) + 1; return window.minimizeAnswer !== false; }};
     window.relay = new Proxy(api,{get:(target,key)=>key in target ? target[key] : String(key).startsWith('on') ? callback=>{window.events[key]=callback;return()=>{};} : async()=>({ok:true})});
   });
   await page.goto(new URL('../overlay/inbox.html',import.meta.url).href);
@@ -42,8 +44,13 @@ try {
   assert.deepEqual(await since(() => page.locator('#wideToggle').click()), ['wide:expand_button'], 'Expand');
   assert.deepEqual(await since(() => page.keyboard.press('Meta+Shift+KeyE')), ['card:shortcut'], 'Collapse with ⌘⇧E');
   assert.deepEqual(await since(() => page.locator('#wideToggle').click()), ['wide:expand_button']);
-  // Minimize from the full app folds straight to the pill: one change, not a stop at the card.
-  assert.deepEqual(await since(() => page.locator('#minimizeBtn').click()), ['pill:minimise_button'], 'Minimize from the full app');
+  // Minimize in the full app minimises the window and it stays the full app
+  // (Shane, 2026-11-20): no view change to report.
+  assert.deepEqual(await since(() => page.locator('#minimizeBtn').click()), [], 'Minimize from the full app minimises the window');
+  assert.equal(await page.evaluate(() => window.minimizeCalls), 1, 'main was asked to minimise the window');
+  // When main cannot minimise it, Minimize folds straight to the pill: one change, not a stop at the card.
+  await page.evaluate(() => { window.minimizeAnswer = false; });
+  assert.deepEqual(await since(() => page.locator('#minimizeBtn').click()), ['pill:minimise_button'], 'Minimize from the full app, unminimisable');
   await page.waitForFunction(() => document.getElementById('card').classList.contains('collapsed'));
   assert.deepEqual(await since(() => page.evaluate(() => window.events.onExpandApp())), ['card:dock', 'wide:dock'], 'the Dock unfolds, then expands');
   assert.deepEqual(await since(() => page.locator('#minimizeBtn').click()), ['pill:minimise_button']);

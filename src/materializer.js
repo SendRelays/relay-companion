@@ -107,25 +107,22 @@ function readRowContent(rowState) {
   return null;
 }
 
+// A row carrying a taskId was staged by the removed pre-Requests task protocol.
+// A shipped Task is an ordinary Relay row and never carries one.
+const LEGACY_TASK_ROW_ERROR = "This item belongs to Relay's retired task protocol and can no longer be opened.";
+
 // Resolve the materialization input for a staged row: merge the live row with its
-// snapshotted packet content, and — when the row points at a task — fetch the
-// verified task object via the RelayClient so the per-kind seed is grounded in the
-// real API. Returns a normalized "row" the host writers consume.
-async function resolveRow(id, { log = () => {}, allowTaskRows = false } = {}) {
+// snapshotted packet content. Returns a normalized "row" the host writers consume.
+async function resolveRow(id, { log = () => {} } = {}) {
   const rowState = getRowState(id);
   if (!rowState) {
     const resolved = await resolvePublicOpenToken(id, { log });
-    if (!allowTaskRows && resolved?.row?.taskId) {
-      throw new Error("The legacy task protocol is available only to Relay developer accounts on dev.");
-    }
+    if (resolved?.row?.taskId) throw new Error(LEGACY_TASK_ROW_ERROR);
     return resolved;
   }
-  // A stale row from a prior full-mode launch must not smuggle Task behavior into
-  // an ordinary-account open. Reject before reading content or calling
-  // GET /v1/tasks/:id; explicit full callers opt in through allowTaskRows.
-  if (!allowTaskRows && rowState.taskId) {
-    throw new Error("The legacy task protocol is available only to Relay developer accounts on dev.");
-  }
+  // A stale row from the retired task protocol may still sit in the store.
+  // Refuse it before reading content.
+  if (rowState.taskId) throw new Error(LEGACY_TASK_ROW_ERROR);
   const content = readRowContent(rowState);
   // The staged packet's canonical Relay documents are the only content Open may
   // hand to a provider. briefingMarkdown is a derived UI projection and can
@@ -170,18 +167,7 @@ async function resolveRow(id, { log = () => {}, allowTaskRows = false } = {}) {
       id,
     ),
   };
-  if (!allowTaskRows && row.taskId) {
-    throw new Error("The legacy task protocol is available only to Relay developer accounts on dev.");
-  }
-
-  // When the row points at a task, fetch the verified task object so the per-kind
-  // seed builder can ground the session in the real question / result / objective
-  // and recent messages — not just the thin staged pointer. Best-effort: a fetch
-  // failure leaves row.task null and the briefing falls back to staged fields.
-  if (row.taskId) {
-    const task = await fetchTask(row.taskId, { log });
-    if (task) row.task = task;
-  }
+  if (row.taskId) throw new Error(LEGACY_TASK_ROW_ERROR);
 
   // Render the per-kind seed once for the codex thread preview and as a coherent
   // briefingMarkdown (which prefers the row, then the verified task, then an honest
@@ -277,25 +263,6 @@ async function resolvePublicOpenToken(token, { log = () => {} } = {}) {
   }
 }
 
-// Fetch the verified task object for a row that points at a task. The real API
-// shape of GET /v1/tasks/:taskId (RelayClient.getTask) is `{ task: Task }` — a
-// wrapper object, never a bare Task — so we unwrap response.task. Returns the
-// unwrapped Task (or null on any failure / unexpected shape) so the open still
-// proceeds with whatever the row carries.
-async function fetchTask(taskId, { log = () => {} } = {}) {
-  if (!taskId) return null;
-  try {
-    const { RelayClient } = await import("./client.js");
-    const client = new RelayClient();
-    const response = await client.getTask(taskId);
-    const task = response && typeof response === "object" ? response.task : null;
-    return task && typeof task === "object" ? task : null;
-  } catch (error) {
-    log(`relay task fetch failed: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
-  }
-}
-
 // Resolve the working directory this relay should open in.
 //
 // A sender-stamped workspace passport always wins and must map to a checkout on
@@ -317,7 +284,6 @@ export async function openRelay({
   id,
   host = "claude",
   log = () => {},
-  allowTaskRows = false,
   forceFresh = false,
   cwd: requestedCwd = "",
   model = "",
@@ -334,7 +300,7 @@ export async function openRelay({
   // row and its durable content snapshot before resolving historical content.
   migratePersistedContentFields({ log });
   const cleanHost = String(host || "claude").toLowerCase();
-  const { row, rowState } = await resolveRow(id, { log, allowTaskRows });
+  const { row, rowState } = await resolveRow(id, { log });
   // A task started from the preview carries the human's note. It rides a side
   // file (not a CLI arg — arbitrary text) written by the pill before this
   // spawn, and survives for re-forges so a fresh session keeps the note.
@@ -369,8 +335,7 @@ function readTaskStartNote(id) {
 }
 
 // Materialize a resolved row into the foregrounded host (Codex thread or Claude
-// native session). Shared by openRelay (staged companion row) and openTask
-// (synthetic task-open row). Returns the CLI contract
+// native session) for openRelay. Returns the CLI contract
 // { id, host, url, openedInHost, skipExternalOpen }.
 async function materializeRowInHost({
   id,
@@ -1108,20 +1073,6 @@ function attachmentSignatureKeyForHost(host) {
 
 function hasAttachments(row) {
   return Array.isArray(row?.attachments) && row.attachments.length > 0;
-}
-
-// Historical CLI entry point. A Relay Task is an immutable two-document
-// handoff, not a synthetic status/thread view. Fetch the canonical staged row;
-// if it is absent, fail honestly instead of inventing a third ontology from the
-// task status endpoint.
-export async function openTask({ taskId, host = "claude", log = () => {} } = {}) {
-  if (!taskId) throw new Error("openTask requires a taskId");
-  const state = readState();
-  const match = Object.values(state.packets || {}).find((row) => String(row?.taskId || row?.id || "") === String(taskId));
-  if (!match?.id || (!String(match.forHuman || "").trim() && !String(match.forAgent || "").trim())) {
-    throw new Error("This Task has no staged For Human / For Agent documents. Open it from Relay.");
-  }
-  return openRelay({ id: match.id, host, log, allowTaskRows: true });
 }
 
 async function waitForCodexOpenReadiness(threadId) {

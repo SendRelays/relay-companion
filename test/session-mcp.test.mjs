@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMcpSessionContext, handleCall, toolsForAccount } from "../src/mcp.js";
 
-const DEVELOPER_FEATURES = { requests: true, aiSessions: true, connectors: true };
+const DEVELOPER_FEATURES = { requests: true, aiSessions: true };
 
 function payload(result) {
   return JSON.parse(result.content[0].text);

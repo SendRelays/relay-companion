@@ -12,7 +12,7 @@ Three rules when editing:
   * The GENERATED blocks below are replaced wholesale at build time. Editing
     their prose here does nothing - change packages/shared/src/agent-guide.ts.
   * Anything true only for developer accounts on dev (Tasks, AI sessions,
-    connectors, message mutations) belongs in [[dev]]...[[/dev]], with any
+    message mutations) belongs in [[dev]]...[[/dev]], with any
     replacement wording for everyone else in [[prod]]...[[/prod]]. Production
     users cannot reach those features, so naming them describes a door that is
     not there.

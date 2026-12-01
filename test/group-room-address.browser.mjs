@@ -26,9 +26,9 @@ try {
         ...shane, ...room, createdAt: ago(70), unread: false, source: pill },
       // Replies in the thread of the question: they fold under it.
       { id: "relay_outline", threadId: "t_question", kind: "message", title: "", forHuman: "It needs a subtle outline.", forAgent: "",
-        ...shane, ...room, inReplyToRelayId: "relay_question", createdAt: ago(60), unread: false, source: pill },
+        ...shane, ...room, inReplyToRelayId: "relay_question", replyKind: "thread", createdAt: ago(60), unread: false, source: pill },
       { id: "relay_messy", threadId: "t_question", kind: "message", title: "", forHuman: "The big button looks messy.", forAgent: "",
-        ...sven, ...room, inReplyToRelayId: "relay_question", createdAt: ago(58), unread: false, source: pill },
+        ...sven, ...room, inReplyToRelayId: "relay_question", replyKind: "thread", createdAt: ago(58), unread: false, source: pill },
       // The Task's completion: a DIRECT message from Shane, no group on it.
       { id: "relay_done", threadId: "relay_task", kind: "message", type: "completion", title: "", forHuman: "Done", forAgent: "",
         ...shane, inReplyToRelayId: "relay_task", createdAt: ago(50), unread: false, source: { host: "relay-mcp" } },
@@ -39,7 +39,7 @@ try {
       { relayId: "relay_question", threadId: "t_question", kind: "message", title: "Thoughts on expanded mode?", forHuman: "What do you think?", forAgent: "Detail.",
         ...toGroup, groupSendId: "gsend_question", createdAt: ago(65), updatedAt: ago(65), source: pill },
       { relayId: "relay_mine", threadId: "t_question", kind: "message", title: "", forHuman: "My current view is…", forAgent: "",
-        ...toGroup, groupSendId: "gsend_mine", inReplyToRelayId: "relay_question", createdAt: ago(40), updatedAt: ago(40), source: pill },
+        ...toGroup, groupSendId: "gsend_mine", inReplyToRelayId: "relay_question", replyKind: "thread", createdAt: ago(40), updatedAt: ago(40), source: pill },
     ];
     const group = { id: "grp_granular", name: "Granular", owner: { userId: "sven", name: "Sven Wellmann", email: "sven@example.com" },
       members: [{ userId: "self", name: "David Kariuki", email: "david@example.com" }, { userId: "shane", name: "Shane Acton", email: "shane@example.com" }] };

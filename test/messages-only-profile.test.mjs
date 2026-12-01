@@ -127,35 +127,35 @@ test("the pill has no local capability-mode policy", () => {
 
 test("the pill gates every live Task entry point by the account capability", () => {
   const source = fs.readFileSync(new URL("../overlay/main.cjs", import.meta.url), "utf8");
-  // The legacy task protocol (/v1/tasks, its list, mutations and pages) is
-  // the developers' still; a shipped Task is a Relay row on the Requests
-  // board, which every account has.
-  assert.match(source, /async function refreshTasks\(\) \{\s+if \(currentProductFeatures\(\)\.legacyTaskProtocol !== true\)/);
-
-  assert.match(source, /function openTaskDetail\(taskId\) \{\s+if \(currentProductFeatures\(\)\.legacyTaskProtocol !== true\) return;/);
-  assert.match(source, /ipcMain\.handle\("relay:taskStatus"[\s\S]*?if \(currentProductFeatures\(\)\.legacyTaskProtocol !== true\)/);
-  // Ordinary accounts hide every Task row while retaining it durably in the
-  // staged store. Developer accounts can render and open them.
+  const preload = fs.readFileSync(new URL("../overlay/preload.cjs", import.meta.url), "utf8");
+  // The pre-Requests task protocol (/v1/tasks, its list, detail and pages)
+  // was removed for good (Shane, 2026-12-01). A shipped Task is a Relay row
+  // on the Requests board, which every account has.
+  assert.doesNotMatch(source, /legacyTaskProtocol|refreshTasks|tasksCache|openTaskDetail|relay:openTask|relay:taskStatus|relay:refreshTasks/);
+  assert.doesNotMatch(preload, /refreshTasks|openTask|taskStatus/);
   assert.match(
     source,
     /filter\(\(p\) => features\.requests \|\| p\.relayNotificationKind !== "task"\)/,
   );
-  assert.match(source, /if \(currentProductFeatures\(\)\.legacyTaskProtocol !== true && \(row\?\.taskId \|\| isRelayTaskWebTarget\(row\?\.actionUrl\)\)\)/);
-  assert.match(source, /function openUrlTarget\(url\) \{\s+if \(currentProductFeatures\(\)\.legacyTaskProtocol !== true && isRelayTaskWebTarget\(url\)\)/);
+  // Rows staged by the retired protocol stay hidden and never open, for
+  // every account.
+  assert.match(source, /filter\(\(p\) => p\.relayNotificationKind === "plain_relay" \|\| p\.relayNotificationKind === "task"\)/);
+  assert.match(source, /if \(row\?\.taskId \|\| isRelayTaskWebTarget\(row\?\.actionUrl\)\) \{/);
+  assert.match(source, /function openUrlTarget\(url\) \{\s+if \(isRelayTaskWebTarget\(url\)\)/);
   assert.doesNotMatch(source, /COMPANION_MODE_CLI_ARG|--full|--messages-only/);
 });
 
 test("human-facing CLI commands reject removed capability flags", () => {
   const result = spawnSync(
     process.execPath,
-    [fileURLToPath(new URL("../bin/relay.js", import.meta.url)), "tasks", "--full"],
+    [fileURLToPath(new URL("../bin/relay.js", import.meta.url)), "whoami", "--full"],
     { encoding: "utf8" },
   );
   assert.equal(result.status, 1);
   assert.match(result.stderr, /--full and --messages-only were removed/);
 });
 
-test("a stored deprecated full mode cannot grant Task access to a non-developer", () => {
+test("the legacy task CLI is gone: `relay open --task` is refused before any network call", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-default-cli-profile-"));
   fs.writeFileSync(
     path.join(root, "config.json"),
@@ -164,20 +164,20 @@ test("a stored deprecated full mode cannot grant Task access to a non-developer"
   try {
     const result = spawnSync(
       process.execPath,
-      [fileURLToPath(new URL("../bin/relay.js", import.meta.url)), "tasks"],
+      [fileURLToPath(new URL("../bin/relay.js", import.meta.url)), "open", "--task", "task_1", "--host", "claude"],
       {
         encoding: "utf8",
-        env: { ...process.env, RELAY_CONFIG_DIR: root, RELAY_API_URL: "http://127.0.0.1:9" },
+        env: { ...process.env, RELAY_CONFIG_DIR: root, RELAY_HOME: root, RELAY_API_URL: "http://127.0.0.1:9" },
       },
     );
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /only to Relay developer accounts/);
+    assert.match(result.stderr, /relay open --task was removed/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("a non-developer open rejects a stale Task row before it can call a task endpoint", () => {
+test("an open rejects a stale row from the retired task protocol before any network call", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-default-open-profile-"));
   fs.writeFileSync(
     path.join(root, "config.json"),
@@ -206,7 +206,7 @@ test("a non-developer open rejects a stale Task row before it can call a task en
       },
     );
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /only to Relay developer accounts/);
+    assert.match(result.stderr, /retired task protocol and can no longer be opened/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

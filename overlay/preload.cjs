@@ -186,11 +186,6 @@ contextBridge.exposeInMainWorld("relay", {
   copyShareLink: (url) => ipcRenderer.invoke("relay:copyShareLink", { url }),
   linkChatEmail: (input) => ipcRenderer.invoke("relay:linkChatEmail", input),
 
-  // tasks view
-  refreshTasks: () => ipcRenderer.invoke("relay:refreshTasks"),
-  openTask: (taskId) => ipcRenderer.send("relay:openTask", taskId),
-  taskStatus: (taskId) => ipcRenderer.invoke("relay:taskStatus", taskId),
-
   // contacts
   capabilities: () => ipcRenderer.invoke("relay:capabilities"),
   contacts: () => ipcRenderer.invoke("relay:contacts"),

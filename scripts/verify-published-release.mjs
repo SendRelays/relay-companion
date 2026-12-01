@@ -242,7 +242,11 @@ export function validateInstalledPackageShape(packageRoot, { version, distributi
     // credential scrubbing (generated patterns) and the tails of Relay's own
     // service logs. Node builtins and sibling bootstrap only.
     const fleetEvidenceBootstrap = [...sleepClockBootstrap, "diagnostic-evidence.cjs", "diagnostic-scrub-patterns.cjs"].sort();
-    if (![legacyBootstrap, recoveryBootstrap, resilientBootstrap, monitoredBootstrap, macRecoveryBootstrap, responsiveRecoveryBootstrap, configRecoveryBootstrap, bundledNodeBootstrap, daemonProgressBootstrap, applicationBootstrap, handoffBootstrap, rulesBootstrap, transactionBootstrap, lifecycleBootstrap, diagnosticBootstrap, installerRecoveryBootstrap, previousPillBootstrap, backgroundIdentityBootstrap, electronAsNodeBootstrap, sleepClockBootstrap, fleetEvidenceBootstrap].some(shape => JSON.stringify(bootstrapFiles) === JSON.stringify(shape))) {
+    // Looking up Relay's own hostnames another way when the computer's DNS
+    // fails or hangs (2026-12-01): Node builtins only; its only requests go
+    // to two fixed DNS-over-HTTPS resolvers by IP, for sendrelays.com names.
+    const relayHostLookupBootstrap = [...fleetEvidenceBootstrap, "relay-host-lookup.cjs"].sort();
+    if (![legacyBootstrap, recoveryBootstrap, resilientBootstrap, monitoredBootstrap, macRecoveryBootstrap, responsiveRecoveryBootstrap, configRecoveryBootstrap, bundledNodeBootstrap, daemonProgressBootstrap, applicationBootstrap, handoffBootstrap, rulesBootstrap, transactionBootstrap, lifecycleBootstrap, diagnosticBootstrap, installerRecoveryBootstrap, previousPillBootstrap, backgroundIdentityBootstrap, electronAsNodeBootstrap, sleepClockBootstrap, fleetEvidenceBootstrap, relayHostLookupBootstrap].some(shape => JSON.stringify(bootstrapFiles) === JSON.stringify(shape))) {
       throw new Error("Thin installer bootstrap contents do not match the reviewed shape");
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, "skill", "manifest.json"), "utf8"));

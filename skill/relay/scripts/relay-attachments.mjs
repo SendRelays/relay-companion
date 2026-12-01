@@ -104,24 +104,6 @@ export async function prepareOrdinaryRelayAttachments(args = {}, { baseDir = pro
   ];
 }
 
-export async function prepareTaskMessageAttachments(client, taskId, args = {}, { baseDir = process.cwd() } = {}) {
-  const passthrough = passthroughAttachments(args);
-  const local = await readLocalAttachmentSpecs(localAttachmentSpecs(args), "", baseDir);
-  const uploaded = await uploadLocalTaskFiles(client, taskId, local, args.idempotencyKey || "relay_mcp_task_file");
-  return [...passthrough, ...uploaded];
-}
-
-export async function prepareTaskResult(client, taskId, result = {}, baseIdempotencyKey = "relay_mcp_result_file", options = {}) {
-  return {
-    ...result,
-    attachments: await prepareTaskMessageAttachments(client, taskId, {
-      attachments: result.attachments || [],
-      files: result.files || [],
-      idempotencyKey: baseIdempotencyKey,
-    }, options),
-  };
-}
-
 function localAttachmentSpecs(args = {}) {
   const specs = [];
   for (const item of arrayOf(args.files)) {
@@ -185,52 +167,6 @@ async function readLocalAttachmentSpecs(specs, trustedLocalRoot = "", baseDir = 
     });
   }
   return out;
-}
-
-async function uploadLocalTaskFiles(client, taskId, files, baseIdempotencyKey) {
-  const uploaded = [];
-  for (const [index, file] of files.entries()) {
-    const result = await client.createFileUpload({
-      taskId,
-      filename: file.name,
-      contentType: file.contentType,
-      sizeBytes: file.bytes,
-      sha256: file.sha256,
-      metadataScanStatus: "pending",
-      idempotencyKey: fileUploadIdempotencyKey(baseIdempotencyKey, file, index),
-    });
-    await uploadBytes(result.upload, file);
-    uploaded.push(result.attachment);
-  }
-  return uploaded;
-}
-
-async function uploadBytes(upload, file) {
-  if (!upload?.url) throw new Error(`Relay did not return an upload URL for ${file.name}.`);
-  const method = upload.method || "PUT";
-  let res;
-  if (method === "POST") {
-    const form = new FormData();
-    for (const [key, value] of Object.entries(upload.fields || {})) form.append(key, value);
-    form.append("file", new Blob([file.body], { type: file.contentType }), file.name);
-    res = await fetch(upload.url, { method: "POST", body: form });
-  } else {
-    res = await fetch(upload.url, {
-      method: "PUT",
-      headers: { "Content-Type": file.contentType },
-      body: file.body,
-    });
-  }
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    const detail = body ? `: ${body.slice(0, 500)}` : "";
-    throw new Error(`Relay upload failed for ${file.name} with HTTP ${res.status}${detail}`);
-  }
-}
-
-function fileUploadIdempotencyKey(base, file, index) {
-  const safeBase = String(base || "relay_mcp_file").replace(/[^\w.-]+/g, "_").slice(0, 80);
-  return `${safeBase}_file_${index}_${file.sha256.slice(0, 16)}`;
 }
 
 function ordinaryAttachmentId(file, index, idempotencyKey) {

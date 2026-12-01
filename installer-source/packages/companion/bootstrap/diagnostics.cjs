@@ -16,6 +16,20 @@ function read(file, max = 65536) {
   try { if (fs.lstatSync(file).isSymbolicLink() || fs.statSync(file).size > max) return null; return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
 }
 function errorCode(error) {
+  // A failed fetch says only "fetch failed"; what failed is in its cause
+  // (Jonty's DNS outage, 2026-12-01, read "connection-failed" throughout).
+  if (error && typeof error === "object") {
+    for (let current = error, depth = 0; current && depth < 8; depth += 1, current = current.cause) {
+      if (current.relayDnsTimeout === true) return "dns-timeout";
+    }
+    for (let current = error.cause, depth = 0; current && depth < 8; depth += 1, current = current.cause) {
+      const inner = ownErrorCode(current);
+      if (inner && inner !== "unclassified" && inner !== "connection-failed") return inner;
+    }
+  }
+  return ownErrorCode(error);
+}
+function ownErrorCode(error) {
   const text = String(error?.code || error?.message || error || "");
   if (!text) return null;
   const named = contract.errors.find(code => text === code || text.startsWith(code + ":"));
@@ -155,7 +169,11 @@ function record(input, { homeDir = os.homedir(), now = Date.now, scope } = {}) {
 // recovery step that failed for a reason other than waiting its turn.
 const SERIOUS_STAGES = new Set(["activation", "rollback", "startup-verification", "download-and-extract", "recovery", "services"]);
 const ROUTINE_CODES = new Set(["transaction-busy", "activation-busy", "interrupted-by-sleep", "collection-cancelled", "deferred-update-in-flight"]);
+// The daemon unable to reach Relay for this long is also serious: the logs
+// say whether it was DNS, TLS or the route (src/connection-health.js).
+const LONG_OUTAGE_MS = 15 * 60_000;
 function seriousFailure(value) {
+  if (value.outcome === "failed" && value.component === "daemon" && value.stage === "connection") return Number(value.elapsedMs) >= LONG_OUTAGE_MS;
   return value.outcome === "failed" && ["updater", "recovery", "launcher"].includes(value.component)
     && SERIOUS_STAGES.has(value.stage) && !ROUTINE_CODES.has(value.code);
 }

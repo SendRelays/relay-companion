@@ -4869,6 +4869,9 @@
   const NETWORK_NOTES = {
     offline: "No internet connection. Relay will reconnect by itself when you’re back online.",
     unreachable: "Can’t reach Relay right now. It will reconnect by itself.",
+    // The computer's own DNS cannot find Relay, even through the backup
+    // (bootstrap/relay-host-lookup.cjs; Jonty's VPN, 2026-12-01).
+    dns: "This computer can’t look up Relay’s address. A VPN or DNS filter is a common cause: try reconnecting your VPN. Relay will reconnect by itself.",
   };
   const signupViewEl = document.getElementById("signupView");
   const signupBodyEl = document.getElementById("signupBody");
@@ -6165,7 +6168,6 @@
     task_completed: "Task completed",
     task_cancelled: "Task cancelled",
     task_failed: "Task failed",
-    connector_reauth: "Reconnect needed",
     plain_relay: "Relay",
   };
   function relayKindLabel(kind) { return RELAY_KIND_LABEL[kind] || "Relay"; }
@@ -14870,7 +14872,6 @@
     const sender = relaySender(r);
     const groupName = received ? String(r.recipientGroupName || "").trim() : "";
     const groupBadge = groupName ? `<span class="rk-recipient-group" title="Sent to group: ${esc(groupName)}" aria-label="Sent to group: ${esc(groupName)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></svg><span class="rk-recipient-group-label">${esc(groupName)}</span></span>` : "";
-    const actions = relayActionsHtml(r);
     // Cards show the TITLE ONLY. The old truncated body preview leaked the
     // agent-oriented detail layer — often unreadable out of context — and cost a
     // third of the row to say little. Titles now carry what/why/ask (see
@@ -14904,25 +14905,10 @@
         ${isTask ? taskRowLineHtml(r) : ""}
         ${previewHtml}
         ${expanded ? attachmentPlates(r.attachments, { relayId: r.id }) : ""}
-        ${actions}
         ${openCard}
         <div class="row-err${rowNotes.get(r.id)?.cls === "ok" ? " ok" : ""}" data-err="${esc(r.id)}">${esc(rowNotes.get(r.id)?.text || "")}</div>
       </div>
     </div>`;
-  }
-
-  // The inline action affordances for each relay kind. task_request / share_approval
-  // never reach the Relays list while the Tasks product surface is hidden.
-  function relayActionsHtml(r) {
-    const k = r.relayNotificationKind;
-    if (k === "connector_reauth") {
-      return `
-        <div class="rk-actions" data-stop="1">
-          <button class="act-btn accept" type="button" data-review="${esc(r.id)}">Reconnect</button>
-        </div>`;
-    }
-    // task_completed / task_cancelled / task_failed and anything else: plain attention row.
-    return "";
   }
 
   // Sender discs: initials on a hue seeded from the name — stable per contact,
@@ -15054,15 +15040,6 @@
           showRowError(id, (err && err.message) || "Could not move this relay to Recently Deleted.");
           btn.disabled = false;
         }
-      });
-    }
-    // accept/reject are hidden with the Tasks surface. Only connector_reauth keeps a
-    // [data-review] "Reconnect" affordance here.
-    for (const btn of relaysListEl.querySelectorAll("[data-review]")) {
-      const id = btn.getAttribute("data-review");
-      btn.addEventListener("click", () => {
-        const r = relayById(id); if (!r) return;
-        window.relay.open(id); // opens the web detail / connectors page + acks
       });
     }
     // Preview opens an independent, focusable render window. Main marks the
@@ -17967,7 +17944,9 @@
           ? [{ name:sentRecipient(sentTwin), seen:sentIsRead(sentTwin), readAt:sentTwin.readAt || "" }]
           : [],
         inReplyToRelayId: r.inReplyToRelayId || "",
-        replyKind: r.replyKind || "",
+        // A self-sent Relay is staged both ways; whichever copy knows the
+        // sender's verb (Reply in thread or Quote) speaks for both.
+        replyKind: r.replyKind || sentTwin?.replyKind || "",
         inReplyToTopicPost: r.inReplyToTopicPost || null,
         addressRecipient: r.recipientGroupId ? { groupId:r.recipientGroupId } : (r.senderEmail ? { email:r.senderEmail } : null),
         title: textLike ? String(r.forHuman || subj) : subj, party: relaySender(r), at: r.createdAt || r.updatedAt,
@@ -19983,11 +19962,12 @@
       }
       const parentId = String((message && message.inReplyToRelayId) || "");
       if (!parentId) return "";
-      // A Quote always wears its card. A Reply in thread wears one only where
-      // threads are off, so the link still shows there; with threads on, its
-      // place under the parent says it.
+      // A Quote always wears its card. A Reply in thread wears one unless it
+      // folded under its parent, whose place says it. A full Relay, a Task or
+      // an agent's work sent as a reply never folds, so it keeps its card or
+      // the link shows nowhere (Thread test B2, 2026-12-01).
       const kind = replyKindOf(message);
-      if (!kind || (kind === "thread" && roomReplyThreads)) return "";
+      if (!kind || (kind === "thread" && roomReplyThreads && roomReplyThreads.rootOf.has(String(message.id || "")))) return "";
       const parent = messageById.get(parentId);
       // Outside the loaded room there is nothing to quote; a placeholder is
       // noise on old messages, not context. Say nothing.
@@ -24872,7 +24852,7 @@
     // state worth a sentence. "repairing" and a successful repair stay quiet.
     serviceStoppedNoteEl?.classList.toggle("gone", payload.service?.daemon !== "stopped");
     if (networkNoteEl) {
-      const note = NETWORK_NOTES[payload.network?.state] || "";
+      const note = (payload.network?.state === "unreachable" && payload.network?.reason === "dns" ? NETWORK_NOTES.dns : NETWORK_NOTES[payload.network?.state]) || "";
       if (networkNoteEl.textContent !== note) networkNoteEl.textContent = note;
       networkNoteEl.classList.toggle("gone", !note);
     }

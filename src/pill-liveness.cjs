@@ -80,6 +80,11 @@ function pillConnectivityDecision({ transport, daemon, osOnline = true, now = Da
     return { state: "online", probe, reason: "service-reaches-relay", failingForMs };
   }
   if (failingForMs < noticeMs) return { state: "online", probe, reason: "failing-briefly", failingForMs };
+  // This computer could not look up Relay's address, even through the backup
+  // (bootstrap/relay-host-lookup.cjs): say so, since the fix is on the computer.
+  if (transport?.lastFailureCode === "dns-failed" || transport?.lastFailureCode === "dns-timeout") {
+    return { state: "unreachable", probe, reason: "dns", failingForMs };
+  }
   return { state: "unreachable", probe, reason: "unreachable", failingForMs };
 }
 

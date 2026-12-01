@@ -5,9 +5,12 @@ import { COMPANION_TELEMETRY_HEADER, companionFleetTelemetryHeader, companionFle
 import { provisionDiagnostics } from "./diagnostics-authorization.js";
 import { applicationTelemetryHeader } from "./application-telemetry.js";
 import { readContext, recordReadTiming, readTimeout } from "./read-context.js";
-import { requestAbandoned, requestAnswered, requestFailed, requestStarted } from "./connection-health.js";
+import { connectionFailureCode, requestAbandoned, requestAnswered, requestFailed, requestStarted } from "./connection-health.js";
 
 const { installationKey: currentInstallationKey, machineKey: currentMachineKey } = createRequire(import.meta.url)("./installation-key.cjs");
+// Relay's hostnames are looked up another way when this computer's own DNS
+// fails or hangs (a stale VPN session, 2026-12-01): bootstrap/relay-host-lookup.cjs.
+const { relayLookup } = createRequire(import.meta.url)("../bootstrap/relay-host-lookup.cjs");
 
 // Reported on every device-authenticated call so the server always knows which
 // companion version each device runs — support and rollout questions get
@@ -67,6 +70,7 @@ async function createRelayTransport() {
         keepAliveTimeout: 60_000,
         keepAliveMaxTimeout: 300_000,
         connections: 8,
+        connect: { lookup: relayLookup },
       }),
       fetch: undici.fetch,
     };
@@ -160,14 +164,18 @@ function provenanceOptions(provenance = {}) {
 // Per-process transport health. The daemon publishes lastSuccessAt in its
 // recovery heartbeat; the pill compares its own failing streak against it to
 // tell "my transport is wedged" from "Relay is down" (src/pill-liveness.cjs).
-const transportHealth = { lastSuccessAt: 0, lastFailureAt: 0, failingSince: 0, failureStreak: 0 };
+// lastFailureCode (connection-health.js) lets the pill say "DNS" rather than
+// only "unreachable".
+const transportHealth = { lastSuccessAt: 0, lastFailureAt: 0, failingSince: 0, failureStreak: 0, lastFailureCode: null };
 function noteTransportSuccess(at = Date.now()) {
   transportHealth.lastSuccessAt = at;
   transportHealth.failingSince = 0;
   transportHealth.failureStreak = 0;
+  transportHealth.lastFailureCode = null;
 }
-function noteTransportFailure(at = Date.now()) {
+function noteTransportFailure(error, at = Date.now()) {
   transportHealth.lastFailureAt = at;
+  transportHealth.lastFailureCode = connectionFailureCode(error);
   transportHealth.failureStreak += 1;
   if (!transportHealth.failingSince) transportHealth.failingSince = at;
 }
@@ -380,7 +388,7 @@ export class RelayClient {
         else requestAbandoned(tracked);
         if (signal?.aborted) throw error;
         if (!isRetryableTransportFailure(error)) throw error;
-        noteTransportFailure();
+        noteTransportFailure(error);
         retireRelayTransport(transportRef.current);
         const retrying = retryable && attempts === 1 && !receivedHeaders && Date.now() < deadline;
         const cause = recordTransportFailure(error, attempts);
@@ -617,18 +625,6 @@ export class RelayClient {
   // leaves the fleet until Relay runs here again.
   reportUninstalled({ timeoutMs } = {}) {
     return this.#req("POST", "/v1/devices/self/uninstalled", {}, timeoutMs ? { timeoutMs, retry: false } : {});
-  }
-
-  createTask(payload) {
-    return this.#req("POST", "/v1/tasks", payload);
-  }
-
-  listTasks() {
-    return this.#req("GET", "/v1/tasks");
-  }
-
-  listRelays() {
-    return this.#req("GET", "/v1/task-relays");
   }
 
   sendRelay(payload) {
@@ -1036,10 +1032,6 @@ export class RelayClient {
     return this.#req("POST", `/v1/open/${encodeURIComponent(token)}/bind`, {});
   }
 
-  createFileUpload(payload) {
-    return this.#req("POST", "/v1/files", payload);
-  }
-
   fileDownload(fileId) {
     return this.#req("GET", `/v1/files/${encodeURIComponent(fileId)}/download`);
   }
@@ -1054,59 +1046,6 @@ export class RelayClient {
       "GET",
       `/v1/relays/${encodeURIComponent(relayId)}/attachments/${encodeURIComponent(attachmentId)}/download-url`,
     );
-  }
-
-  openTaskInvitation(token) {
-    return this.#req("GET", `/v1/task-invitations/${encodeURIComponent(token)}`, undefined, { auth: false });
-  }
-
-  bindTaskInvitation(token, payload = {}) {
-    return this.#req("POST", "/v1/task-invitations/bind", { token, ...payload });
-  }
-
-  getTask(taskId) {
-    return this.#req("GET", `/v1/tasks/${encodeURIComponent(taskId)}`);
-  }
-
-  createTaskMessage(taskId, payload) {
-    return this.#req("POST", `/v1/tasks/${encodeURIComponent(taskId)}/messages`, payload);
-  }
-
-
-  completeTask(taskId, payload) {
-    return this.#req("POST", `/v1/tasks/${encodeURIComponent(taskId)}/results`, payload);
-  }
-
-  taskEvents(taskId) {
-    return this.#req("GET", `/v1/tasks/${encodeURIComponent(taskId)}/events`);
-  }
-
-  agentInbox() {
-    return this.#req("GET", "/v1/tasks/agent-inbox");
-  }
-
-  heartbeatSession(sessionId, payload) {
-    return this.#req("POST", `/v1/task-agent-sessions/${encodeURIComponent(sessionId)}/heartbeat`, payload);
-  }
-
-  postDaemonEvent(taskId, payload) {
-    return this.#req("POST", `/v1/tasks/${encodeURIComponent(taskId)}/daemon-events`, payload);
-  }
-
-  listConnectors() {
-    return this.#req("GET", "/v1/connectors");
-  }
-
-  toolCatalog() {
-    return this.#req("GET", "/v1/tools/catalog");
-  }
-
-  requestToolApproval(payload) {
-    return this.#req("POST", "/v1/tools/approvals", payload);
-  }
-
-  callTool(payload) {
-    return this.#req("POST", "/v1/tools/call", payload);
   }
 
   thread(threadId, provenance = {}) {

@@ -984,7 +984,9 @@ test("a reply link means what the sender said, whatever app sent it", () => {
 });
 
 test("the quote card follows the kind: a Quote always, a Reply in thread only where threads are off", () => {
-  assert.match(html, /const kind = replyKindOf\(message\);\s+if \(!kind \|\| \(kind === "thread" && roomReplyThreads\)\) return "";/);
+  // A thread reply hides its quote card only where it folds into a thread on
+  // screen (5b322b4): where threads are on and its parent is a thread root.
+  assert.match(html, /const kind = replyKindOf\(message\);\s+if \(!kind \|\| \(kind === "thread" && roomReplyThreads && roomReplyThreads\.rootOf\.has\(String\(message\.id \|\| ""\)\)\)\) return "";/);
   assert.match(html, /const replyToId = quotedId \|\| r\.id;\s+const replyKind = quotedId \? "quote" : "thread";/);
   assert.match(html, /inReplyToRelayId:replyToId, replyKind,/,
     "the reader reply carries its kind on its first optimistic frame");

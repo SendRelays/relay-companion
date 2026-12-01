@@ -3,11 +3,9 @@
 //
 // The original relay-companion rendered the visible session body from an on-disk
 // packet via renderRelayBriefing(packet). Here the input is a cloud companion row
-// (see notifications.relayCompanionRowFromNotification) or its snapshotted packet
-// content, optionally enriched with the verified GET /v1/tasks/:id task object
-// (RelayClient.getTask returns `{ task }`; resolveRow attaches the unwrapped task
-// to row.task). The HOST mechanics that consume these strings are unchanged; only
-// the source of the strings is adapted.
+// (see notifications.stagePlainRelayItem) or its snapshotted packet content. The
+// HOST mechanics that consume these strings are unchanged; only the source of
+// the strings is adapted.
 //
 // HUMAN-FIRST SEED CONTRACT: what a HUMAN sees when a relay is materialized into a
 // Claude/Codex session must be clean and human-meaningful — the real question /

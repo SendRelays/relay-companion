@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const diagnostics = require("../bootstrap/diagnostics.cjs");
+const { relayLookupStatus, setRelayLookupRecorder } = require("../bootstrap/relay-host-lookup.cjs");
 
 // HOW THIS PROCESS IS GETTING ON WITH RELAY'S SERVER (2026-11-25).
 //
@@ -20,6 +21,10 @@ const MAX_SAMPLES = 600;
 const SLOW_MS = 5_000;
 // Failing for this long, with no success in between, is an outage.
 const OUTAGE_MS = 60_000;
+// An outage this long is recorded again, and that record asks for the tails of
+// the service logs (diagnostics.cjs seriousFailure): Jonty's 90-minute DNS
+// outage on 2026-12-01 left only "connection-failed" behind.
+const LONG_OUTAGE_MS = 15 * 60_000;
 
 const samples = []; // { at, ms, outcome: "ok" | "server-error" | "failed" }
 const inFlight = new Map();
@@ -45,17 +50,21 @@ export function requestLabel(method, path) {
 function failureChain(error) {
   const codes = [];
   let name = "";
+  let dnsTimeout = false;
   for (let current = error, depth = 0; current && depth < 8; depth += 1, current = current.cause) {
     if (typeof current.code === "string") codes.push(current.code);
     if (!name && typeof current.name === "string") name = current.name;
+    if (current.relayDnsTimeout === true) dnsTimeout = true;
   }
-  return { codes, name, message: String(error?.message || "") };
+  return { codes, name, message: String(error?.message || ""), dnsTimeout };
 }
 
 /** A request that got no answer, as one closed code. */
 export function connectionFailureCode(error) {
-  const { codes, name, message } = failureChain(error);
+  const { codes, name, message, dnsTimeout } = failureChain(error);
   const has = (pattern) => codes.some((code) => pattern.test(code));
+  // The lookup hung (relay-host-lookup.cjs), as opposed to answering "no".
+  if (dnsTimeout) return "dns-timeout";
   if (has(/^(ENOTFOUND|EAI_AGAIN|EAI_NONAME)$/)) return "dns-failed";
   if (has(/^ECONNREFUSED$/)) return "connection-refused";
   if (has(/^(ECONNRESET|EPIPE|UND_ERR_SOCKET|UND_ERR_CLOSED)$/)) return "connection-reset";
@@ -99,9 +108,15 @@ export function requestFailed(id, error, now = Date.now()) {
   lastFailureAt = now;
   lastFailureCode = code;
   if (!failingSince) failingSince = now;
-  if (!outage) outage = { since: failingSince, code, recorded: false };
+  if (!outage) outage = { since: failingSince, code, recorded: false, longRecorded: false };
+  // The latest reason, so a long outage names what it became.
+  outage.code = code;
   if (outageRecorder && !outage.recorded && now - outage.since >= OUTAGE_MS) {
     outage.recorded = true;
+    try { outageRecorder({ component: "daemon", stage: "connection", outcome: "failed", code: outage.code, elapsedMs: now - outage.since }); } catch {}
+  }
+  if (outageRecorder && !outage.longRecorded && now - outage.since >= LONG_OUTAGE_MS) {
+    outage.longRecorded = true;
     try { outageRecorder({ component: "daemon", stage: "connection", outcome: "failed", code: outage.code, elapsedMs: now - outage.since }); } catch {}
   }
 }
@@ -148,12 +163,17 @@ export function connectionHealth(now = Date.now()) {
       p95Ms: percentile(0.95),
     },
     waiting,
+    // Whether this computer's own DNS is failing for Relay's hostnames and
+    // how Relay is reaching them instead; null while it works.
+    dns: relayLookupStatus(),
   };
 }
 
 /** The daemon records outages as diagnostics events, so they upload after the connection returns. */
 export function enableOutageDiagnostics({ record = (event) => diagnostics.record(event) } = {}) {
   outageRecorder = record;
+  // The start and end of this computer's DNS failing for Relay's hostnames.
+  setRelayLookupRecorder(record);
 }
 
 /** Test seam: forget everything. */
@@ -166,4 +186,5 @@ export function resetConnectionHealth() {
   lastFailureCode = null;
   outage = null;
   outageRecorder = null;
+  setRelayLookupRecorder(null);
 }

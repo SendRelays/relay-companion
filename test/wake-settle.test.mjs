@@ -17,20 +17,19 @@ function home(t) {
   return dir;
 }
 
-test("right after a wake the slow parts wait a minute while delivery carries on", async () => {
+test("right after a wake the slow parts wait a minute while task wakes carry on", async () => {
+  // Delivery itself runs in the inbox worker, outside this loop, for every account.
   const client = { token: "test", url: "https://example.invalid", accountDrift: () => ({ status: "same" }) };
   const health = createDaemonProgress({ packageRoot: "/test", version: "1.0.0", persist() {} });
-  const ran = { deliveries: 0, sessions: 0, topics: 0, attachments: 0, wakes: 0 };
+  const ran = { sessions: 0, topics: 0, attachments: 0, wakes: 0 };
   let cycles = 0, wokeAt = Date.now() - 10_000;
   await runReceiverLoop({ client, me: { user: { id: "test" } }, health, wokeAt: () => wokeAt,
     getFeatures: () => ({ requests: true, topics: true }), followAccount: async () => null, makeClient: () => client,
     sessionTick: async () => { ran.sessions++; }, topicsPoll: async () => { ran.topics++; },
     attachments: async () => { ran.attachments++; }, completionWakes: async () => { ran.wakes++; },
-    deliveryTick: async () => { ran.deliveries++; return { ordinaryOnly: true, ordinaryRelays: [], inboxOk: true }; },
     stop: () => cycles === 3,
     sleep: async () => { cycles++; if (cycles === 2) wokeAt = Date.now() - 2 * MIN; await flush(); },
   });
-  assert.equal(ran.deliveries, 3);
   assert.equal(ran.wakes, 3);
   // Held for the first two cycles, run once the wake had settled.
   assert.deepEqual([ran.sessions, ran.topics, ran.attachments], [1, 1, 1]);

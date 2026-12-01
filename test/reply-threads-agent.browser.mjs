@@ -28,22 +28,22 @@ try {
     const sent = [
       // Called inside the Relay's thread: the answer joins that thread.
       { relayId: "relay_t1", threadId: "t1", kind: "message", title: "", forHuman: "@my_claude summarise this for me", forAgent: "", ...toSven,
-        inReplyToRelayId: "relay_r1", createdAt: ago(50), updatedAt: ago(50), source: pill },
+        inReplyToRelayId: "relay_r1", replyKind: "thread", createdAt: ago(50), updatedAt: ago(50), source: pill },
       { relayId: "relay_a1", threadId: "t1", kind: "message", title: "", forHuman: "It works today; the link version is free.", forAgent: "Full summary.", ...toSven,
-        inReplyToRelayId: "relay_t1", createdAt: ago(49), updatedAt: ago(48), source: claude },
+        inReplyToRelayId: "relay_t1", replyKind: "thread", createdAt: ago(49), updatedAt: ago(48), source: claude },
       // A reply to the agent stays in the thread too.
       { relayId: "relay_t5", threadId: "t1", kind: "message", title: "", forHuman: "Thanks, that is what I needed.", forAgent: "", ...toSven,
-        inReplyToRelayId: "relay_a1", createdAt: ago(47), updatedAt: ago(47), source: pill },
+        inReplyToRelayId: "relay_a1", replyKind: "thread", createdAt: ago(47), updatedAt: ago(47), source: pill },
       // Called inside a text's thread, still working.
       { relayId: "relay_t4", threadId: "t3", kind: "message", title: "", forHuman: "@my_codex check the build", forAgent: "", ...toSven,
-        inReplyToRelayId: "relay_t3", createdAt: ago(30), updatedAt: ago(30), source: pill },
+        inReplyToRelayId: "relay_t3", replyKind: "thread", createdAt: ago(30), updatedAt: ago(30), source: pill },
       { relayId: "relay_a2", threadId: "t3", kind: "message", title: "", forHuman: " ", forAgent: "", ...toSven,
-        inReplyToRelayId: "relay_t4", createdAt: ago(29), updatedAt: ago(29), source: codex },
+        inReplyToRelayId: "relay_t4", replyKind: "thread", createdAt: ago(29), updatedAt: ago(29), source: codex },
       // Called from the room: the answer stays in the room.
       { relayId: "relay_m1", threadId: "m1", kind: "message", title: "", forHuman: "@my_claude what is on today?", forAgent: "", ...toSven,
         createdAt: ago(20), updatedAt: ago(20), source: pill },
       { relayId: "relay_a3", threadId: "m1", kind: "message", title: "", forHuman: "Two reviews and the deploy.", forAgent: "Agenda.", ...toSven,
-        inReplyToRelayId: "relay_m1", createdAt: ago(19), updatedAt: ago(19), source: claude },
+        inReplyToRelayId: "relay_m1", replyKind: "thread", createdAt: ago(19), updatedAt: ago(19), source: claude },
     ];
     window.fixture = { account: { paired: true, userId: "self", name: "Shane", email: "shane@example.com", hasSentRelay: true },
       ui: { canDismiss: true, onboardingRequired: false, completedOnboardingVersion: 1, soundsMuted: true },

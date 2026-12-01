@@ -22,12 +22,12 @@ try {
     const relays = [
       { id: "relay_r1", threadId: "t1", kind: "message", relayNotificationKind: "plain_relay", title: "Conductor support research",
         forHuman: "Relay already works in Conductor.", forAgent: "The detail.", ...sven, createdAt: ago(300), unread: false, source: pill },
-      text("relay_n1", 20, "Read it. Shipping the link today.", { inReplyToRelayId: "relay_r1", unread: true }),
+      text("relay_n1", 20, "Read it. Shipping the link today.", { inReplyToRelayId: "relay_r1", replyKind: "thread", unread: true }),
       // Enough read history between the two threads that they never share a screen.
       ...Array.from({ length: 18 }, (_, i) => text(`relay_f${i}`, 280 - i * 10, `Earlier note ${i + 1}, already read.`)),
       // A busy thread: five new replies to one text of mine.
       ...["Agreed.", "Full screen for backlogs.", "Same paper, more room.", "Collapse snaps back.", "I will dig up the mocks."]
-        .map((words, i) => text(`relay_n${i + 2}`, 10 - i, words, { inReplyToRelayId: "relay_t1", unread: true })),
+        .map((words, i) => text(`relay_n${i + 2}`, 10 - i, words, { inReplyToRelayId: "relay_t1", replyKind: "thread", unread: true })),
     ];
     const sent = [
       { relayId: "relay_t1", threadId: "t1", kind: "message", title: "", forHuman: "What about an expanded full-screen view?", forAgent: "",

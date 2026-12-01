@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "relay",
-  "version": "1.1.90",
+  "version": "1.1.91",
   "consentVersion": 2,
   "baseUrl": "https://sendrelays.com/skills/relay/v1.1.79",
   "files": [
@@ -29,7 +29,7 @@
     },
     {
       "path": "references/transport.md",
-      "sha256": "aeead3c03554dd308f144c63ca5a8fea0f2159ffa761378ce33b99dbad40fabb"
+      "sha256": "e21e07b111f8add66531d8d35287c594b5956d655e55009eb7fcdfb20c87e019"
     },
     {
       "path": "agents/openai.yaml",
@@ -37,7 +37,7 @@
     },
     {
       "path": "scripts/relay-protocol.mjs",
-      "sha256": "9f3a431673f4d566e410b0a34e145e9119daef9112aa3f06c0630e6f0e010b5a"
+      "sha256": "e2a22b6f9e3c0d156bfd65b9c0ed0a835b435c1e4c589162b472086b0919fd1c"
     },
     {
       "path": "scripts/relay-local.mjs",
@@ -45,7 +45,7 @@
     },
     {
       "path": "scripts/relay-attachments.mjs",
-      "sha256": "61c531ee0464702f2161c76d6b3e62c6808aaf81b78ffc62cb86cc5444c8e1ed"
+      "sha256": "dae85ec9aedf87e0b8fc675674e8bc4ba90960f74dab5620514704ccb64cf15e"
     }
   ]
 }

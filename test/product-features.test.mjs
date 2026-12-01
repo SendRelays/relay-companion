@@ -13,43 +13,49 @@ const ORDINARY_USER = { id: "usr_test", accountKind: "human", isDeveloper: false
 const DEVELOPER_SURFACES = {
   developerAccount: true, taskExecution: true,
   topics: true, peopleMentions: true, agentMentions: true,
-  relayWork: true, aiSessions: true, sessionBoards: true, connectors: true, messageMutations: true,
+  relayWork: true, aiSessions: true, sessionBoards: true, messageMutations: true,
 };
 // Editing and deleting one's own sent messages ship to every account on every
 // channel (David, 2026-09-17), so the flag reads true on both rows.
-// Tasks are on for every account on every deployment (David, 2026-09-17); only
-// the legacy task protocol stays with the developers.
+// Tasks are on for every account on every deployment (David, 2026-09-17).
 const ORDINARY_SURFACES = {
   developerAccount: false, taskExecution: false,
   topics: false, peopleMentions: true, agentMentions: false,
-  relayWork: false, aiSessions: false, sessionBoards: false, connectors: false, messageMutations: true,
+  relayWork: false, aiSessions: false, sessionBoards: false, messageMutations: true,
 };
 // The developer-account tier (Shane and David, 2026-09-21): on staging and
 // production a developer keeps the ordinary product surface except for the
 // capabilities that ride the role alone. Native Execute is the first.
-const PRODUCTION_DEVELOPER_SURFACES = { ...ORDINARY_SURFACES, developerAccount: true, taskExecution: true };
+// The developer-account tier: the role on every deployment (Task Execute
+// 2026-09-21; Topics and session boards 2026-12-01).
+const PRODUCTION_DEVELOPER_SURFACES = { ...ORDINARY_SURFACES, developerAccount: true, taskExecution: true, topics: true, sessionBoards: true };
 
 test("developer capabilities require both the server-owned role and a non-production environment", async () => {
   assert.deepEqual(productFeatures({ env: { NODE_ENV: "development" }, user: ORDINARY_USER }), {
-    environment: "local", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, legacyTaskProtocol: false, cowork: false, chatGptApp: false, ...ORDINARY_SURFACES,
+    environment: "local", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, cowork: false, chatGptApp: false, ...ORDINARY_SURFACES,
   });
   assert.deepEqual(productFeatures({ env: { NODE_ENV: "development" }, user: DEVELOPER }), {
-    environment: "local", developer: true, orgAdmin: false, conductor: true, replyThreads: true, smartTips: true, fullAppExpand: true, requests: true, legacyTaskProtocol: true, cowork: false, chatGptApp: false, ...DEVELOPER_SURFACES,
+    environment: "local", developer: true, orgAdmin: false, conductor: true, replyThreads: true, smartTips: true, fullAppExpand: true, requests: true, cowork: false, chatGptApp: false, ...DEVELOPER_SURFACES,
   });
   assert.deepEqual(productFeatures({ env: { RELAY_UPDATE_CHANNEL: "dev" }, user: DEVELOPER }), {
-    environment: "dev", developer: true, orgAdmin: false, conductor: true, replyThreads: true, smartTips: true, fullAppExpand: true, requests: true, legacyTaskProtocol: true, cowork: false, chatGptApp: false, ...DEVELOPER_SURFACES,
+    environment: "dev", developer: true, orgAdmin: false, conductor: true, replyThreads: true, smartTips: true, fullAppExpand: true, requests: true, cowork: false, chatGptApp: false, ...DEVELOPER_SURFACES,
   });
   assert.deepEqual(productFeatures({ env: { RELAY_UPDATE_CHANNEL: "staging" }, user: DEVELOPER }), {
-    environment: "staging", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, legacyTaskProtocol: false, cowork: false, chatGptApp: false, ...PRODUCTION_DEVELOPER_SURFACES,
+    environment: "staging", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, cowork: false, chatGptApp: false, ...PRODUCTION_DEVELOPER_SURFACES,
   });
   assert.deepEqual(productFeatures({ env: { RELAY_ENV: "staging" }, user: DEVELOPER }), {
-    environment: "staging", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, legacyTaskProtocol: false, cowork: false, chatGptApp: false, ...PRODUCTION_DEVELOPER_SURFACES,
+    environment: "staging", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, cowork: false, chatGptApp: false, ...PRODUCTION_DEVELOPER_SURFACES,
   });
   assert.deepEqual(productFeatures({ env: {}, user: DEVELOPER }), {
-    environment: "production", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, legacyTaskProtocol: false, cowork: false, chatGptApp: false, ...PRODUCTION_DEVELOPER_SURFACES,
+    environment: "production", developer: false, orgAdmin: false, conductor: false, replyThreads: false, smartTips: true, fullAppExpand: true, requests: true, cowork: false, chatGptApp: false, ...PRODUCTION_DEVELOPER_SURFACES,
   });
   for (const environment of ["local", "dev", "staging", "production"]) {
-    assert.ok(!Object.hasOwn(productFeatures({ env: { RELAY_ENV: environment }, user: DEVELOPER }), "todo"), "the Todo feature is removed on every row");
+    const features = productFeatures({ env: { RELAY_ENV: environment }, user: DEVELOPER });
+    assert.ok(!Object.hasOwn(features, "todo"), "the Todo feature is removed on every row");
+    // The pre-Requests task protocol and the connector gateway were removed
+    // for good (Shane, 2026-12-01): no row carries either switch.
+    assert.ok(!Object.hasOwn(features, "legacyTaskProtocol"), "the legacy task protocol is removed on every row");
+    assert.ok(!Object.hasOwn(features, "connectors"), "the connector gateway is removed on every row");
   }
 });
 
@@ -71,7 +77,7 @@ test("live server role outranks the cached pairing profile", async () => {
     config: { user: ORDINARY_USER },
     env: { RELAY_UPDATE_CHANNEL: "dev" },
   });
-  assert.equal(promoted.legacyTaskProtocol, true);
+  assert.equal(promoted.developer, true);
   assert.equal(promoted.requests, true);
 
   const demoted = await accountProductFeatures({
@@ -79,7 +85,7 @@ test("live server role outranks the cached pairing profile", async () => {
     config: { user: DEVELOPER },
     env: { RELAY_UPDATE_CHANNEL: "dev" },
   });
-  assert.equal(demoted.legacyTaskProtocol, false);
+  assert.equal(demoted.developer, false);
   assert.equal(demoted.requests, true, "Tasks are on for every account");
 
   const production = await accountProductFeatures({
@@ -88,7 +94,6 @@ test("live server role outranks the cached pairing profile", async () => {
     env: { RELAY_UPDATE_CHANNEL: "stable" },
   });
   assert.equal(production.developer, false);
-  assert.equal(production.legacyTaskProtocol, false);
   assert.equal(production.requests, true, "Tasks are on for every deployment");
 
   const switched = await accountProductFeatures({
@@ -114,7 +119,7 @@ test("developer status brings the complete Task substrate on dev but never Cowor
       topics: features.topics, peopleMentions: features.peopleMentions, agentMentions: features.agentMentions,
       developerAccount: features.developerAccount, taskExecution: features.taskExecution,
       relayWork: features.relayWork,
-      aiSessions: features.aiSessions, sessionBoards: features.sessionBoards, connectors: features.connectors, messageMutations: features.messageMutations,
+      aiSessions: features.aiSessions, sessionBoards: features.sessionBoards, messageMutations: features.messageMutations,
     },
     DEVELOPER_SURFACES,
   );
@@ -131,7 +136,7 @@ test("an explicit production environment wins over a local API URL, so the clone
       topics: clone.topics, peopleMentions: clone.peopleMentions, agentMentions: clone.agentMentions,
       developerAccount: clone.developerAccount, taskExecution: clone.taskExecution,
       relayWork: clone.relayWork,
-      aiSessions: clone.aiSessions, sessionBoards: clone.sessionBoards, connectors: clone.connectors, messageMutations: clone.messageMutations,
+      aiSessions: clone.aiSessions, sessionBoards: clone.sessionBoards, messageMutations: clone.messageMutations,
     },
     ORDINARY_SURFACES,
   );
@@ -142,7 +147,7 @@ test("localhost is local even without NODE_ENV", () => {
 });
 
 test("disabled Tasks disappear from the model schema and are rejected before transport", async () => {
-  const ordinary = { requests: false, aiSessions: false, connectors: false };
+  const ordinary = { requests: false, aiSessions: false };
   const send = toolsForAccount(ordinary).find((tool) => tool.name === "relay_send");
   assert.deepEqual(send.inputSchema.properties.kind.enum, ["message"]);
   assert.equal(send.inputSchema.properties.targetSurfaces, undefined);
@@ -160,10 +165,10 @@ test("disabled Tasks disappear from the model schema and are rejected before tra
 });
 
 test("the shipped MCP catalog is send · receive · open: no native-session reach, no connector gateway", async () => {
-  // Sven, 2026-08-17: "ai sessions wont be in v1" — and the connector tools
-  // are requests substrate. The messaging tools stay available to ordinary
-  // accounts; nothing
-  // that starts, messages or inspects a native session is listed anywhere.
+  // Sven, 2026-08-17: "ai sessions wont be in v1". The messaging tools stay
+  // available to ordinary accounts; nothing that starts, messages or inspects
+  // a native session is listed anywhere. The connector gateway was removed
+  // for good (Shane, 2026-12-01) and is in no catalog.
   const shipped = productFeatures({ env: {}, user: ORDINARY_USER });
   const ordinary = toolsForAccount(shipped).map((tool) => tool.name);
 
@@ -183,15 +188,24 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
     // First-run onboarding, for every new account (2026-10-10).
     "relay_onboarding_current", "relay_onboarding_recent_work", "relay_onboarding_ideas", "relay_onboarding_wait_pick",
   ]);
-  // A developer on production gets the same catalog as every ordinary user.
+  // A developer on production gets the ordinary catalog plus Topics and
+  // session boards, the developer-account tier (2026-12-01); nothing else.
   const productionDeveloper = productFeatures({ env: {}, user: DEVELOPER });
-  assert.deepEqual(toolsForAccount(productionDeveloper).map((tool) => tool.name), ordinary);
+  const accountTier = toolsForAccount(productionDeveloper).map((tool) => tool.name).filter((name) => !ordinary.includes(name));
+  assert.deepEqual(accountTier.sort(), [
+    "relay_board", "relay_board_post",
+    "relay_topic_context", "relay_topic_create", "relay_topic_edit", "relay_topic_fetch", "relay_topic_invite",
+    "relay_topic_member", "relay_topic_post", "relay_topic_threads", "relay_topics_list",
+  ]);
+  assert.ok(ordinary.every((name) => toolsForAccount(productionDeveloper).some((tool) => tool.name === name)));
   // The complete catalog requires the role and the dev channel together.
   const developer = productFeatures({ env: { RELAY_UPDATE_CHANNEL: "dev" }, user: DEVELOPER });
   // relay_board_post and relay_board joined the developer row on 2026-11-29.
-  // relay_guide joined every row on 2026-11-30.
-  assert.equal(toolsForAccount(developer).length, 54);
-  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 58);
+  // relay_guide joined every row on 2026-11-30. The three relay_connector_*
+  // tools left every row on 2026-12-01.
+  assert.equal(toolsForAccount(developer).length, 51);
+  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 55);
+  assert.ok(toolsForAccount({ ...developer, orgAdmin: true }).every((tool) => !tool.name.startsWith("relay_connector_")));
   assert.ok(!ordinary.includes("relay_board") && toolsForAccount(developer).some((tool) => tool.name === "relay_board"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_task_unclaim"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_message_edit"));
@@ -201,7 +215,6 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   for (const [name, args] of [
     ["relay_ai_sessions", { action: "list" }],
     ["relay_ai_session", { action: "start", provider: "claude", message: "hi", idempotencyKey: "k1" }],
-    ["relay_connector_call_tool", { provider: "gmail", toolName: "GMAIL_FETCH", idempotencyKey: "k2" }],
   ]) {
     await assert.rejects(handleCall(client, name, args, { features: shipped }), /unavailable in this Relay release/);
   }
@@ -217,15 +230,21 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
       /unavailable in this Relay release/,
     );
   }
-  // The Todo tools are removed. A session still holding relay_todo_* gets an
-  // ordinary unknown-tool answer and nothing reaches the transport.
+  // The Todo tools and the connector gateway are removed. A session still
+  // holding relay_todo_* or relay_connector_* gets an ordinary unknown-tool
+  // answer and nothing reaches the transport, on every row.
   for (const [name, args] of [
     ["relay_todo_update", { itemId: "relay_1", status: "done", expectedVersion: 1, idempotencyKey: "stale_todo_1" }],
     ["relay_todo_visibility", { itemId: "relay_1", removed: true, expectedVersion: 0, idempotencyKey: "stale_todo_2" }],
     ["relay_todo_reorder", { status: "triage", itemIds: ["relay_1"], idempotencyKey: "stale_todo_3" }],
+    ["relay_connector_list_tools", {}],
+    ["relay_connector_request_approval", { taskId: "task_1", provider: "gmail", toolName: "GMAIL_SEND", approvalSummary: "Send it", senderAgentSessionId: "tsess_1", idempotencyKey: "k3" }],
+    ["relay_connector_call_tool", { provider: "gmail", toolName: "GMAIL_FETCH", idempotencyKey: "k2" }],
   ]) {
-    const answer = await handleCall(client, name, args, { features: shipped });
-    assert.match(answer.content[0].text, new RegExp(`Unknown tool ${name}`));
+    for (const features of [shipped, developer]) {
+      const answer = await handleCall(client, name, args, { features });
+      assert.match(answer.content[0].text, new RegExp(`Unknown tool ${name}`));
+    }
   }
   // Topics ride the same developer row: refused before transport when off, and
   // no shipped tool so much as names them.
@@ -378,36 +397,43 @@ test("the daemon's session controller neither uploads nor listens when AI sessio
   assert.equal(options.tasksOnly, true);
 });
 
-test("one role-aware daemon polls the legacy task protocol only for a developer account", async () => {
-  const { daemonDeliveryTick } = await import("../src/task-daemon.js");
-  const shipped = productFeatures({ env: {}, user: ORDINARY_USER });
-  let ordinaryRuns = 0;
-  let taskRuns = 0;
-  const ordinaryRelays = [];
-  const shippedResult = await daemonDeliveryTick({
-    client: {},
-    features: shipped,
-    ordinaryPoll: async () => { ordinaryRuns += 1; return { ordinaryRelays, inboxOk: true }; },
-    taskPoll: async () => { taskRuns += 1; throw new Error("task transport must not run"); },
-  });
-  assert.equal(shippedResult.ordinaryOnly, true);
-  assert.equal(shippedResult.ordinaryRelays, ordinaryRelays);
-  assert.equal(ordinaryRuns, 1);
-  assert.equal(taskRuns, 0);
-
-  const developer = productFeatures({ env: { RELAY_UPDATE_CHANNEL: "dev" }, user: DEVELOPER });
-  const developerResult = await daemonDeliveryTick({
-    client: {},
-    features: developer,
-    ordinaryPoll: async () => { ordinaryRuns += 1; throw new Error("ordinary fallback must not run"); },
-    taskPoll: async () => {
-      taskRuns += 1;
-      return { sessions: [], messages: [], notifications: [], ordinaryRelays: [], events: [] };
+test("a developer account receives through the same ordinary inbox poll as every account", async () => {
+  // The pre-Requests task protocol was removed for good (Shane, 2026-12-01).
+  // Its poll (agent inbox, task-session heartbeats, task events, connector
+  // status) also ran the developers' ordinary inbox poll; now every account,
+  // developer or not, receives through the inbox worker alone, and the
+  // receiver loop asks the server for no legacy task or connector work.
+  const { runReceiverLoop } = await import("../src/task-daemon.js");
+  const { createDaemonProgress } = await import("../bootstrap/daemon-progress.cjs");
+  const legacy = ["agentInbox", "heartbeatSession", "postDaemonEvent", "taskEvents", "listTasks", "listRelays", "listConnectors", "getTask"];
+  const touched = [];
+  const client = new Proxy({ token: "test", url: "https://example.invalid", accountDrift: () => ({ status: "same" }) }, {
+    get(target, key) {
+      if (legacy.includes(key)) touched.push(key);
+      return target[key];
     },
   });
-  assert.equal(developerResult.ordinaryOnly, false);
-  assert.equal(ordinaryRuns, 1);
-  assert.equal(taskRuns, 1);
+  for (const env of [{ RELAY_UPDATE_CHANNEL: "dev" }, { RELAY_UPDATE_CHANNEL: "stable" }]) {
+    const features = productFeatures({ env, user: DEVELOPER });
+    const health = createDaemonProgress({ packageRoot: "/test", version: "1.0.0", persist() {} });
+    let cycles = 0;
+    await runReceiverLoop({ client, me: { user: DEVELOPER }, health,
+      getFeatures: () => features, followAccount: async () => null, makeClient: () => client,
+      sessionTick: async () => {}, topicsPoll: async () => {}, attachments: async () => {}, completionWakes: async () => {},
+      stop: () => cycles === 3, sleep: async () => { cycles++; await new Promise((resolve) => setImmediate(resolve)); },
+    });
+    assert.equal(health.ready(), true);
+    assert.ok(!Object.hasOwn(health.snapshot().components || {}, "tasks"), "no legacy task component runs");
+  }
+  assert.deepEqual(touched, []);
+
+  const daemon = fs.readFileSync(path.join(here, "../src/task-daemon.js"), "utf8");
+  for (const call of legacy) assert.doesNotMatch(daemon, new RegExp(`client\\.${call}\\(`));
+  assert.doesNotMatch(daemon, /daemonDeliveryTick|pollTaskRuntimeOnce|legacyTaskProtocol/);
+  // The inbox worker polls the ordinary inbox with no account-role branch.
+  const worker = fs.readFileSync(path.join(here, "../src/inbox-receiver-worker.js"), "utf8");
+  assert.match(worker, /poll = pollOrdinaryRelayOnce/);
+  assert.doesNotMatch(worker, /features|developer/i);
 });
 
 test("production agent-work entry points enforce the feature row before native transport", () => {
@@ -420,10 +446,10 @@ test("production agent-work entry points enforce the feature row before native t
   assert.match(main, /async function scheduleSave\(input\) \{\s*if \(!currentProductFeatures\(\)\.requests\)/);
 
   const cli = fs.readFileSync(path.join(here, "../bin/relay.js"), "utf8");
-  const gate = cli.slice(cli.indexOf("async function requireTaskFeatures("), cli.indexOf("function companionVersion()"));
-  assert.match(gate, /accountProductFeatures\(\{/);
-  assert.match(gate, /if \(!features\.legacyTaskProtocol\)/);
-  assert.match(gate, /only to Relay developer accounts/);
+  // The legacy task protocol's CLI (`relay tasks`, `relay open --task`) and
+  // its developer gate are gone with it.
+  assert.doesNotMatch(cli, /requireTaskFeatures|cmdTasksOnce|case "tasks":|legacyTaskProtocol|allowTaskRows/);
+  assert.match(cli, /relay open --task was removed/);
   assert.match(cli, /--full and --messages-only were removed/);
 });
 

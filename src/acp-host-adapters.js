@@ -7,7 +7,7 @@ import { startAcpRun, acpWorker, acpPermissionMode, subscribeAcpWorker } from ".
 import { relayClaudePermissionMode } from "./claude-session-runtime.js";
 import { acpSessionOwner } from "./acp-session-owner.js";
 
-export function createAcpHostAdapters({ available = acpAvailable, startRun = startAcpRun, openExternal, renderAgentBriefing, relayMcpLaunchSpec, openUiTarget } = {}) {
+export function createAcpHostAdapters({ available = acpAvailable, startRun = startAcpRun, openExternal, relayMcpLaunchSpec, openUiTarget } = {}) {
   function detectHosts() {
     return Object.fromEntries(["codex", "claude_code"].map(kind => {
       const installed = available(kind);
@@ -26,11 +26,12 @@ export function createAcpHostAdapters({ available = acpAvailable, startRun = sta
   function relayToolPlan(hostKind) {
     return { host: hostKind, mcpServers: acpMcpServers({ relay: relayMcpLaunchSpec() }) };
   }
-  async function launchTurn({ host, session, messages = [], previousRef, promptOverride, codexOptions = {}, cwdOverride, localImages = [], onPermission }) {
+  async function launchTurn({ host, session, previousRef, promptOverride, codexOptions = {}, cwdOverride, localImages = [], onPermission }) {
     if (previousRef && previousRef.mode !== "acp") throw new Error("This Task uses a retired runner. Start a new ACP Task.");
+    if (typeof promptOverride !== "string") throw new Error("An ACP turn needs its prompt.");
     const cwd = cwdOverride || previousRef?.cwd || process.env.RELAY_AGENT_CWD || process.cwd();
     const runId = randomUUID();
-    const prompt = promptOverride ?? renderAgentBriefing({ session, messages });
+    const prompt = promptOverride;
     const runtimeDir = path.join(configDir(), "task-runtime");
     const promptPath = path.join(runtimeDir, `${session.id}-${runId}.md`);
     const logPath = previousRef?.logPath || path.join(runtimeDir, `${session.id}-${runId}.acp.jsonl`);

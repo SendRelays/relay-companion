@@ -1264,54 +1264,6 @@ export const TOOLS = [
     },
   },
   {
-    name: "relay_connector_list_tools",
-    description:
-      "List provider tools available through Relay connectors. Relay only exposes tools allowed by the human's granted scopes and Relay policy. Direct Codex/Claude tools connected outside Relay are not listed here; use them natively if the host exposes them.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "relay_connector_request_approval",
-    description:
-      "Request this human's approval for one exact state-changing connector execution. Use it for calendar creates/updates/deletes and any connector tool whose catalog policy indicates write or approval_sensitive behavior. The approval is bound to provider, toolName, arguments, provenance, destination, and payload hash. If any material argument changes, request a new approval. After approval, call relay_connector_call_tool once with the same payload. Do not use this for read-only lookups. Connector approval is separate from Relay messaging; use relay_send for person-to-person correspondence or a direct Task.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        taskId: { type: "string" },
-        senderAgentSessionId: { type: "string" },
-        provider: { type: "string" },
-        toolName: { type: "string" },
-        arguments: { type: "object" },
-        provenance: { type: "array", items: { type: "object" } },
-        approvalSummary: {
-          type: "string",
-          description:
-            "One or two sentences for the human explaining the exact external action, visible fields, recipients/attendees if any, and why it is needed.",
-        },
-        idempotencyKey: { type: "string" },
-      },
-      required: ["taskId", "provider", "toolName", "approvalSummary", "senderAgentSessionId", "idempotencyKey"],
-    },
-  },
-  {
-    name: "relay_connector_call_tool",
-    description:
-      "Execute a provider tool through Relay's server-side connector gateway. Tool outputs include provenance. Read-only tools may be called directly so this host can use Relay-connected Gmail, calendar, Slack, and file tools. Calendar writes and other state-changing connector tools require approvalId from relay_connector_request_approval and must exactly match the approved payload. Connector use is separate from Relay messaging: if the user wants connector-derived information sent to another person, use relay_send and include only what the user authorized.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        taskId: { type: "string" },
-        provider: { type: "string" },
-        toolName: { type: "string" },
-        arguments: { type: "object" },
-        provenance: { type: "array", items: { type: "object" } },
-        approvalId: { type: "string" },
-        senderAgentSessionId: { type: "string" },
-        idempotencyKey: { type: "string" },
-      },
-      required: ["provider", "toolName", "idempotencyKey"],
-    },
-  },
-  {
     // Every setting the Relay app has, through the same definitions the pill
     // uses (src/relay-settings.cjs).
     name: "relay_settings",
@@ -1455,17 +1407,12 @@ const LEGACY_ORDINARY_RELAY_TOOL_NAMES = new Set(["relay_chat_reply"]);
 
 const LEGACY_AI_SESSION_TOOL_NAMES = new Set(["relay_sessions", "relay_session"]);
 // PROD V1 IS SEND · RECEIVE · OPEN IN YOUR AGENT (Sven, 2026-08-17): the
-// native-session tools and the connector gateway are the requests layer under
-// other names, and ship on the same product row as Tasks (see
-// product-features.cjs). Off, they leave the catalog in every profile — an
-// agent that cannot see a tool cannot be talked into calling it — and a call
-// that arrives anyway is refused before any transport runs.
+// native-session tools are the requests layer under other names, and ship on
+// the same product row as Tasks (see product-features.cjs). Off, they leave
+// the catalog in every profile — an agent that cannot see a tool cannot be
+// talked into calling it — and a call that arrives anyway is refused before
+// any transport runs.
 export const AI_SESSION_TOOL_NAMES = new Set(["relay_ai_sessions", "relay_ai_session"]);
-export const CONNECTOR_TOOL_NAMES = new Set([
-  "relay_connector_list_tools",
-  "relay_connector_request_approval",
-  "relay_connector_call_tool",
-]);
 // Session boards (docs/CLOUD_SESSION_RELAY_PLAN.md): the person's own sessions
 // in one repository, and the direct lane between them.
 export const BOARD_TOOL_NAMES = new Set(BOARD_CONTRACT.BOARD_TOOL_NAMES);
@@ -1921,7 +1868,6 @@ function toolsForFeatures(tools, {
   requests = true,
   aiSessions = true,
   agentMentions,
-  connectors = true,
   messageMutations = true,
   topics = true,
   sessionBoards = true,
@@ -1937,7 +1883,6 @@ function toolsForFeatures(tools, {
   if (agentMentions === false) listed = listed.filter((tool) => !AGENT_RUN_TOOL_NAMES.has(tool.name));
   // Message classification is available to every account, independently of Topics.
   if (!topics) listed = listed.filter((tool) => !TOPIC_TOOL_NAMES.has(tool.name));
-  if (!connectors) listed = listed.filter((tool) => !CONNECTOR_TOOL_NAMES.has(tool.name));
   if (!messageMutations) listed = listed.filter((tool) => !MESSAGE_MUTATION_TOOL_NAMES.has(tool.name));
   if (requests) return listed;
   // Tasks are off this row (staging, production, or a non-developer on dev).
@@ -2465,9 +2410,6 @@ async function handleAdmittedCall(client, name, args, {
     throw new Error(`Tool ${name} is available only to Relay developer accounts on dev`);
   }
   if (features.aiSessions === false && (AI_SESSION_TOOL_NAMES.has(name) || LEGACY_AI_SESSION_TOOL_NAMES.has(name))) {
-    throw new Error(`Tool ${name} is unavailable in this Relay release`);
-  }
-  if (features.connectors === false && CONNECTOR_TOOL_NAMES.has(name)) {
     throw new Error(`Tool ${name} is unavailable in this Relay release`);
   }
   if (features.agentMentions === false && AGENT_RUN_TOOL_NAMES.has(name)) {
@@ -3178,34 +3120,6 @@ async function handleAdmittedCall(client, name, args, {
       return text(await client.fileDownload(args.fileId));
     case "relay_files_fetch":
       return text(await fetchAttachments(client, args.fileIds));
-    case "relay_connector_list_tools":
-      return text(await client.toolCatalog());
-    case "relay_connector_request_approval":
-      return text(
-        await client.requestToolApproval({
-          taskId: args.taskId,
-          senderAgentSessionId: args.senderAgentSessionId,
-          provider: args.provider,
-          toolName: args.toolName,
-          arguments: args.arguments || {},
-          provenance: args.provenance || [],
-          approvalSummary: args.approvalSummary,
-          idempotencyKey: args.idempotencyKey,
-        }),
-      );
-    case "relay_connector_call_tool":
-      return text(
-        await client.callTool({
-          taskId: args.taskId,
-          provider: args.provider,
-          toolName: args.toolName,
-          arguments: args.arguments || {},
-          provenance: args.provenance || [],
-          approvalId: args.approvalId,
-          senderAgentSessionId: args.senderAgentSessionId,
-          idempotencyKey: args.idempotencyKey,
-        }),
-      );
     default:
       return text({ error: `Unknown tool ${name}` });
   }

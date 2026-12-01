@@ -1508,6 +1508,9 @@ const RELAY_CLAUDE_ALLOWED_TOOLS = [
   "mcp__relay__relay_ai_session",
   "mcp__relay__relay_sessions",
   "mcp__relay__relay_session",
+  // Retired with the connector gateway; earlier releases allowed it, so
+  // uninstall still takes the rule out.
+  "mcp__relay__relay_connector_list_tools",
   ...RELAY_CLAUDE_TOPIC_POLICY_TOOLS,
 ];
 

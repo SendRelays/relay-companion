@@ -27,7 +27,7 @@ import {
   UPDATE_CHANNEL_STAGING,
   updateChannel,
 } from "../src/config.js";
-import { runTaskDaemon, pollTaskRuntimeOnce } from "../src/task-daemon.js";
+import { runTaskDaemon } from "../src/task-daemon.js";
 import {
   resolveCliTrampoline,
   runCliTrampoline,
@@ -71,7 +71,7 @@ import {
 import { listUpdateWorkerJobs } from "../src/canonical-updater.js";
 import { pillStatusPath, pillReadyTimeoutMs, readPillStatus, waitForPillReady } from "../src/pill-control.js";
 import { liveToolRequirement, requiredLiveHosts, shouldRequireLiveTools } from "../src/setup-activation.js";
-import { openRelay, openTask } from "../src/materializer.js";
+import { openRelay } from "../src/materializer.js";
 import { runClaudeHook } from "../src/claude-hook.js";
 import { runCodexHook } from "../src/codex-hook.js";
 import { normalizePairingCode, persistPairedAccount, replacedDeviceCredential, reportUninstalledDevice, revokeReplacedDevice } from "../src/account.js";
@@ -85,7 +85,6 @@ import {
   setupPairFlags,
 } from "../src/setup-open.js";
 import { migratePersistedContentFields } from "../src/content-field-migration.js";
-import { accountProductFeatures } from "../src/product-features.js";
 
 function parseFlags(argv) {
   const flags = {};
@@ -114,23 +113,6 @@ function rejectRemovedCapabilityFlags(command, flags) {
   throw new Error(
     "--full and --messages-only were removed. Relay capabilities now require the signed-in account's developer role on dev.",
   );
-}
-
-async function requireTaskFeatures() {
-  const client = new RelayClient();
-  const features = await accountProductFeatures({
-    client,
-    env: process.env,
-    config: readConfig(),
-    apiUrl: apiUrl(),
-    timeoutMs: 15_000,
-  });
-  // Both callers drive the legacy task protocol (the task-session poll and
-  // `open --task`); a shipped Task is a Relay row and needs no gate here.
-  if (!features.legacyTaskProtocol) {
-    throw new Error("The legacy task protocol is available only to Relay developer accounts on dev.");
-  }
-  return features;
 }
 
 function companionVersion() {
@@ -661,15 +643,7 @@ async function cmdWhoami() {
   console.log(`${me.user.name} <${me.user.email}>  (api: ${apiUrl()})`);
 }
 
-async function cmdTasksOnce(flags = {}) {
-  await requireTaskFeatures();
-  const out = await pollTaskRuntimeOnce({ log: (m) => console.log(`[relay] ${m}`) });
-  console.log(
-    `Processed ${out.sessions.length} task session(s), ${out.messages.length} message(s), ${out.notifications.length} Relay companion item(s).`,
-  );
-}
-
-function absoluteWebTarget(pathOrUrl = "/app/tasks") {
+function absoluteWebTarget(pathOrUrl = "/app/relays") {
   if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
   const path = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
   return `${webUrl()}${path}`;
@@ -694,30 +668,13 @@ function openUrl(url) {
 // native agent session inside the already-running Claude Desktop or Codex, then
 // print { url, skipExternalOpen, openedInHost } so the overlay can fall back to
 // shell.openExternal(url) when the host wasn't foregrounded directly.
-//
-// `relay open --task <taskId> --host <host>` — same materialization, but seeded
-// from a Relay task (active or completed): the session opens with the task's
-// objective + state. Historical coordination records remain readable, while
-// their remaining lifecycle stays owned by the Relay UI/backend. Prints the
-// identical JSON contract.
 async function cmdOpen(positional, flags) {
   const log = (m) => process.stderr.write(`[relay] ${m}\n`);
   const host = String(flags.host || flags.in || "claude").toLowerCase();
-  const features = await accountProductFeatures({
-    client: new RelayClient(),
-    env: process.env,
-    config: readConfig(),
-    apiUrl: apiUrl(),
-  });
   if (flags.cowork) throw new Error("Claude Cowork is temporarily unavailable in Relay");
-  if (flags.task) {
-    await requireTaskFeatures();
-    const result = await openTask({ taskId: String(flags.task), host, log });
-    console.log(JSON.stringify(result, null, 2));
-    return;
-  }
+  if (flags.task) throw new Error("relay open --task was removed with Relay's retired task protocol. Open the Relay itself: relay open <id>.");
   const id = positional[0] || flags.id;
-  if (!id) throw new Error("Usage: relay open <id> --host claude|codex [--fresh] [--cwd <dir>] [--model <id>] [--effort <level>]  (or: relay open --task <taskId> --host claude|codex)");
+  if (!id) throw new Error("Usage: relay open <id> --host claude|codex [--fresh] [--cwd <dir>] [--model <id>] [--effort <level>]");
   // --fresh: ignore any remembered native session for this row and forge a new
   // one (the pill's "Open in new chat" action).
   // --cwd: open in a specific directory, overriding repo routing. Also re-forges,
@@ -728,9 +685,6 @@ async function cmdOpen(positional, flags) {
     id,
     host,
     log,
-    // A row with a taskId is the legacy task protocol (GET /v1/tasks/:id);
-    // a shipped Task is a Relay row and opens like any other.
-    allowTaskRows: features.legacyTaskProtocol === true,
     forceFresh: Boolean(flags.fresh),
     cwd: flags.cwd ? String(flags.cwd) : "",
     model: flags.model ? String(flags.model) : "",
@@ -863,6 +817,18 @@ async function cmdPill(flags = {}, positional = []) {
 // unread on disk but marked presented with no pending-attention entry can
 // never notify again. --requeue-unseen strands them back into the queue;
 // --restart-pill makes the running pill reload the healed prefs.
+async function relayDnsCheck() {
+  try {
+    const { apiUrl } = await import("../src/config.js");
+    const hostname = new URL(apiUrl()).hostname;
+    const { checkRelayHostResolution, isRelayHost } = createRequire(import.meta.url)("../bootstrap/relay-host-lookup.cjs");
+    if (!isRelayHost(hostname)) return { hostname, skipped: "not a Relay host" };
+    return await checkRelayHostResolution(hostname);
+  } catch (error) {
+    return { error: String(error?.message || error).slice(0, 200) };
+  }
+}
+
 async function cmdDoctor(flags = {}) {
   const { collectCompanionFleetTelemetry } = await import("../src/fleet-telemetry.js");
   const health = { ...collectCompanionFleetTelemetry(), hookRetirement: agentHookRetirementStatus() };
@@ -882,8 +848,11 @@ async function cmdDoctor(flags = {}) {
   // The native launcher updates itself separately from this runtime.
   const { describeApplicationUpdate, applicationUpdateDoctorLines } = await import("../src/application-update-status.js");
   const applicationUpdate = describeApplicationUpdate();
+  // Whether this computer can look up Relay's address, and whether the backup
+  // can (Jonty's VPN, 2026-12-01: everything else here read healthy).
+  const dnsCheck = await relayDnsCheck();
   if (flags.json) {
-    console.log(JSON.stringify({ schema: 1, cliVersion: companionVersion(), ...health, applicationUpdate,
+    console.log(JSON.stringify({ schema: 1, cliVersion: companionVersion(), ...health, applicationUpdate, dns: dnsCheck,
       ...(pillLink ? { pillLink: { ...pillLink, ...(pillLinkBroken ? { repair: "relay repair-installation" } : {}) } } : {}),
       ok: health.installation.health?.state === "healthy" && !pillLinkBroken, serviceStatus }, null, 2));
     return;
@@ -910,7 +879,8 @@ async function cmdDoctor(flags = {}) {
   for (const component of installation.components) console.log(`  ${component.role}: ${component.version || "unknown version"} × ${component.count}`);
   console.log(`  component health: ${installation.duplicates ? "duplicate services" : installation.mixed ? "mixed versions" : "see reported processes above"}`);
   console.log(`  independent recovery: ${installation.recovery?.status || "not reported"} (checked ${installation.recovery?.checkedAt || "never"})`);
-  const home = process.env.RELAY_HOME || process.env.RELAY_COMPANION_HOME || path.join(os.homedir(), ".relay-companion");
+  for (const line of createRequire(import.meta.url)("../bootstrap/relay-host-lookup.cjs").dnsDoctorLines(dnsCheck)) console.log(line);
+  const home =process.env.RELAY_HOME || process.env.RELAY_COMPANION_HOME || path.join(os.homedir(), ".relay-companion");
   const statePath = path.join(home, "state.json");
   const prefsPath = path.join(home, "overlay-prefs.json");
   const readJson = (p) => {
@@ -1442,8 +1412,6 @@ async function main() {
       return cmdUninstall(flags);
     case "whoami":
       return cmdWhoami();
-    case "tasks":
-      return cmdTasksOnce(flags);
     case "open":
       return cmdOpen(positional, flags);
     case "claude-hook":
@@ -1519,10 +1487,8 @@ async function main() {
           "  relay repair-desktop [--no-restart]                  Compatibility alias for repair-installation",
           "  relay repair-runtime [--no-restart]                  Internal: refresh existing Relay registrations and runtime services",
           "  relay pair [--api URL] [--web URL] [--code CODE] [--no-restart] Pair this machine only (no agent install); restarts running Relay services onto the new account",
-          "  relay tasks                                           Pull and process the developer Request runtime once",
           "  relay open <id> --host claude|codex [--fresh]        Materialize a staged Relay row into a native agent session (--fresh forces a new one)",
-          "  relay open --task <taskId> --host claude|codex        Materialize a developer Request into a native agent session",
-          "  relay daemon [--interval MS]                          Run Relay delivery; developer accounts also receive Requests",
+          "  relay daemon [--interval MS]                          Run Relay delivery",
           "  relay pill [--expand]                                 Launch the Relay pill (--expand: open the full app)",
           "  relay review-onboarding                               Start an isolated local onboarding rehearsal (no real sends)",
           "  relay mcp                                             Run tools allowed by the signed-in account",

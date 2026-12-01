@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { lastWokeAt, startRecoveryHeartbeat, wokeSince } from "./recovery-health.js";
 import { flushPendingSignOuts } from "./account.js";
 import { startRecoveryResponder } from "../bootstrap/recovery-probe.cjs";
@@ -10,20 +9,8 @@ import { startPillSupervisor } from "./pill-supervisor.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { RelayClient, relayTransportHealth, secureRelayApiUrl } from "./client.js";
+import { hasActiveTurns, readTaskLedger, writeTaskLedger } from "./runtime.js";
 import {
-  ensureRuntimeSession,
-  freshMessages,
-  hasActiveTurns,
-  markMessagesProcessed,
-  orderTaskMessages,
-  readTaskLedger,
-  writeTaskLedger,
-} from "./runtime.js";
-import {
-  buildHumanNotifications,
-  defaultStageRelayCompanionItem,
-  freshNotifications,
-  markNotificationsProcessed,
   markCompanionItemsReadThrough,
   removeSuppressedCompanionItems,
   stagePlainRelayItem as defaultStagePlainRelayItem,
@@ -81,52 +68,6 @@ export async function pollTopicsOnce({
   }
 }
 
-function idempotencyKey(prefix) {
-  return `${prefix}_${randomUUID()}`;
-}
-
-export function messagesForSession(session, messages) {
-  // A human_message is scoped to sender + recipients, so it also lands in the
-  // sender's own agent inbox — don't echo their own words back into their run.
-  return messages.filter(
-    (message) =>
-      message.taskId === session.taskId &&
-      !(message.kind === "human_message" && message.senderUserId && message.senderUserId === session.ownerUserId),
-  );
-}
-
-function markProcessedOnce(ledger, processed, messages) {
-  const unseen = [];
-  for (const message of messages) {
-    if (processed.has(message.id)) continue;
-    processed.add(message.id);
-    unseen.push(message);
-  }
-  if (unseen.length) markMessagesProcessed(ledger, unseen);
-  return unseen;
-}
-
-function freshTaskEvents(ledger, events) {
-  ledger.taskEvents ||= {};
-  return events.filter((event) => {
-    const seen = ledger.taskEvents[event.id];
-    return !seen || seen.sequence !== event.sequence;
-  });
-}
-
-function markTaskEventsProcessed(ledger, events) {
-  ledger.taskEvents ||= {};
-  const processedAt = new Date().toISOString();
-  for (const event of events) {
-    ledger.taskEvents[event.id] = {
-      taskId: event.taskId,
-      sequence: event.sequence,
-      type: event.type,
-      processedAt,
-    };
-  }
-}
-
 function freshPlainRelays(ledger, items) {
   ledger.plainRelays ||= {};
   return items.filter((item) => {
@@ -166,34 +107,6 @@ function markPlainRelaysProcessed(ledger, items) {
   }
 }
 
-// Terminal tasks never grow new events, so polling them is pure N+1 overhead —
-// on long-lived accounts this was most of the daemon's request volume every cycle.
-const LIVE_TASK_STATES = new Set(["draft", "resolving", "inviting", "active", "completing"]);
-async function pollVisibleTaskEvents({ client, ledger, tasks, log }) {
-  if (typeof client.taskEvents !== "function") return [];
-  const visibleEvents = [];
-  const liveTasks = (tasks.tasks || []).filter((task) => LIVE_TASK_STATES.has(task.state));
-  for (const task of liveTasks) {
-    try {
-      const result = await client.taskEvents(task.id);
-      // The daemon posts its own daemon.heartbeat events; observing + logging +
-      // ledgering them back is pure self-noise. Ignore them entirely.
-      const relevant = (result.events || []).filter((event) => event.type !== "daemon.heartbeat");
-      const fresh = freshTaskEvents(ledger, relevant);
-      if (fresh.length) {
-        markTaskEventsProcessed(ledger, fresh);
-        for (const event of fresh) {
-          log(`observed task event ${event.id} (${event.type}) for task ${task.id}`);
-        }
-        visibleEvents.push(...fresh);
-      }
-    } catch (err) {
-      log(`task event polling failed for ${task.id}: ${err.message}`);
-    }
-  }
-  return visibleEvents;
-}
-
 // Content signature for the ledger write-skip below. updatedAt is stamped fresh
 // on every write by design, so it is excluded — with it included no two polls
 // could ever match and the skip would be dead code.
@@ -201,27 +114,24 @@ export function ledgerContentSignature(ledger) {
   return JSON.stringify({ ...ledger, updatedAt: null });
 }
 
-// The ledger's dedupe maps grow forever (processedMessages, taskEvents, plainRelays,
-// notifications, sessions). Left unbounded, the daemon JSON.parse+stringify+fsyncs a
-// multi-megabyte file every 4s poll. Keep the newest N entries by processedAt so the
-// dedupe windows stay correct for anything the API still returns, while capping size.
+// The ledger's plainRelays dedupe map grows forever. Left unbounded, the daemon
+// JSON.parse+stringify+fsyncs a multi-megabyte file every 4s poll. Keep the newest N
+// entries by processedAt so the dedupe window stays correct for anything the API
+// still returns, while capping size.
 const LEDGER_MAP_CAP = 500;
 function pruneLedgerMap(map, cap = LEDGER_MAP_CAP) {
   if (!map || typeof map !== "object") return;
   const entries = Object.entries(map);
   if (entries.length <= cap) return;
   entries.sort((a, b) => {
-    const ta = Date.parse(a[1]?.processedAt || a[1]?.lastDaemonEventAt || 0) || 0;
-    const tb = Date.parse(b[1]?.processedAt || b[1]?.lastDaemonEventAt || 0) || 0;
+    const ta = Date.parse(a[1]?.processedAt || 0) || 0;
+    const tb = Date.parse(b[1]?.processedAt || 0) || 0;
     return tb - ta; // newest first
   });
   for (const [key] of entries.slice(cap)) delete map[key];
 }
 function pruneLedger(ledger) {
-  pruneLedgerMap(ledger.processedMessages);
-  pruneLedgerMap(ledger.taskEvents);
   pruneLedgerMap(ledger.plainRelays);
-  pruneLedgerMap(ledger.notifications);
 }
 
 /**
@@ -399,68 +309,9 @@ async function pollPlainInbox({
   }
 }
 
-async function pollHumanNotifications({
-  client,
-  ledger,
-  stageCompanionItem,
-  stagePlainRelay,
-  log,
-  persistLedger = () => {},
-  queueCompletionWake = defaultQueueTaskCompletionWake,
-  processCompletionWakes = defaultProcessTaskCompletionWakes,
-  includeOrdinary = true,
-}) {
-  const ordinaryRelays = includeOrdinary ? await pollPlainInbox({
-    client,
-    ledger,
-    stagePlainRelay,
-    log,
-    persistLedger,
-    queueCompletionWake,
-    processCompletionWakes,
-  }) : [];
-  try {
-    const [me, tasks, relays, connectors] = await Promise.all([
-      client.me(),
-      client.listTasks(),
-      client.listRelays(),
-      client.listConnectors(),
-    ]);
-    const events = await pollVisibleTaskEvents({ client, ledger, tasks, log });
-    const removed = removeSuppressedCompanionItems(relays.inboxState?.suppressedItemIds || []);
-    if (removed) log(`removed ${removed} Relay item(s) moved to Recently Deleted elsewhere`);
-    const markedRead = markCompanionItemsReadThrough(relays.inboxState?.readAllAt);
-    if (markedRead) log(`marked ${markedRead} Relay item(s) read from another surface`);
-    const notifications = buildHumanNotifications({
-      user: me.user,
-      tasks: tasks.tasks || [],
-      relays: relays.relays || [],
-      connectors: connectors.connectors || [],
-      inboxState: relays.inboxState || {},
-    });
-    const fresh = freshNotifications(ledger, notifications);
-    const staged = [];
-    for (const notification of fresh) {
-      try {
-        stageCompanionItem(notification);
-        staged.push(notification);
-        log(`staged Relay companion item ${notification.kind}: ${notification.title}`);
-      } catch (err) {
-        log(`Relay companion staging failed for ${notification.kind}: ${err.message}`);
-      }
-    }
-    if (staged.length) markNotificationsProcessed(ledger, staged);
-    return { notifications: staged, ordinaryRelays, events };
-  } catch (err) {
-    log(`Relay companion attention polling failed: ${err.message}`);
-    return { notifications: [], ordinaryRelays, events: [] };
-  }
-}
-
 /**
- * Poll only the ordinary Relay inbox. This is the complete receive loop used by
- * ordinary accounts: it deliberately has no task, task-session,
- * connector, or task-notification client calls.
+ * Poll only the ordinary Relay inbox. This is the complete receive loop for
+ * every account, developer or not; Relays and shipped Tasks both arrive here.
  */
 export async function pollOrdinaryRelayOnce({
   client = new RelayClient(),
@@ -503,137 +354,7 @@ export async function pollOrdinaryRelayOnce({
   return { ordinaryRelays, inboxOk: ordinaryRelays.inboxOk !== false };
 }
 
-export async function pollTaskRuntimeOnce({
-  client = new RelayClient(),
-  log = () => {},
-  stageCompanionItem = defaultStageRelayCompanionItem,
-  stagePlainRelay = defaultStagePlainRelayItem,
-  adapters,
-  queueCompletionWake = defaultQueueTaskCompletionWake,
-  processCompletionWakes = defaultProcessTaskCompletionWakes,
-  includeOrdinary = true,
-} = {}) {
-  const ledger = readTaskLedger();
-  const ledgerBaseline = ledgerContentSignature(ledger); // see pollOrdinaryRelayOnce
-  let inbox = { messages: [], sessions: [] };
-  try {
-    inbox = await client.agentInbox();
-  } catch (err) {
-    log(`task agent inbox polling failed: ${err.message}`);
-  }
-  const fresh = freshMessages(ledger, inbox.messages || []);
-  const processedMessageIds = new Set();
-  const processedMessages = [];
-  const touched = [];
-
-  for (const session of inbox.sessions || []) {
-    let claimedSession = session;
-    try {
-      const claimState = session.state === "queued" || session.state === "idle" || session.state === "stale"
-        ? "starting"
-        : session.state;
-      const claimed = await client.heartbeatSession(session.id, {
-        state: claimState,
-        sessionRef: session.sessionRef || {},
-        lastError: null,
-        idempotencyKey: idempotencyKey("claim"),
-      });
-      claimedSession = claimed.session || session;
-    } catch (err) {
-      if (err.status === 409 || err.body?.error === "version_conflict") {
-        log(`session ${session.id} is leased by another companion; skipping`);
-        continue;
-      }
-      log(`claim failed for ${session.id}: ${err.message}`);
-      continue;
-    }
-    const sessionMessages = orderTaskMessages(messagesForSession(claimedSession, fresh));
-    let runtime;
-    try {
-      runtime = await ensureRuntimeSession({ session: claimedSession, messages: sessionMessages, ledger, adapters });
-    } catch (err) {
-      log(`runtime failed for ${session.id}: ${err.message}`);
-      continue;
-    }
-    // Only mark messages processed once they were actually delivered into a live
-    // host turn. A degraded fallback (no host installed → state "stale", or a
-    // fallback sessionRef) did NOT deliver them; leaving them fresh means they
-    // redeliver the moment the host is available, instead of the agent waiting
-    // forever for an answer the human already gave.
-    const delivered =
-      runtime.state !== "stale" && runtime.sessionRef?.mode !== "degraded_fallback";
-    if (delivered) {
-      processedMessages.push(...markProcessedOnce(ledger, processedMessageIds, sessionMessages));
-    } else if (sessionMessages.length) {
-      log(`host unavailable for ${session.id}; ${sessionMessages.length} message(s) left for redelivery`);
-    }
-    touched.push(runtime);
-    try {
-      await client.heartbeatSession(session.id, {
-        state: runtime.state,
-        sessionRef: runtime.sessionRef,
-        lastError: runtime.state === "stale" ? runtime.sessionRef?.reason || "host_unavailable" : null,
-        idempotencyKey: idempotencyKey("heartbeat"),
-      });
-      // Only emit a task_events row on a real state change (or every ~5 min as a
-      // liveness ping). Posting one per session per 4s poll flooded the DB, the
-      // ledger, and the unrotated daemon log, and crowded real events out of the
-      // API's 200-row window. The heartbeatSession call above still renews the
-      // lease every poll — a lease renewal needs no event row.
-      ledger.sessions[session.id] ||= {};
-      const bookkeeping = ledger.sessions[session.id];
-      const nowMs = Date.now();
-      const stateChanged = bookkeeping.lastPostedState !== runtime.state;
-      const stale = !bookkeeping.lastDaemonEventAt || nowMs - bookkeeping.lastDaemonEventAt > 5 * 60 * 1000;
-      if (stateChanged || stale) {
-        await client.postDaemonEvent(session.taskId, {
-          sessionId: session.id,
-          type: "daemon.heartbeat",
-          body: `Relay companion heartbeat for ${runtime.host}.`,
-          payload: { runtimeState: runtime.state, sessionRef: runtime.sessionRef },
-          idempotencyKey: idempotencyKey("daemon_event"),
-        });
-        bookkeeping.lastPostedState = runtime.state;
-        bookkeeping.lastDaemonEventAt = nowMs;
-      }
-    } catch (err) {
-      log(`heartbeat failed for ${session.id}: ${err.message}`);
-    }
-  }
-
-  if (processedMessages.length) {
-    for (const message of processedMessages) {
-      log(`received task message ${message.id} (${message.kind}) for task ${message.taskId}`);
-    }
-  }
-
-  const humanPolling = await pollHumanNotifications({
-    client,
-    ledger,
-    stageCompanionItem,
-    stagePlainRelay,
-    log,
-    persistLedger: () => {
-      pruneLedger(ledger);
-      writeTaskLedger(ledger);
-    },
-    queueCompletionWake,
-    processCompletionWakes,
-    includeOrdinary,
-  });
-  pruneLedger(ledger);
-  if (ledgerContentSignature(ledger) !== ledgerBaseline) writeTaskLedger(ledger);
-  return {
-    sessions: touched,
-    messages: processedMessages,
-    notifications: humanPolling.notifications,
-    ordinaryRelays: humanPolling.ordinaryRelays,
-    events: humanPolling.events,
-    inboxOk: humanPolling.ordinaryRelays.inboxOk !== false,
-  };
-}
-
-// Run updater maintenance independently from API authentication and task polling.
+// Run updater maintenance independently from API authentication and inbox polling.
 // This matters at login/offline recovery: client.me() or a Task fetch can be slow or
 // repeatedly fail, but a newly published companion may contain the very fix needed to
 // recover. createAutoUpdater handles the real one-minute registry rate limit; this
@@ -818,42 +539,12 @@ export async function sessionControllerTick({ client, log, features, run = runSe
   }
 }
 
-// The server-issued account role controls whether this loop asks for Task
-// work. Ordinary delivery remains active for every account.
-export async function daemonDeliveryTick({
-  client,
-  log = () => {},
-  features,
-  taskPoll = pollTaskRuntimeOnce,
-  ordinaryPoll = pollOrdinaryRelayOnce,
-  includeOrdinary = true,
-} = {}) {
-  // The task poll is the legacy task protocol (/v1/tasks, agent-inbox,
-  // connectors), whose routes stay behind the developer gate on the server.
-  // A shipped Task is a Relay row and arrives through the ordinary poll, so
-  // an account with Tasks on but no developer row must not poll the legacy
-  // routes: every tick would log a 403.
-  if (features && features.legacyTaskProtocol === false) {
-    const result = includeOrdinary ? await ordinaryPoll({ client, log }) : { ordinaryRelays: [], inboxOk: true };
-    return {
-      ordinaryOnly: true,
-      sessions: [],
-      messages: [],
-      notifications: [],
-      events: [],
-      ...result,
-    };
-  }
-  return { ordinaryOnly: false, ...(await taskPoll({ client, log, includeOrdinary })) };
-}
-
 function daemonProductFeatures(log, user) {
   const features = productFeatures({ env: process.env, config: readConfig(), apiUrl: apiUrl(), user });
-  // Both gates cover developer-only extras. Say what stays on: a reader who
-  // meets these lines while debugging an agent must not read them as "your
-  // Relay tools were removed" — ordinary MCP tools and delivery are untouched.
+  // The gate covers a developer-only extra. Say what stays on: a reader who
+  // meets this line while debugging an agent must not read it as "your Relay
+  // tools were removed" — ordinary MCP tools and delivery are untouched.
   if (!features.aiSessions) log("remote session operations off (developer-only feature); ordinary Relay tools and delivery unaffected");
-  if (!features.legacyTaskProtocol) log("legacy task protocol off (developer-only feature); Tasks, ordinary Relay tools, sending, and delivery all stay on");
   return features;
 }
 
@@ -1063,9 +754,12 @@ async function runTaskDaemonImpl({ intervalMs = 4000, health } = {}) {
     console.error(`[relay] unhandled rejection (continuing): ${reason && reason.stack ? reason.stack : reason}`);
   });
   // Start update maintenance BEFORE any network/authentication dependency. It has its
-  // own registry retry/backoff and remains independent from the task-poll loop.
+  // own registry retry/backoff and remains independent from the receiver loop.
   const log = (m) => console.log(`[relay] ${new Date().toISOString()} ${m}`);
   migratePersistedContentFields({ log });
+  // The inbox worker is the one receive path for every account, developer or
+  // not: it polls the ordinary inbox (pollOrdinaryRelayOnce), where Relays and
+  // shipped Tasks alike arrive, and stages them for the pill.
   startInboxWorker({ intervalMs, log });
   // Unused release copies (failed updates, backups the recovery runner moved
   // past) are removed every few hours, in a child process, never mid-update.
@@ -1213,7 +907,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   getFeatures = daemonProductFeatures, refreshFeatures = refreshDaemonProductFeatures,
   followAccount = followAccountDrift, makeClient = () => new RelayClient(),
   sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce,
-  deliveryTick = daemonDeliveryTick, attachments = processInboxAttachments, completionWakes = defaultProcessTaskCompletionWakes,
+  attachments = processInboxAttachments, completionWakes = defaultProcessTaskCompletionWakes,
   wokeAt = () => lastWokeAt(), interrupted = (since) => wokeSince(since),
 } = {}) {
   let features = getFeatures(log, me.user);
@@ -1258,25 +952,6 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
       topicsPolledAt = Date.now();
       try { recordAgentTopicIndex(storeDir(), client?.token || "", { topics: [] }); } catch {}
     }
-    void components.run("tasks", async () => {
-      // A fresh client avoids a permanently stale transport. Single-flight
-      // component ownership protects in-flight work without blocking delivery.
-      const result = await deliveryTick({ client: makeClient(), log, features: featureSnapshot, includeOrdinary: false });
-      if (result.ordinaryOnly) {
-        if (result.ordinaryRelays.length) log(`processed ${result.ordinaryRelays.length} ordinary relay(s)`);
-      } else if (
-        result.sessions.length ||
-        result.messages.length ||
-        result.notifications.length ||
-        result.ordinaryRelays.length ||
-        result.events.length
-      ) {
-        log(
-          `processed ${result.sessions.length} session(s), ${result.messages.length} message(s), ${result.notifications.length} task attention item(s), ${result.ordinaryRelays.length} ordinary relay(s), ${result.events.length} event(s)`,
-        );
-      }
-      if (result.inboxOk === false) throw new Error("Task polling unavailable");
-    });
     health?.advance("running");
     await sleep(intervalMs);
   }

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { createAgentToolSurface } from '../src/agent-tool-surface.js';
 import { TOOLS, toolsForAccount } from '../src/mcp.js';
 
-const features = { orgAdmin: true, requests: true, topics: true, aiSessions: true, connectors: true, messageMutations: true };
+const features = { orgAdmin: true, requests: true, topics: true, aiSessions: true, messageMutations: true };
 const caller = { host: 'codex', nativeId: 'thread_test', cwd: os.tmpdir() };
 const key = 'stable-test-key';
 const message = { title: 'A useful test message', forHuman: 'Here is the update.', forAgent: 'The complete context.', idempotencyKey: key };
@@ -61,9 +61,6 @@ const cases = {
   relay_recently_deleted_restore: [{ itemId: 'item_test', idempotencyKey: key }, 'restoreInboxItem'],
   relay_files_fetch: [{ fileIds: ['att_test'] }, 'fileDownload'],
   relay_file_download: [{ fileId: 'file_test' }, 'fileDownload'],
-  relay_connector_list_tools: [{}, 'toolCatalog'],
-  relay_connector_request_approval: [{ provider: 'test', toolName: 'write', approvalSummary: 'Write one item', idempotencyKey: key }, 'requestToolApproval'],
-  relay_connector_call_tool: [{ provider: 'test', toolName: 'read', arguments: {}, idempotencyKey: key }, 'callTool'],
   relay_settings: [{ action: 'list' }, null],
   // First-run onboarding reads and writes only this computer's setup file.
   relay_onboarding_current: [{}, null],
@@ -110,7 +107,7 @@ test('catalog and calls obey live product restrictions', async () => {
   const api = surface({ deleteMessage: async () => { writes++; } }, {
     featuresReader: async () => current,
   });
-  current = { requests: false, aiSessions: false, connectors: false, messageMutations: false };
+  current = { requests: false, aiSessions: false, messageMutations: false };
   assert.deepEqual((await api.list(caller)).tools, toolsForAccount(current, 'codex'));
   assert.equal((await api.call('relay_message_delete', cases.relay_message_delete[0], caller)).isError, true);
   assert.equal((await api.call('relay_connector_call_tool', {}, caller)).isError, true);
@@ -121,6 +118,11 @@ test('catalog and calls obey live product restrictions', async () => {
   current = features;
   assert.equal(writes, 0);
   assert.equal((await api.call('relay_unknown', {}, caller)).isError, true);
+  // The connector gateway was removed: its tools are unknown on every row.
+  for (const name of ['relay_connector_list_tools', 'relay_connector_request_approval', 'relay_connector_call_tool']) {
+    assert.ok(!(await api.list(caller)).tools.some(tool => tool.name === name));
+    assert.equal((await api.call(name, { provider: 'test', toolName: 'read', idempotencyKey: key }, caller)).isError, true);
+  }
   assert.equal((await api.call('relay_groups_list', [], caller)).isError, true);
 });
 

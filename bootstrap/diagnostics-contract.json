@@ -28,7 +28,8 @@
     "process-query",
     "report",
     "connection",
-    "event-loop"
+    "event-loop",
+    "dns"
   ],
   "outcomes": [
     "started",
@@ -53,6 +54,7 @@
     "file-busy",
     "file-missing",
     "dns-failed",
+    "dns-timeout",
     "connection-failed",
     "timeout",
     "transaction-busy",

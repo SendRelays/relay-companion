@@ -214,8 +214,9 @@ try {
   await page.locator('#wideToggle').click(); await page.waitForFunction(() => appExpanded); await settle();
   assert.equal(await width(), FULL.w);
 
-  // A message that arrives while the full app is in view shows there; one that
-  // arrives while another app covers it folds Relay back to its banner.
+  // A message that arrives while the full app is open lands in its list, in
+  // view or behind another window: an open card never turns into a banner
+  // (Shane, 2026-10-19, 8012966e). The app icon's unread badge says it came.
   const arrive = (id) => page.evaluate((id) => { const r = { id, threadId:'room-' + id, state:'delivered', unread:true, relayNotificationKind:'plain_relay', senderName:'Shane Acton',
     senderEmail:'shane@example.test', title:'', forHuman:'New ' + id, forAgent:'', createdAt:new Date().toISOString(), attachments:[] };
     window.fixture.relays.push(r); window.events.onInbox(structuredClone(window.fixture)); window.events.onNewRelay([r], {}); }, id);
@@ -225,11 +226,8 @@ try {
   await arrive('relay-covered'); await settle();
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable:true, get:() => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
   await settle();
-  assert.deepEqual(await page.evaluate(() => [appExpanded, peeking]), [false, true], 'a covered full app folds to the banner');
-  assert.ok(await page.locator('.relay-arrival').count() >= 1, 'the arrival is on the banner');
-  await page.evaluate(() => foldToPill()); await page.waitForFunction(() => collapsed && !peeking); await settle();
-  await page.locator('#lockup .word').click(); await page.waitForFunction(() => !collapsed); await settle();
-  await page.locator('#wideToggle').click(); await page.waitForFunction(() => appExpanded); await settle();
+  assert.deepEqual(await page.evaluate(() => [appExpanded, collapsed, peeking]), [true, false, false], 'a covered full app keeps its place');
+  assert.ok(await page.locator('.relay-arrival').count() >= 1, 'the arrival is in its list');
 
   // Nothing about Expand is remembered across a restart.
   assert.equal(await page.evaluate(() => localStorage.getItem('relayAppExpanded')), null);

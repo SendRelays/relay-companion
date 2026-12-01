@@ -36,7 +36,7 @@ test("local MCP marks every retrieval tool read-only without marking writes", ()
     "relay_sent_list", "relay_thread_fetch", "relay_chats_list",
     "relay_chat_fetch", "relay_recently_deleted_list", "relay_file_download",
     "relay_topics_list", "relay_topic_fetch", "relay_topic_context",
-    "relay_topic_threads", "relay_connector_list_tools",
+    "relay_topic_threads",
     "relay_onboarding_current", "relay_onboarding_recent_work", "relay_onboarding_wait_pick",
   ]);
   assert.deepEqual(READ_ONLY_RELAY_TOOL_NAMES, expected);
@@ -46,7 +46,7 @@ test("local MCP marks every retrieval tool read-only without marking writes", ()
     new Set(TOOLS.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name)),
     new Set([...expected].filter((name) => name !== "relay_guide")),
   );
-  for (const name of ["relay_topic_post", "relay_topic_edit", "relay_send", "relay_connector_call_tool", "relay_mark_read", "relay_onboarding_ideas"]) {
+  for (const name of ["relay_topic_post", "relay_topic_edit", "relay_send", "relay_mark_read", "relay_onboarding_ideas"]) {
     assert.notEqual(TOOLS.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true, name);
   }
   for (const name of ["relay_topic_post", "relay_topic_edit"]) {
@@ -56,10 +56,10 @@ test("local MCP marks every retrieval tool read-only without marking writes", ()
 });
 
 test("owned chat agent tools are developer-only and update the existing response", async () => {
-  const fullNames = new Set(toolsForAccount({ requests:true, aiSessions:true, connectors:true }).map((tool) => tool.name));
+  const fullNames = new Set(toolsForAccount({ requests:true, aiSessions:true }).map((tool) => tool.name));
   assert.equal(fullNames.has("relay_agent_progress"), true);
   assert.equal(fullNames.has("relay_agent_complete"), true);
-  const ordinaryNames = new Set(toolsForAccount({ requests:false, aiSessions:false, connectors:false }).map((tool) => tool.name));
+  const ordinaryNames = new Set(toolsForAccount({ requests:false, aiSessions:false }).map((tool) => tool.name));
   assert.equal(ordinaryNames.has("relay_agent_progress"), false);
   assert.equal(ordinaryNames.has("relay_agent_complete"), false);
 
@@ -77,8 +77,8 @@ test("owned chat agent tools are developer-only and update the existing response
 });
 
 test("Task lifecycle tools are developer-only and bind work to the calling agent session", async () => {
-  const developerNames = new Set(toolsForAccount({ requests:true, aiSessions:true, connectors:true }).map((tool) => tool.name));
-  const ordinaryNames = new Set(toolsForAccount({ requests:false, aiSessions:false, connectors:false }).map((tool) => tool.name));
+  const developerNames = new Set(toolsForAccount({ requests:true, aiSessions:true }).map((tool) => tool.name));
+  const ordinaryNames = new Set(toolsForAccount({ requests:false, aiSessions:false }).map((tool) => tool.name));
   assert.equal(developerNames.has("relay_task_start"), true);
   assert.equal(developerNames.has("relay_task_complete"), true);
   assert.equal(developerNames.has("relay_task_unclaim"), true);
@@ -86,26 +86,30 @@ test("Task lifecycle tools are developer-only and bind work to the calling agent
   assert.equal(ordinaryNames.has("relay_task_complete"), false);
   assert.equal(ordinaryNames.has("relay_task_unclaim"), false);
 
-  rememberCallingClient({ name: "codex-mcp-client" });
+  // The test's own session, not the process environment: run inside Claude
+  // Code or Codex, the real session id would otherwise become the caller.
+  const sessionContext = createMcpSessionContext({ env: { CODEX_THREAD_ID: "thread-task-1" } });
+  rememberCallingClient({ name: "codex-mcp-client" }, sessionContext);
+  const options = { sessionContext };
   const calls = [];
   const client = {
     async taskStarted(relayId, payload) { calls.push(["start", relayId, payload]); return { taskRelayId: relayId, state: "working" }; },
     async taskCompleted(relayId, payload) { calls.push(["complete", relayId, payload]); return { taskRelayId: relayId, state: "done", resultRelayId: "relay_result" }; },
     async taskUnclaimed(relayId, payload) { calls.push(["unclaim", relayId, payload]); return { taskRelayId: relayId, state: "unclaimed" }; },
   };
-  await handleCall(client, "relay_task_start", { taskRelayId: "relay_task_1", idempotencyKey: "start_task_1" });
+  await handleCall(client, "relay_task_start", { taskRelayId: "relay_task_1", idempotencyKey: "start_task_1" }, options);
   await handleCall(client, "relay_task_complete", {
     taskRelayId: "relay_task_1",
     forHuman: "Done and verified.",
     forAgent: "The focused test suite passed.",
     idempotencyKey: "finish_task_1",
-  });
+  }, options);
   await handleCall(client, "relay_task_unclaim", {
     taskRelayId: "relay_task_2",
     expectedVersion: 3,
     idempotencyKey: "release_task_2",
-  });
-  const native = String(process.env.CODEX_THREAD_ID || "").trim();
+  }, options);
+  const native = "thread-task-1";
   assert.deepEqual(calls, [
     ["start", "relay_task_1", {
       idempotencyKey: "start_task_1",
@@ -228,7 +232,7 @@ test("startup teachings establish Relay as the default medium without losing the
 
 test("eager Claude descriptions keep routing guidance inside the per-description limit", () => {
   for (const developer of [false, true]) {
-    const tools = toolsForAccount({ requests: developer, aiSessions: developer, connectors: developer }, "claude_code");
+    const tools = toolsForAccount({ requests: developer, aiSessions: developer }, "claude_code");
     for (const name of ["relay_send", "relay_share_link", "relay_contacts_search", "relay_inbox_list"]) {
       const tool = tools.find((candidate) => candidate.name === name);
       assert.ok(tool, `${name} is available when developer=${developer}`);
@@ -258,8 +262,6 @@ test("state-changing MCP tools require idempotency keys", () => {
     "relay_inbox_delete",
     "relay_recently_deleted_restore",
     "relay_contact_update",
-    "relay_connector_request_approval",
-    "relay_connector_call_tool",
     "relay_group_create",
     "relay_group_update",
     "relay_group_delete",
@@ -398,7 +400,7 @@ test("relay_forward hands the exact relay id, recipient and note to the API clie
   assert.equal(parsed.forwardedFrom.sender.name, "Schalk");
 
   // The tool is ordinary messaging, so every account sees it.
-  assert.ok(toolsForAccount({ requests: false, aiSessions: false, connectors: false }).some((tool) => tool.name === "relay_forward"));
+  assert.ok(toolsForAccount({ requests: false, aiSessions: false }).some((tool) => tool.name === "relay_forward"));
   const tool = TOOLS.find((item) => item.name === "relay_forward");
   assert.deepEqual(tool.inputSchema.required, ["relayId", "recipient", "idempotencyKey"]);
   assert.match(tool.description, /not notified/);
@@ -415,7 +417,7 @@ test("relay_forward hands the exact relay id, recipient and note to the API clie
 });
 
 test("ordinary Relay MCP directs Claude and Codex to the membership-scoped Granular employee contact", () => {
-  const send = toolsForAccount({ requests: true, aiSessions: true, connectors: true }, "codex")
+  const send = toolsForAccount({ requests: true, aiSessions: true }, "codex")
     .find((tool) => tool.name === "relay_send");
   const search = TOOLS.find((tool) => tool.name === "relay_contacts_search");
   assert.match(send.description, /workspace-labelled contactId/);
@@ -466,7 +468,7 @@ test("ordinary Relay MCP directs Claude and Codex to the membership-scoped Granu
 });
 
 test("ordinary accounts list only messaging tools and reject developer operations before any client call", async () => {
-  const ordinaryFeatures = { requests: false, aiSessions: false, connectors: false };
+  const ordinaryFeatures = { requests: false, aiSessions: false };
   const listed = toolsForAccount(ordinaryFeatures);
   // Organisation onboarding is internal staff work: it stays in the ordinary
   // profile for staff on production, and is withheld from everyone else.
@@ -480,11 +482,11 @@ test("ordinary accounts list only messaging tools and reject developer operation
     ORDINARY_RELAY_TOOL_NAMES,
   );
   // relay_guide leads the catalogue; every other tool is TOOLS with the receipt argument added.
-  const fullCatalog = toolsForAccount({ requests: true, aiSessions: true, connectors: true, orgAdmin: true });
+  const fullCatalog = toolsForAccount({ requests: true, aiSessions: true, orgAdmin: true });
   assert.equal(fullCatalog[0].name, "relay_guide");
   assert.deepEqual(fullCatalog.slice(1).map((tool) => tool.name), TOOLS.map((tool) => tool.name));
   assert.ok(fullCatalog.slice(1).every((tool) => tool.inputSchema.properties.guideReceipt));
-  assert.ok(toolsForAccount({ requests: true, aiSessions: true, connectors: true }).every((tool) => !ORG_ADMIN_TOOL_NAMES.has(tool.name)));
+  assert.ok(toolsForAccount({ requests: true, aiSessions: true }).every((tool) => !ORG_ADMIN_TOOL_NAMES.has(tool.name)));
 
   const calls = [];
   const client = new Proxy(
@@ -859,62 +861,6 @@ test("relay_contact_update forwards first name and surname to the API client", a
   });
 });
 
-test("relay_connector_call_tool supports direct non-task connector use", () => {
-  const tool = TOOLS.find((item) => item.name === "relay_connector_call_tool");
-  assert.ok(tool, "relay_connector_call_tool is registered");
-  assert.ok(tool.inputSchema.properties?.taskId, "taskId can be provided for task-scoped calls");
-  assert.ok(tool.inputSchema.properties?.senderAgentSessionId, "senderAgentSessionId can be provided for task-scoped calls");
-  assert.equal(tool.inputSchema.required?.includes("taskId"), false);
-  assert.equal(tool.inputSchema.required?.includes("senderAgentSessionId"), false);
-  assert.ok(tool.inputSchema.required?.includes("provider"));
-  assert.ok(tool.inputSchema.required?.includes("toolName"));
-});
-
-test("relay_connector_call_tool forwards sender agent session id to the API client", async () => {
-  let payload;
-  const fakeClient = {
-    async callTool(input) {
-      payload = input;
-      return { ok: true };
-    },
-  };
-
-  await handleCall(fakeClient, "relay_connector_call_tool", {
-    taskId: "task_1",
-    senderAgentSessionId: "tsess_1",
-    provider: "google_calendar",
-    toolName: "GOOGLECALENDAR_LIST_EVENTS",
-    arguments: { calendarId: "primary" },
-    provenance: [{ source: "test" }],
-    idempotencyKey: "idem_connector_call",
-  }, { mode: "full" });
-
-  assert.equal(payload.senderAgentSessionId, "tsess_1");
-  assert.equal(payload.taskId, "task_1");
-  assert.equal(payload.provider, "google_calendar");
-});
-
-test("relay_connector_call_tool can call read-only connector tools without a task session", async () => {
-  let payload;
-  const fakeClient = {
-    async callTool(input) {
-      payload = input;
-      return { ok: true };
-    },
-  };
-
-  await handleCall(fakeClient, "relay_connector_call_tool", {
-    provider: "gmail",
-    toolName: "GMAIL_FETCH_EMAILS",
-    arguments: { query: "from:jordan" },
-    idempotencyKey: "idem_direct_connector_call",
-  }, { mode: "full" });
-
-  assert.equal(payload.taskId, undefined);
-  assert.equal(payload.senderAgentSessionId, undefined);
-  assert.equal(payload.provider, "gmail");
-});
-
 // ---- 0.1.93: agents manage groups exactly like the human's UI does ---------
 
 test("group management tools exist for ordinary accounts and document the semantics", () => {
@@ -1045,8 +991,8 @@ test("the retired relay_chat_reply alias is unlisted but still sends", async () 
   assert.equal(ORDINARY_RELAY_TOOL_NAMES.has("relay_chat_reply"), false, "not in the ordinary catalog");
 
   for (const features of [
-    { requests: false, aiSessions: false, connectors: false },
-    { requests: true, aiSessions: true, connectors: true },
+    { requests: false, aiSessions: false },
+    { requests: true, aiSessions: true },
   ]) {
     const sends = [];
     const fakeClient = {
@@ -1642,6 +1588,10 @@ test("obsolete coordination protocol is absent and rejected before any API call"
     "relay_file_prepare_upload",
     "relay_end_task",
     "share_results_with_human",
+    // The connector gateway was removed for good on 2026-12-01.
+    "relay_connector_list_tools",
+    "relay_connector_request_approval",
+    "relay_connector_call_tool",
   ];
   const names = new Set(TOOLS.map((tool) => tool.name));
   for (const name of removed) assert.equal(names.has(name), false, `${name} is not advertised`);
@@ -1651,7 +1601,8 @@ test("obsolete coordination protocol is absent and rejected before any API call"
   // forever). relay_acknowledge stays retired.
   // The four first-run onboarding tools joined on 2026-10-10.
   // The two session board tools joined on 2026-11-29.
-  assert.equal(TOOLS.length, 57, "the full model catalog contains only current product tools");
+  // The three relay_connector_* tools left on 2026-12-01.
+  assert.equal(TOOLS.length, 54, "the full model catalog contains only current product tools");
 
   const client = new Proxy({}, {
     get() { throw new Error("removed tool must not touch the API client"); },
@@ -1693,7 +1644,7 @@ test("the startup instructions carry the person's subscribed topics and mandates
 });
 
 test("a session learns its subscribed topics from the tool list at startup, without a hook", () => {
-  const developer = toolsForAccount({ requests: true, aiSessions: true, connectors: true });
+  const developer = toolsForAccount({ requests: true, aiSessions: true });
   const index = () => [
     { topicId: "tpc_dev", name: "Dev work and deploys", standing: "current", mandateVersion: 1, mandate: "Deployments, planned releases, features people can see.", postCount: 3, latestPostAt: "" },
     { topicId: "tpc_design", name: "Product and design", standing: "invited", mandateVersion: 1, mandate: "Design decisions.", postCount: 0, latestPostAt: "" },
@@ -1711,7 +1662,7 @@ test("a session learns its subscribed topics from the tool list at startup, with
   // No recorded topics, no account scope, or a catalog without the tool: nothing changes.
   assert.deepEqual(withSubscribedTopics(developer, { accountScope: "dev_token", readIndex: () => [] }), developer);
   assert.deepEqual(withSubscribedTopics(developer, { accountScope: "", readIndex: index }), developer);
-  const shipped = toolsForAccount({ requests: false, aiSessions: false, connectors: false, topics: false, messageMutations: true });
+  const shipped = toolsForAccount({ requests: false, aiSessions: false, topics: false, messageMutations: true });
   assert.deepEqual(withSubscribedTopics(shipped, { accountScope: "dev_token", readIndex: index }), shipped);
   assert.match(RELAY_MCP_INSTRUCTIONS, /new Relays, Topics and mandates/);
 });
@@ -1761,7 +1712,7 @@ test("the send path is annotated anthropic/alwaysLoad so no serving mode defers 
     "relay_sent_list",
   ]);
   for (const developer of [true, false]) {
-    const tools = toolsForAccount({ requests: developer, aiSessions: developer, connectors: developer });
+    const tools = toolsForAccount({ requests: developer, aiSessions: developer });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     // The session board tools load up front too (2026-11-29): their routine is
     // in their descriptions, which a deferred tool never shows the model.
@@ -2377,7 +2328,7 @@ test("the check-in reply carries the person's boards, mandates, standing rules a
 test("no Task reaches an agent on the ordinary row, in any transport", () => {
   // The shipped row: message edits and deletes are on it (2026-09-17), so
   // their descriptions are scanned too.
-  const ordinary = { requests: false, aiSessions: false, connectors: false, topics: false, messageMutations: true };
+  const ordinary = { requests: false, aiSessions: false, topics: false, messageMutations: true };
   const word = /\btasks?\b/i;
   for (const surface of ["claude_code", "codex", ""]) {
     for (const [label, tools] of [
@@ -2400,7 +2351,7 @@ test("no Task reaches an agent on the ordinary row, in any transport", () => {
     assert.ok(Buffer.byteLength(text, "utf8") <= 2_048, `${label} fits the always-on budget`);
   }
   // The developer row still teaches Tasks.
-  const developer = toolsForAccount({ requests: true, aiSessions: true, connectors: true, topics: true, messageMutations: true }, "claude_code");
+  const developer = toolsForAccount({ requests: true, aiSessions: true, topics: true, messageMutations: true }, "claude_code");
   assert.match(developer.find((tool) => tool.name === "relay_send").description, /kind='task'/);
 });
 

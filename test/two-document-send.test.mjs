@@ -69,7 +69,7 @@ test("the concise human document is derived from a complete unlimited agent docu
   // of headings, code and receipts in the LETTER and zero in the folder —
   // the detail crossed, in the lane the human reads. These pins keep the
   // rule taught on all three surfaces of relay_send.
-  const tool = toolsForAccount({ requests: true, aiSessions: true, connectors: true }, "codex")
+  const tool = toolsForAccount({ requests: true, aiSessions: true }, "codex")
     .find((t) => t.name === "relay_send");
   const skill = readFileSync(new URL("../skill/relay/SKILL.md", import.meta.url), "utf8");
   assert.match(tool.description, /read relay_guide's writing guide/i);

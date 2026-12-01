@@ -14,8 +14,8 @@ exits nonzero. Check the displayed account and origin before continuing.
 Use `--transport=https tools` for the scoped messaging catalog and
 `--transport=https call <name>` with JSON on stdin. The catalog describes its
 supported arguments and raw packet responses. Contacts, reading, sending,
-forwarding and share links work where authorized. Topics, connectors, local
-destinations, delivery and device outbox operations still require Companion.
+forwarding and share links work where authorized. Topics, local destinations,
+delivery and device outbox operations still require Companion.
 
 Without a flag the helper prefers matching Companion and can recover from local
 transport/authentication failures or an explicitly missing local route. It

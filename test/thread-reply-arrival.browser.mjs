@@ -41,7 +41,7 @@ try {
     await page.waitForFunction(() => collapsed);
     const reply = { id, threadId: "t_q", kind: "message", relayNotificationKind: "plain_relay", title: "", forHuman: words, forAgent: "",
       senderName: "Shane Acton", senderEmail: "shane@example.com", recipientGroupId: "grp_granular", recipientGroupName: "Granular",
-      inReplyToRelayId: "relay_question", createdAt: new Date().toISOString(), state: "delivered", unread: true, source: { host: "relay-preview", clientVersion: "0.1.596" } };
+      inReplyToRelayId: "relay_question", replyKind: "thread", createdAt: new Date().toISOString(), state: "delivered", unread: true, source: { host: "relay-preview", clientVersion: "0.1.596" } };
     await page.evaluate((row) => { window.fixture.relays.push(row); window.events.onInbox(structuredClone(window.fixture)); window.events.onNewRelay([row], { sequential: true }); }, reply);
     await page.locator(`.relay-arrival[data-opening-id="${id}"]`).waitFor();
   };

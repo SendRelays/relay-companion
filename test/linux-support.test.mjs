@@ -529,8 +529,6 @@ test("Linux terminal discovery covers Fedora and does not depend on which", (t) 
 test("Linux task opens always route through the terminal helper", () => {
   const main = fs.readFileSync(new URL("../overlay/main.cjs", import.meta.url), "utf8");
   const packetOpen = main.slice(main.indexOf("async function openPacket("), main.indexOf("async function openPacketInCurrent("));
-  const taskOpen = main.slice(main.indexOf("function openTaskDetail("), main.indexOf("function openUrlTarget("));
 
   assert.match(packetOpen, /process\.platform === "linux"[\s\S]*?launchLinuxAgentTerminal\(\{ url, host, cwd \}\)/);
-  assert.match(taskOpen, /process\.platform === "linux"[\s\S]*?launchLinuxAgentTerminal\(\{ url, host, cwd \}\)/);
 });

@@ -224,6 +224,11 @@ function heartbeatDiagnosis(heartbeat) {
       const name = label(item?.label);
       return name ? [{ label: name, component: code(item?.component), waitingMs: count(item?.waitingMs) ?? 0 }] : [];
     }),
+    // This computer's DNS failing for Relay (bootstrap/relay-host-lookup.cjs).
+    dns: raw.dns && typeof raw.dns === "object" ? {
+      systemFailingSince: iso(raw.dns.systemFailingSince), systemFailureCode: code(raw.dns.systemFailureCode),
+      fallbackSource: code(raw.dns.fallbackSource), lastFallbackAt: iso(raw.dns.lastFallbackAt), fallbackFailedAt: iso(raw.dns.fallbackFailedAt),
+    } : null,
   } : null;
   const loopRaw = heartbeat?.loop;
   const loop = loopRaw && typeof loopRaw === "object" ? { asOf, maxGapMs: count(loopRaw.maxGapMs), gapsOver10s: count(loopRaw.gapsOver10s) ?? 0, lastGapAt: iso(loopRaw.lastGapAt) } : null;

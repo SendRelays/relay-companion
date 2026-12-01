@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pollOrdinaryRelayOnce, daemonDeliveryTick } from "../src/task-daemon.js";
+import { pollOrdinaryRelayOnce, runReceiverLoop } from "../src/task-daemon.js";
 import { notificationLedger } from "../src/inbox-receiver-worker.js";
 import { queueInboxAttachments, processInboxAttachments, readInboxJson } from "../src/inbox-work.js";
 
@@ -127,14 +127,24 @@ test("a prefetch that keeps failing for a day and twenty attempts is given up", 
 });
 
 test("daemon delegates ordinary mail to its worker for every account role", async () => {
-  // The legacy task-protocol poll is the developers'; Tasks themselves are
-  // Relay rows and ride the ordinary poll on every row.
-  for (const legacyTaskProtocol of [false, true]) {
-    let taskRan = false;
-    await daemonDeliveryTick({ includeOrdinary: false, features: { requests: true, legacyTaskProtocol },
-      ordinaryPoll: () => assert.fail("ordinary mail must have only one owner"),
-      taskPoll: async ({ includeOrdinary }) => { taskRan = true; assert.equal(includeOrdinary, false); return {}; },
+  // The inbox worker is the one owner of ordinary mail, where Relays and
+  // shipped Tasks arrive alike. The receiver loop never polls the inbox, for a
+  // developer account no more than for anyone else: the legacy task poll that
+  // once did so for developers was removed.
+  const touched = [];
+  const client = new Proxy({ token: "test", url: "https://example.invalid", accountDrift: () => ({ status: "same" }) }, {
+    get(target, key) {
+      if (["inbox", "fetchRelay", "fetchRelayPackets"].includes(key)) touched.push(key);
+      return target[key];
+    },
+  });
+  for (const features of [{ requests: true }, { requests: true, developer: true, developerAccount: true, topics: true, aiSessions: true }]) {
+    let cycles = 0;
+    await runReceiverLoop({ client, me: { user: { id: "test" } },
+      getFeatures: () => features, followAccount: async () => null, makeClient: () => client,
+      sessionTick: async () => {}, topicsPoll: async () => {}, attachments: async () => {}, completionWakes: async () => {},
+      stop: () => cycles === 2, sleep: async () => { cycles++; await new Promise((resolve) => setImmediate(resolve)); },
     });
-    assert.equal(taskRan, legacyTaskProtocol);
   }
+  assert.deepEqual(touched, [], "ordinary mail must have only one owner");
 });

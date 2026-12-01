@@ -27,7 +27,7 @@ test("the companion carries reaction reads and explicit add/remove mutations end
 });
 
 test("a failed reaction projection backs off without recursively rebuilding the overlay", () => {
-  const refresh = between(main, "async function refreshReactions", "// ---- tasks (live)");
+  const refresh = between(main, "async function refreshReactions", "// ---- contacts (cached;");
   const payload = between(main, "function buildPayload()", "// Pushes are serialized");
 
   assert.match(refresh, /if \(!force && now < reactionRetryAt\) return false/);
@@ -41,7 +41,7 @@ test("a failed reaction projection backs off without recursively rebuilding the 
 });
 
 test("successful reaction polls repaint only when reaction state actually changed", () => {
-  const refresh = between(main, "async function refreshReactions", "// ---- tasks (live)");
+  const refresh = between(main, "async function refreshReactions", "// ---- contacts (cached;");
   const push = between(main, "async function pushInboxNow", "function pushInboxQuiet");
   assert.match(refresh, /let changed = false/);
   assert.match(refresh, /reactionStateFingerprint\(reactionCache\.get\(id\)\)/);

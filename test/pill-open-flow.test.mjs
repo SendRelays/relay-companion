@@ -35,7 +35,6 @@ function sliceFunction(src, header) {
 }
 
 const openPacket = sliceFunction(main, "async function openPacket(");
-const openTaskDetail = sliceFunction(main, "function openTaskDetail(");
 
 // ---- macOS launch ownership ------------------------------------------------
 
@@ -79,18 +78,17 @@ test("open spawns parse stdout on close, never on exit", () => {
   // routed a successful open to the web fallback.
   assert.doesNotMatch(main, /child\.on\("exit"/);
   assert.match(openPacket, /child\.on\("close"/);
-  assert.match(openTaskDetail, /child\.on\("close"/);
 });
 
-test("both open spawns share the hardened result parser", () => {
+test("the open spawn uses the hardened result parser", () => {
   assert.match(openPacket, /parseOpenResult\(out\)/);
-  assert.match(openTaskDetail, /parseOpenResult\(out\)/);
   assert.doesNotMatch(openPacket, /JSON\.parse\(out\.trim\(\)\)/);
-  assert.doesNotMatch(openTaskDetail, /JSON\.parse\(out\.trim\(\)\)/);
+  // The legacy task-detail open went with the retired task protocol.
+  assert.doesNotMatch(main, /function openTaskDetail\(|relay:openTask/);
 });
 
 test("open failure logs stdout as well as stderr", () => {
-  for (const fn of [openPacket, openTaskDetail]) {
+  for (const fn of [openPacket]) {
     assert.match(fn, /"stdout:",\s*\n?\s*tailFor\(out\)/);
     assert.match(fn, /"stderr:",\s*\n?\s*tailFor\(err\)/);
   }
@@ -162,9 +160,10 @@ test("openPacket acks exactly once, inside finishOpened", () => {
   assert.match(openPacket, /const finishFailed = \(message\) => \{[\s\S]*?send\("openDone", packetId\)/);
 });
 
-test("openPacket surfaced paths ack: test seam, connector reauth, CLI success", () => {
+test("openPacket surfaced paths ack: test seam, CLI success", () => {
   assert.match(openPacket, /RELAY_OVERLAY_TEST_NO_HOST_OPEN === "1"\) return finishOpened\(\);/);
-  assert.match(openPacket, /connectors`\)[\s\S]*?return finishOpened\(\);/);
+  // The connector gateway and its reconnect notice were removed.
+  assert.doesNotMatch(openPacket, /connector_reauth|app\/connectors/);
   assert.match(openPacket, /if \(url \|\| skipExternalOpen\) \{[\s\S]*?finishOpened\(\);\s*\n\s*\} else \{/);
 });
 
@@ -195,7 +194,7 @@ test("Codex suppresses the deep-link fallback only after the target task is visi
 });
 
 test("openPacket failure paths recover into the exact local Preview, never the web inbox", () => {
-  assert.match(openPacket, /non-developer account:", packetId\);\s*\n\s*return finishFailed\(\);/);
+  assert.match(openPacket, /retired task protocol:", packetId\);\s*\n\s*return finishFailed\(\);/);
   assert.match(openPacket, /const finishInPreview = \(message\) => \{\s*\n\s*if \(openPreview\(packetId\)\)/);
   assert.match(openPacket, /workspace-unmapped[\s\S]*?finishInPreview\(message\)/);
   assert.match(openPacket, /open spawn error:[\s\S]*?finishInPreview\("Couldn't open this Relay/);

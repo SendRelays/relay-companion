@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { currentUser, readConfig, taskLedgerPath, webUrl } from "./config.js";
+import { currentUser, readConfig, taskLedgerPath } from "./config.js";
 import { migrateContentValue } from "./content-field-migration.js";
 import { withJsonLock, withJsonLockStrict } from "./state-lock.cjs";
 import atomicJson from "./atomic-json.cjs";
@@ -30,168 +30,6 @@ const DEFAULT_COMPANION_STATE = {
   emailThreads: {},
   chats: {},
 };
-
-function absoluteActionUrl(pathOrUrl) {
-  if (!pathOrUrl) return webUrl();
-  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
-  const path = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
-  return `${webUrl()}${path}`;
-}
-
-export function notificationActionUrl(notification) {
-  return notification.actionUrl || absoluteActionUrl(notification.url);
-}
-
-function actionForNotification(notification) {
-  if (notification.kind === "task_request") {
-    return {
-      type: "task_request",
-      taskId: notification.taskId,
-      participantId: notification.participantId,
-      url: notificationActionUrl(notification),
-      actions: [
-        { id: "accept", label: "Accept", method: "accept_task_invitation" },
-        { id: "reject", label: "Reject", method: "reject_task_invitation" },
-      ],
-    };
-  }
-  if (notification.kind === "share_approval") {
-    return {
-      type: "review_share_approval",
-      taskId: notification.taskId,
-      url: notificationActionUrl(notification),
-      actions: [
-        { id: "send", label: "Send", method: "approve_share" },
-        { id: "decline", label: "Decline", method: "decline_share" },
-      ],
-    };
-  }
-  return {
-    type: "open",
-    url: notificationActionUrl(notification),
-  };
-}
-
-function participantForUser(task, user) {
-  return (task.participants || []).find((participant) => (
-    participant.userId === user?.id || participant.email === user?.email
-  ));
-}
-
-function taskNotification(task, kind, title, body, url, extra = {}) {
-  // Identity is stable on the CONDITION, not the volatile updatedAt (which re-minted
-  // every poll and staged duplicate rows). `idDiscriminator` lets a caller re-notify
-  // when the condition genuinely changes (e.g. a rising approval count) without
-  // reintroducing timestamp spam. Never leaks into the row payload.
-  const { idDiscriminator, ...rest } = extra;
-  const base = {
-    id: idDiscriminator != null ? `${kind}:${task.id}:${idDiscriminator}` : `${kind}:${task.id}`,
-    kind,
-    title,
-    body,
-    url,
-    taskId: task.id,
-    createdAt: task.updatedAt || task.createdAt || null,
-    ...rest,
-  };
-  return {
-    ...base,
-    action: actionForNotification(base),
-  };
-}
-
-export function buildHumanNotifications({ user, tasks = [], relays = [], connectors = [], inboxState = {} } = {}) {
-  const notifications = [];
-  for (const task of tasks) {
-    const participant = participantForUser(task, user);
-    if (
-      task.viewerRole === "participant" &&
-      participant &&
-      ["created", "delivered"].includes(participant.invitationState) &&
-      task.state === "inviting"
-    ) {
-      notifications.push(taskNotification(
-        task,
-        "task_request",
-        "Relay Task",
-        `${task.title}: ${task.objective}`,
-        `/app/tasks/${task.id}`,
-        { participantId: participant.id },
-      ));
-    }
-    if (task.pendingApprovalCount > 0) {
-      notifications.push(taskNotification(
-        task,
-        "share_approval",
-        "Relay approval needed",
-        `${task.pendingApprovalCount} outbound share approval${task.pendingApprovalCount === 1 ? "" : "s"} waiting for ${task.title}.`,
-        `/app/tasks/${task.id}`,
-        // A rising approval count is genuinely new work, so it must re-notify — but a
-        // steady count must NOT re-stage every poll. Fold the count into the id.
-        { idDiscriminator: task.pendingApprovalCount },
-      ));
-    }
-    if (task.state === "completed") {
-      notifications.push(taskNotification(task, "task_completed", "Relay task completed", task.title, `/app/tasks/${task.id}`));
-    }
-    if (task.state === "cancelled" || task.state === "failed") {
-      notifications.push(taskNotification(task, `task_${task.state}`, `Relay task ${task.state}`, task.title, `/app/tasks/${task.id}`));
-    }
-  }
-
-  for (const connector of connectors) {
-    if (!["expired", "reconnect_required", "admin_consent_required", "error"].includes(connector.status)) continue;
-    const notification = {
-      // Stable on (provider, status) — the connector is re-polled every cycle, so a
-      // lastCheckedAt suffix minted a fresh id (and a duplicate unread pill row) on
-      // EVERY poll while the connector stayed broken.
-      id: `connector:${connector.provider}:${connector.status}`,
-      kind: "connector_reauth",
-      title: `${connector.displayName} needs attention`,
-      body: connector.errorMessage || `${connector.displayName} is ${connector.status.replaceAll("_", " ")}.`,
-      url: "/app/connectors",
-      provider: connector.provider,
-      createdAt: connector.lastCheckedAt || null,
-    };
-    notifications.push({ ...notification, action: actionForNotification(notification) });
-  }
-  const suppressed = new Set(inboxState.suppressedItemIds || []);
-  const restoredAtByItemId = inboxState.restoredAtByItemId || {};
-  const readAllAtMs = inboxState.readAllAt ? new Date(inboxState.readAllAt).getTime() : Number.NaN;
-  return notifications
-    .filter((notification) => !suppressed.has(notification.id))
-    .map((notification) => {
-      const deliveryVersion = restoredAtByItemId[notification.id] || "";
-      const deliveryReferenceAt = deliveryVersion || notification.createdAt || "";
-      const deliveryMs = new Date(deliveryReferenceAt).getTime();
-      return {
-        ...notification,
-        deliveryVersion,
-        deliveryReferenceAt,
-        read: Number.isFinite(readAllAtMs) && Number.isFinite(deliveryMs) && deliveryMs <= readAllAtMs,
-      };
-    });
-}
-
-export function freshNotifications(ledger, notifications) {
-  const seen = ledger.notifications || {};
-  return notifications.filter((notification) => {
-    const previous = seen[notification.id];
-    return !previous || (notification.deliveryVersion || "") !== (previous.deliveryVersion || "");
-  });
-}
-
-export function markNotificationsProcessed(ledger, notifications) {
-  ledger.notifications ||= {};
-  const processedAt = new Date().toISOString();
-  for (const notification of notifications) {
-    ledger.notifications[notification.id] = {
-      kind: notification.kind,
-      deliveryVersion: notification.deliveryVersion || "",
-      processedAt,
-    };
-  }
-}
 
 export function companionHome() {
   return process.env.RELAY_HOME || process.env.RELAY_COMPANION_HOME || path.join(os.homedir(), ".relay-companion");
@@ -336,82 +174,11 @@ export function resetCompanionStateForAccount(
   });
 }
 
-function notificationUrgency(kind) {
-  if (kind === "task_request" || kind === "share_approval") return "action_required";
-  if (kind === "connector_reauth") return "attention";
-  if (kind === "task_failed" || kind === "task_cancelled") return "problem";
-  return "normal";
-}
-
-function senderForNotification(notification) {
-  // Always prefer the real sender carried on the notification (e.g. the question's
-  // TaskMessage.senderLabel or the other person's name). Never surface the brand word
-  // "Relay" as if it were a person.
-  if (notification.senderName) return notification.senderName;
-  // task_request / share_approval are workflow notices, not people; label them as the
-  // automation, not as "Relay" the person. (These are filtered out of the Relays list
-  // anyway via RELAY_HIDDEN_KINDS, but the staged senderName must still be coherent.)
-  if (notification.kind === "task_request") return "Your agent";
-  if (notification.kind === "share_approval") return "Your agent";
-  // Task lifecycle notices (completed/cancelled/failed) are the agent run reporting
-  // back, not a person — label them as the automation, never "Someone".
-  if (notification.kind === "task_completed") return "Your agent";
-  if (notification.kind === "task_cancelled") return "Your agent";
-  if (notification.kind === "task_failed") return "Your agent";
-  if (notification.kind === "connector_reauth") return "Relay connectors";
-  return "Someone";
-}
-
-function subjectForNotification(notification) {
-  if (notification.kind === "task_request" && notification.body) return notification.body;
-  if (notification.kind === "share_approval" && notification.body) return notification.body;
-  return notification.title || notification.body || "Relay";
-}
-
-function notificationSender(notification) {
-  return {
-    name: senderForNotification(notification),
-    handle: "relay",
-    email: "",
-    host: "relay",
-  };
-}
-
-function notificationRecipient() {
-  return {
-    name: "You",
-    handle: "you",
-    email: "",
-    ai: "codex",
-  };
-}
-
-function packetMarkdownForNotification(notification) {
-  const lines = [
-    notification.body || notification.title || "Relay needs your attention.",
-    "",
-    "---",
-    `Relay attention item: ${notification.kind || "relay"}`,
-  ];
-  if (notification.taskId) lines.push(`Task id: \`${notification.taskId}\``);
-  if (notification.messageId) lines.push(`Message id: \`${notification.messageId}\``);
-  if (notification.participantId) lines.push(`Participant id: \`${notification.participantId}\``);
-  if (notification.provider) lines.push(`Connector: \`${notification.provider}\``);
-  if (notification.kind === "task_request") {
-    lines.push("");
-    lines.push("This is a Relay Task. The human must accept or reject before their agent participates.");
-  } else if (notification.kind === "share_approval") {
-    lines.push("");
-    lines.push("This is a Relay share approval. No cross-person information has been sent yet.");
-  }
-  return lines.join("\n");
-}
-
-// Notification ids carry a colon by construction — `share_approval:task_9`,
-// `connector:claude:degraded` — and a colon cannot appear in
-// a Windows filename: it is the alternate-data-stream separator. Writing the id
+// A staged row id may carry a colon (attention-item ids did by construction,
+// e.g. `share_approval:task_9`), and a colon cannot appear in a Windows
+// filename: it is the alternate-data-stream separator. Writing the id
 // straight through meant every packet write on Windows died with EINVAL, so no
-// notification could ever be staged there.
+// such row could ever be staged there.
 //
 // Clean the name for the filesystem and keep a short digest of the EXACT id, so two
 // ids that clean to the same string can never share a file. Same id always yields
@@ -430,116 +197,6 @@ function writeNotificationPacketContent(notification, packet, statePath) {
   return contentPath;
 }
 
-function relayPacketFromNotification(notification, { now = new Date().toISOString() } = {}) {
-  const subject = subjectForNotification(notification);
-  const sender = notificationSender(notification);
-  return {
-    schemaVersion: 1,
-    id: notification.id,
-    createdAt: notification.createdAt || now,
-    updatedAt: now,
-    state: notification.read ? "read" : "unread",
-    sender,
-    recipient: notificationRecipient(),
-    source: {
-      host: "relay",
-      surface: "relay_companion",
-      threadId: null,
-      cwd: process.cwd(),
-    },
-    kind: "message",
-    title: subject,
-    displayTitle: subject,
-    // THE AGENT LANE. This was hardcoded empty, so every inbound relay lost its
-    // second document at staging and the reader's folder — "For you" / "For
-    // <their agent app>" — could never appear, however carefully the sender
-    // split it (David, live: "where's the folder stuff?"). The tabs are gated
-    // on this string being non-empty.
-    forAgent: String(notification.forAgent || ""), // notification path keeps its own source
-    includeDefaultTranscript: false,
-    briefingMarkdown: packetMarkdownForNotification(notification),
-    attachments: [],
-    delivery: {
-      transport: "relay_task",
-      targetSurfaces: ["codex", "claude_code"],
-      recipientInboxDir: "",
-      outboxPath: null,
-      inboxPath: null,
-    },
-  };
-}
-
-export function relayCompanionRowFromNotification(
-  notification,
-  { now = new Date().toISOString(), contentPath = null } = {},
-) {
-  const actionUrl = notificationActionUrl(notification);
-  const subject = subjectForNotification(notification);
-  return {
-    id: notification.id,
-    direction: "inbound",
-    state: notification.read ? "read" : "unread",
-    kind: "message",
-    // Default unknown notification kinds to a neutral "message", never "task_completed"
-    // (which would falsely mark an unknown row as a finished task). main.cjs readRelays
-    // also defaults to "task_completed"; staging a real kind here keeps that fallback unused.
-    relayNotificationKind: notification.kind || "message",
-    urgency: notificationUrgency(notification.kind),
-    senderName: senderForNotification(notification),
-    title: subject,
-    displayTitle: subject,
-    briefingMarkdown: packetMarkdownForNotification(notification),
-    forHuman: notification.body || notification.title || "",
-    createdAt: notification.createdAt || now,
-    deliveryReferenceAt: notification.deliveryReferenceAt || notification.createdAt || now,
-    updatedAt: now,
-    stagedAt: now,
-    actionUrl,
-    action: notification.action || actionForNotification(notification),
-    taskId: notification.taskId || null,
-    participantId: notification.participantId || null,
-    messageId: notification.messageId || null,
-    provider: notification.provider || null,
-    contentPath,
-    filePath: contentPath,
-    attachments: [],
-    materializationDeferredReason: "relay_pill",
-    materializedSurfaces: { codex: false, claudeCode: false, claudeCowork: false },
-  };
-}
-
-export function stageRelayCompanionItem(notification, { statePath = companionStatePath() } = {}) {
-  // Locked read-modify-write: the pill acks rows into the same file concurrently.
-  return withJsonLock(statePath, () => {
-    const state = readCompanionState(statePath);
-    state.packets ||= {};
-    state.chats ||= {};
-    const existing = state.packets[notification.id] || {};
-    const packet = relayPacketFromNotification(notification);
-    const contentPath = writeNotificationPacketContent(notification, packet, statePath);
-    const item = {
-      ...existing,
-      ...relayCompanionRowFromNotification(notification, { contentPath }),
-      state: existing.state === "read" || packet.state === "read" ? "read" : "unread",
-    };
-    state.packets[item.id] = item;
-    writeCompanionState(statePath, state);
-    return {
-      ok: true,
-      transport: "relay_companion",
-      statePath,
-      itemId: item.id,
-      actionUrl: item.actionUrl,
-      contentPath,
-    };
-  });
-}
-
-export function defaultStageRelayCompanionItem(notification) {
-  return stageRelayCompanionItem(notification);
-}
-
-
 /**
  * Patch a staged row's attachments in place (the ingest prefetch writes the
  * acquired localPath values back after download). Deliberately writes ONLY the
@@ -556,6 +213,13 @@ export function updateStagedRelayAttachments(relayId, attachments, { statePath =
     writeCompanionState(statePath, state);
     return true;
   });
+}
+
+// A reply link's kind, only when it names one of the two verbs and the link
+// itself is present (a kind without a link means nothing).
+function replyKindOf(record) {
+  const kind = record && record.inReplyToRelayId ? String(record.replyKind || "") : "";
+  return kind === "thread" || kind === "quote" ? kind : "";
 }
 
 export function stagePlainRelayItem(
@@ -666,6 +330,10 @@ export function stagePlainRelayItem(
     // Thread identity travels with the staged row so the pill can group an
     // exchange and keep its unread counting stable per thread.
     inReplyToRelayId: item.inReplyToRelayId || packet?.inReplyToRelayId || null,
+    // What the sender meant by that link: "thread" (Reply in thread) or
+    // "quote" (Quote). The pill folds and draws quote cards from this alone,
+    // so a row staged without it showed every reply as a plain message.
+    replyKind: replyKindOf(item) || replyKindOf(packet) || replyKindOf(existing) || null,
     threadId: item.threadId || packet?.threadId || item.relayId,
     // The conversation's name, carried on every item by the API so the pill can
     // label a thread without fetching it.
@@ -806,6 +474,7 @@ export function stageSentRelayItem(
       recipientGroupName: item.recipientGroupName || existing.recipientGroupName || null,
       recipientMentioned: item.recipientMentioned ?? existing.recipientMentioned,
       inReplyToRelayId: item.inReplyToRelayId || existing.inReplyToRelayId || null,
+      replyKind: replyKindOf(item) || replyKindOf(existing) || null,
       // A sibling of recipient, not a property of it, so the field-by-field
       // allowlist above drops it unless it is named here. Without this line the
       // sender's own seed can never tell a minted link from an ordinary send.

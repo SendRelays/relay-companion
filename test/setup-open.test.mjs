@@ -18,7 +18,7 @@ import {
   stageCurrentInbox,
 } from "../src/setup-open.js";
 import { stagePlainRelayItem } from "../src/notifications.js";
-import { pollTaskRuntimeOnce } from "../src/task-daemon.js";
+import { pollOrdinaryRelayOnce } from "../src/task-daemon.js";
 
 const relay = {
   relayId: "relay_123",
@@ -225,9 +225,6 @@ test("daemon polling preserves setup-imported unread relays until local read", a
   process.env.RELAY_CONFIG_DIR = dir;
   try {
     const client = {
-      async agentInbox() {
-        return { messages: [], sessions: [] };
-      },
       async inbox() {
         return { items: [serverReadItem] };
       },
@@ -235,23 +232,10 @@ test("daemon polling preserves setup-imported unread relays until local read", a
         assert.equal(id, "relay_123");
         return { packet, attachmentUrls: {} };
       },
-      async me() {
-        return { user: { id: "usr_1", name: "Jordan", email: "jordan@example.com" } };
-      },
-      async listTasks() {
-        return { tasks: [] };
-      },
-      async listRelays() {
-        return { relays: [] };
-      },
-      async listConnectors() {
-        return { connectors: [] };
-      },
     };
 
-    await pollTaskRuntimeOnce({
+    await pollOrdinaryRelayOnce({
       client,
-      stageCompanionItem: () => {},
       stagePlainRelay: (payload, options) => stagePlainRelayItem(payload, { ...options, statePath }),
       log: () => {},
     });

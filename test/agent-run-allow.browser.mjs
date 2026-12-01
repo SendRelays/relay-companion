@@ -20,19 +20,19 @@ const fixtureScript = (executionEnabled) => {
   const sent = [
     // Called in the Relay's thread; never started on this computer.
     { relayId: "relay_t1", threadId: "t1", kind: "message", title: "", forHuman: "@my_claude", forAgent: "", ...toSven,
-      inReplyToRelayId: "relay_r1", createdAt: ago(50), updatedAt: ago(50), source: pill },
+      inReplyToRelayId: "relay_r1", replyKind: "thread", createdAt: ago(50), updatedAt: ago(50), source: pill },
     { relayId: "relay_a1", threadId: "t1", kind: "message", title: "", forHuman: " ", forAgent: "", ...toSven,
-      inReplyToRelayId: "relay_t1", createdAt: ago(49), updatedAt: ago(49), source: claude },
+      inReplyToRelayId: "relay_t1", replyKind: "thread", createdAt: ago(49), updatedAt: ago(49), source: claude },
     // An earlier run that answered.
     { relayId: "relay_t2", threadId: "t1", kind: "message", title: "", forHuman: "@my_claude summarise", forAgent: "", ...toSven,
-      inReplyToRelayId: "relay_r1", createdAt: ago(55), updatedAt: ago(55), source: pill },
+      inReplyToRelayId: "relay_r1", replyKind: "thread", createdAt: ago(55), updatedAt: ago(55), source: pill },
     { relayId: "relay_a2", threadId: "t1", kind: "message", title: "", forHuman: "Done: it is a payout change.", forAgent: "Summary.", ...toSven,
-      inReplyToRelayId: "relay_t2", createdAt: ago(54), updatedAt: ago(54), source: claude },
+      inReplyToRelayId: "relay_t2", replyKind: "thread", createdAt: ago(54), updatedAt: ago(54), source: claude },
     // Called from the room; the daemon has said why it waits.
     { relayId: "relay_m1", threadId: "m1", kind: "message", title: "", forHuman: "@my_claude what is on today?", forAgent: "", ...toSven,
       createdAt: ago(20), updatedAt: ago(20), source: pill },
     { relayId: "relay_a3", threadId: "m1", kind: "message", title: "", forHuman: "Claude is waiting: this computer hasn't allowed Relay to run agents yet.", forAgent: "", ...toSven,
-      inReplyToRelayId: "relay_m1", createdAt: ago(19), updatedAt: ago(19), source: claude },
+      inReplyToRelayId: "relay_m1", replyKind: "thread", createdAt: ago(19), updatedAt: ago(19), source: claude },
   ];
   window.fixture = { account: { paired: true, userId: "self", name: "Shane", email: "shane@example.com", hasSentRelay: true },
     ui: { canDismiss: true, onboardingRequired: false, completedOnboardingVersion: 1, soundsMuted: true },

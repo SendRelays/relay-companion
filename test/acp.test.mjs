@@ -12,7 +12,7 @@ import { requestAcpPermission, pendingAcpPermissions, answerAcpPermission } from
 import { relayCompletion } from "../src/relay-completion.js";
 import { createWorkConversation, replayWorkEvents, workPresentationSnapshot } from "../src/work-conversation.js";
 import { canonicalProviderCompletionCandidate } from "../src/provider-completion.js";
-import { createHostAdapters, ensureRuntimeSession } from "../src/runtime.js";
+import { createHostAdapters } from "../src/runtime.js";
 import { claimAcpSession, acpSessionOwner } from "../src/acp-session-owner.js";
 import { spawnSync } from "node:child_process";
 
@@ -232,10 +232,12 @@ test("permission answers are bound to the exact live request and may be cancelle
 test("host selection uses bundled ACP, keeps an explicitly requested unavailable provider, and never falls back", async () => {
   let starts = 0;
   const adapters = createAcpHostAdapters({ available: kind => kind === "claude_code", startRun: async () => { starts++; throw new Error("ACP failed"); },
-    relayMcpLaunchSpec: () => ({ command: "relay", args: [] }), renderAgentBriefing: () => "Brief" });
+    relayMcpLaunchSpec: () => ({ command: "relay", args: [] }) });
   assert.equal(adapters.selectHost("codex").installed, false);
   assert.equal(adapters.selectHost().adapter, "acp");
-  await assert.rejects(adapters.launchTurn({ host: { kind: "codex" }, session: { id: "test" }, previousRef: { mode: "codex_app_server" } }), /retired runner/);
+  await assert.rejects(adapters.launchTurn({ host: { kind: "codex" }, session: { id: "test" }, previousRef: { mode: "codex_app_server" }, promptOverride: "Hi" }), /retired runner/);
+  // The legacy task briefing went with the task protocol: every turn names its prompt.
+  await assert.rejects(adapters.launchTurn({ host: { kind: "claude_code" }, session: { id: "test" } }), /needs its prompt/);
   assert.equal(starts, 0);
 });
 
@@ -247,29 +249,4 @@ test("MCP transport and provider permission choices retain their meaning", () =>
   assert.deepEqual(relayCompletion('{"forHuman":"Hi","forAgent":"Evidence"}'), { forHuman: "Hi", forAgent: "Evidence" });
   assert.equal(acpModelOption([{ value: "opus[1m]", name: "Opus 5" }], "claude-opus-5"), "opus[1m]");
   assert.equal(acpModelOption([{ value: "opus[1m]", name: "Opus 5" }], "claude-opus-4"), null);
-});
-
-test("Task input queues behind a live ACP turn and survives a failed resume", async t => {
-  temporaryHome(t);
-  let finish;
-  const agent = fakeAgent({ onPrompt: input => { finish = input.finish; } });
-  let failNext = false;
-  const adapters = createHostAdapters({ available: () => true, startRun: options => {
-    if (failNext) throw new Error("Resume failed");
-    return startAcpRun({ ...options, mode: "agent", clientFactory: agent.factory });
-  } });
-  const session = { id: "queue-test", taskId: "task-test", host: "codex" };
-  const ledger = { sessions: {}, processedMessages: {} };
-  const initial = await ensureRuntimeSession({ session, ledger, adapters, messages: [{ id: "first", forHuman: "First" }] });
-  await new Promise(resolve => setImmediate(resolve));
-  const queued = await ensureRuntimeSession({ session, ledger, adapters, messages: [{ id: "next", forHuman: "Next" }] });
-  const queuePath = queued.sessionRef.queuedInputPath;
-  assert.equal(fs.existsSync(queuePath), true);
-  assert.equal(agent.messages.filter(m => m.method === "session/prompt").length, 1);
-  finish();
-  await acpWorker(initial.sessionRef.hostSessionId).done;
-  failNext = true;
-  await assert.rejects(ensureRuntimeSession({ session, ledger, adapters }), /Resume failed/);
-  assert.equal(fs.existsSync(queuePath), true);
-  assert.deepEqual(ledger.sessions[session.id].sessionRef.queuedMessageIds, ["next"]);
 });

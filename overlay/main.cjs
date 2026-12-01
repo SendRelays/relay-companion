@@ -1445,16 +1445,12 @@ function resetAccountViewCaches() {
   contactsLoadedOnce = null;
   contactsKnown = false;
   forgetContactsCopy();
-  tasksCache = [];
   reactionCache = new Map();
   reactionFetchSig = "";
   reactionFetchedAt = 0;
   reactionRetryAt = 0;
   executeOffers.clear();
 }
-// The pre-Requests task protocol (/v1/tasks and its invitations, approvals and
-// task pages) stays a developer surface on the server; a shipped Task is a
-// Relay row and rides the account-bound Requests flag.
 let remoteCredentialRejected = false;
 let pendingSetupOpenRecord = null;
 let pendingSetupOpenPreviewCache = null;
@@ -1557,7 +1553,6 @@ async function refreshAccountProductFeatures() {
     const credentialRecovered = remoteCredentialRejected;
     remoteCredentialRejected = false;
     if (result.changed || credentialRecovered) {
-      await refreshTasks();
       await pushInbox(true);
     }
     return result.changed;
@@ -1927,10 +1922,6 @@ function absoluteUrl(pathOrUrl) {
   return `${webBase()}${suffix}`;
 }
 
-function taskWebUrl(taskId) {
-  return `${webBase()}/app/tasks/${encodeURIComponent(taskId)}`;
-}
-
 function isRelayTaskWebTarget(pathOrUrl) {
   const value = String(pathOrUrl || "").trim();
   if (!value) return false;
@@ -2071,10 +2062,10 @@ function readRelays() {
     // Tasks remain durably staged for ordinary accounts, but are not
     // exposed, notified, or runnable in dev/stable product surfaces.
     .filter((p) => features.requests || p.relayNotificationKind !== "task")
-    // "task" here is the NEW tasks-as-relays kind (an ordinary relay carrying a
-    // job), allowed for ordinary accounts — unlike the legacy task protocol
-    // kinds the mode gate exists to keep out.
-    .filter((p) => features.legacyTaskProtocol === true || p.relayNotificationKind === "plain_relay" || p.relayNotificationKind === "task")
+    // "task" is the tasks-as-relays kind (an ordinary relay carrying a job).
+    // Rows staged by the retired task protocol (task_completed, share_approval,
+    // connector_reauth and the rest) stay hidden.
+    .filter((p) => p.relayNotificationKind === "plain_relay" || p.relayNotificationKind === "task")
     .map((p) => ({ p, documents: documentsForPacket(p) }))
     .map(({ p, documents }) => ({
       id: p.id,
@@ -2154,6 +2145,9 @@ function readRelays() {
       deletedAt: p.deletedAt || null,
       source: p.source || null,
       inReplyToRelayId: p.inReplyToRelayId || null,
+      // Reply in thread or Quote: the renderer folds and draws quote cards from
+      // this alone. Recovered from the packet file for rows staged without it.
+      replyKind: documents.replyKind || null,
       inReplyToTopicPost: p.inReplyToTopicPost && typeof p.inReplyToTopicPost === "object" ? p.inReplyToTopicPost : null,
       threadId: p.threadId || null,
       groupSendId: p.groupSendId || null,
@@ -2649,28 +2643,6 @@ async function refreshReactions(ids, { force = false } = {}) {
   return reactionFetchPromise;
 }
 
-// ---- tasks (live) --------------------------------------------------------
-
-let tasksCache = [];
-async function refreshTasks() {
-  if (currentProductFeatures().legacyTaskProtocol !== true) {
-    tasksCache = [];
-    return tasksCache;
-  }
-  const credential = deviceToken();
-  if (!credential) return tasksCache; // signed out: skip the poll entirely
-  try {
-    const client = await relayClient();
-    const res = await client.listTasks();
-    if (deviceToken() !== credential) return tasksCache;
-    tasksCache = Array.isArray(res && res.tasks) ? res.tasks : [];
-  } catch (error) {
-    // Keep the last good cache; surface the error in the log but don't crash.
-    console.error("[overlay] listTasks failed:", error && error.message);
-  }
-  return tasksCache;
-}
-
 // ---- contacts (cached; refreshed on a slow interval + on demand) ----------
 // Contacts must NEVER be fetched per state push: a slow or failing network would
 // stall every inbox paint and blank the list (observed live: "listContacts failed:
@@ -3016,7 +2988,6 @@ function buildPayload() {
     // not.
     outbox: outbox.list(),
     outboxRevision: outbox.revision(),
-    tasks: [],
     contacts: contactsCache,
     // False until the book is fetched or restored: the inbox then locks nobody.
     contactsKnown,
@@ -3465,6 +3436,7 @@ async function pushInboxNow(force) {
       // per-thread grouping and unread counts stay correct.
       r.threadId,
       r.inReplyToRelayId,
+      r.replyKind,
       r.inReplyToTopicPost ? r.inReplyToTopicPost.postId : "",
       // Task receipts: a request that starts or finishes changes NOTHING else
       // on the row, so leaving these out meant a completion landing on the
@@ -4441,7 +4413,7 @@ function codexCliPath() {
 // Resolve which host a click opens into from the current frontmost bundle, folding
 // in the polled running-process state (claudeRunning/codexRunning) so a host sitting
 // on another macOS Space still wins over cold-starting the other. Shared by every
-// click path (openPacket / openTaskDetail). See host-select.cjs for the precedence.
+// click path (openPacket). See host-select.cjs for the precedence.
 function resolveClickHost(bundle) {
   const frontHost = hostFromBundle(bundle);
   if (frontHost) rememberForegroundHost(frontHost);
@@ -5083,8 +5055,6 @@ async function continuePacketSession(packetId, source = "relay") {
 // CLI prints { url, skipExternalOpen, openedInHost }; when the host wasn't driven
 // directly (skipExternalOpen false) the overlay opens the host deep link. Native
 // failures recover into the exact relay's local Preview, never the browser.
-// Connector reauth is a web OAuth flow, so it intentionally opens the connectors
-// page.
 async function openPacket(packetId, { sent = false, fresh = false, host: hostOverride = "", model = "", effort = "" } = {}) {
   if (String(hostOverride || "").toLowerCase() === "cowork") {
     throw new Error("Claude Cowork is temporarily unavailable in Relay.");
@@ -5130,17 +5100,13 @@ async function openPacket(packetId, { sent = false, fresh = false, host: hostOve
     }
     finishFailed(message);
   };
-  if (currentProductFeatures().legacyTaskProtocol !== true && (row?.taskId || isRelayTaskWebTarget(row?.actionUrl))) {
-    console.error("[overlay] refusing to open a legacy task for a non-developer account:", packetId);
+  // A row staged by the retired task protocol carries a taskId or points at
+  // its task pages. It no longer opens anywhere.
+  if (row?.taskId || isRelayTaskWebTarget(row?.actionUrl)) {
+    console.error("[overlay] refusing to open a row from the retired task protocol:", packetId);
     return finishFailed();
   }
   if (process.env.RELAY_OVERLAY_TEST_NO_HOST_OPEN === "1") return finishOpened();
-  if (row && row.relayNotificationKind === "connector_reauth") {
-    shell
-      .openExternal(`${webBase()}/app/connectors`)
-      .catch((error) => console.error("[overlay] open failed:", error && error.message));
-    return finishOpened();
-  }
   frontmostBundleId((bundle) => {
     // The task runtime picker names its host explicitly; a plain row click
     // still resolves from the frontmost app as always.
@@ -5268,101 +5234,9 @@ function requestSessionPicker(packetId, { sent = false, host = "" } = {}) {
   win.webContents.send("chooseSession", packetId, { source: sent ? "sent" : "relay", provider: host });
 }
 
-// Click-to-open a task row. Mirrors openPacket: materialize the task into a REAL
-// native agent session inside the foregrounded host (Claude Desktop or Codex) via
-// `relay open --task <taskId> --host <host>`, so it appears in that app's recents
-// rail seeded with the task's objective + state. Historical coordination state
-// is read-only to the model. The web view is only used if the CLI fails.
-function openTaskDetail(taskId) {
-  if (currentProductFeatures().legacyTaskProtocol !== true) return;
-  if (!taskId) return;
-  frontmostBundleId((bundle) => {
-    const host = resolveClickHost(bundle);
-    const env = {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      RELAY_HOME,
-      CODEX_CLI_PATH: codexCliPath(),
-    };
-    if (host === "claude") {
-      // Let the overlay own the actual deep-link launch (see openPacket).
-      env.RELAY_IMPORT_CLAUDE_DESKTOP = "0";
-    }
-    perf.inc("spawns");
-    const child = spawn(
-      process.execPath,
-      [RELAY_CLI, "open", "--task", taskId, "--host", host],
-      {
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (data) => (out += data));
-    child.stderr.on("data", (data) => (err += data));
-    // "close", never "exit" — same Windows stdout-drain race as openPacket: an empty
-    // parse used to send a successful task open to the browser.
-    child.on("close", async (code) => {
-      const { url, skipExternalOpen, freshlyForged, cwd } = parseOpenResult(out);
-      if (url || skipExternalOpen) {
-        activateHost(host, bundle); // raise the host so the opened task is visible
-        if (url && !skipExternalOpen) {
-          if (process.platform === "linux") {
-            const launched = await launchLinuxAgentTerminal({ url, host, cwd });
-            if (!launched.ok) {
-              console.error("[overlay] Linux task terminal launch failed:", launched.reason, launched.detail || "");
-              shell.openExternal(taskWebUrl(taskId)).catch((error) =>
-                console.error("[overlay] task web fallback failed:", error && error.message),
-              );
-            }
-          } else if (claudeSessionIdFromUrl(url)) {
-            openClaudeDeepLinkVerified(
-              url,
-              () => shell.openExternal(taskWebUrl(taskId)).catch((e) =>
-                console.error("[overlay] task web fallback failed:", e && e.message),
-              ),
-              taskId,
-              {
-                freshlyForged,
-                onError: (message) => console.error("[overlay] task open:", taskId, message),
-              },
-            );
-          } else {
-            shell.openExternal(url).catch((error) => console.error("[overlay] openExternal failed:", error && error.message));
-          }
-        }
-      } else {
-        console.error(
-          "[overlay] task open failed for",
-          taskId,
-          "host",
-          host,
-          "code",
-          code,
-          "stdout:",
-          tailFor(out),
-          "stderr:",
-          tailFor(err),
-        );
-        // Last-resort web fallback so the click is never a dead end.
-        shell
-          .openExternal(taskWebUrl(taskId))
-          .catch((e) => console.error("[overlay] task web fallback failed:", e && e.message));
-      }
-    });
-    child.on("error", (error) => {
-      console.error("[overlay] task open spawn error:", error && error.message);
-      shell
-        .openExternal(taskWebUrl(taskId))
-        .catch((e) => console.error("[overlay] task web fallback failed:", e && e.message));
-    });
-  });
-}
-
 function openUrlTarget(url) {
-  if (currentProductFeatures().legacyTaskProtocol !== true && isRelayTaskWebTarget(url)) {
-    console.error("[overlay] refusing to open a legacy task URL for a non-developer account");
+  if (isRelayTaskWebTarget(url)) {
+    console.error("[overlay] refusing to open a task page from the retired task protocol");
     return;
   }
   const target = absoluteUrl(url);
@@ -10067,7 +9941,6 @@ ipcMain.handle("relay:preview:steer", (event, input) => {
   if (!isPreviewEvent(event)) return { ok: false, error: "Not the preview window." };
   return previewTaskSteer(input);
 });
-ipcMain.on("relay:openTask", (_e, taskId) => openTaskDetail(taskId));
 ipcMain.on("relay:openUrl", (_e, url) => openUrlTarget(url));
 ipcMain.handle("relay:openChatApp", (_e, chatApp, prompt) => openChatApp(String(chatApp || ""), String(prompt || "")));
 ipcMain.handle("relay:openInConductor", (_e, relayId, prompt) => openInConductor(String(relayId || ""), String(prompt || "")));
@@ -10224,26 +10097,6 @@ ipcMain.handle("relay:refreshSent", async () => {
   await refreshSent();
   await pushInbox(true);
   return sentCache;
-});
-ipcMain.handle("relay:refreshTasks", async () => {
-  await refreshTasks();
-  await pushInbox(true);
-  return tasksCache;
-});
-// Live task detail for the in-pill task view (GET /v1/tasks/:id, same payload the
-// web detail page renders from). The renderer polls this while the view is open.
-ipcMain.handle("relay:taskStatus", async (_e, taskId) => {
-  if (currentProductFeatures().legacyTaskProtocol !== true) {
-    return { ok: false, error: "The legacy task protocol is available only to Relay developer accounts on dev." };
-  }
-  if (!taskId) return { ok: false, error: "Missing task id." };
-  try {
-    const client = await relayClient();
-    const res = await client.getTask(taskId);
-    return { ok: true, task: (res && res.task) || res };
-  } catch (error) {
-    return { ok: false, error: error && error.message ? error.message : String(error) };
-  }
 });
 // The pill's Send is REAL: a room message is a relay through the device-token
 // path. The recipient addresses the room; inReplyToRelayId is present only
@@ -11231,12 +11084,13 @@ function osReportsOnline() {
 }
 function judgeConnectivity(transport, daemon, now) {
   const decision = pillLiveness.pillConnectivityDecision({ transport, daemon, osOnline: osReportsOnline(), now, lastProbeAt: lastConnectivityProbeAt });
-  if (decision.state !== networkHealth.state) {
+  const reason = decision.state === "unreachable" && decision.reason === "dns" ? "dns" : "";
+  if (decision.state !== networkHealth.state || reason !== (networkHealth.reason || "")) {
     const back = decision.state === "online";
     console.error(back
       ? "[overlay] Relay reachable again"
-      : `[overlay] ${decision.state === "offline" ? "no network connection" : `Relay unreachable for ${Math.round((decision.failingForMs || 0) / 1000)}s`}; showing the connection note`);
-    networkHealth = { state: decision.state, since: now };
+      : `[overlay] ${decision.state === "offline" ? "no network connection" : `Relay unreachable for ${Math.round((decision.failingForMs || 0) / 1000)}s${reason ? " (this computer cannot look up its address)" : ""}`}; showing the connection note`);
+    networkHealth = { state: decision.state, since: decision.state === networkHealth.state ? networkHealth.since : now, reason };
     pushInbox(true);
   }
   if (!decision.probe || connectivityProbeInFlight) return;

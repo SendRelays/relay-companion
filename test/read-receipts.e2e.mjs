@@ -13,7 +13,9 @@ const html = process.env.RELAY_RECEIPT_HTML || fileURLToPath(new URL("../overlay
 const chrome = process.env.RELAY_TEST_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "relay-receipt-toggle-"));
 const child = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
-  "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "about:blank"], { stdio:"ignore" });
+  "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "about:blank"],
+  // Its own process group, so cleanup can stop Chrome's helper processes too.
+  { stdio:"ignore", detached:true });
 let socket;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(fn) {
@@ -24,7 +26,12 @@ async function until(fn) {
   throw last;
 }
 try {
-  const port = await until(() => fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
+  // Chrome creates DevToolsActivePort before it writes the port into it.
+  const port = await until(() => {
+    const value = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+    assert.match(value, /^\d+$/);
+    return value;
+  });
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -184,7 +191,10 @@ try {
   console.log('PASS: receipt visibility, toggle, keyboard, draft, refresh, compact/expanded rooms, later messages and large rosters');
 } finally {
   socket?.close();
-  child.kill();
-  await new Promise((resolve) => child.exitCode === null && child.signalCode === null ? child.once("exit", resolve) : resolve());
-  fs.rmSync(profile, { recursive:true, force:true });
+  const exited = new Promise((resolve) => child.exitCode === null && child.signalCode === null ? child.once("exit", resolve) : resolve());
+  try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+  await exited;
+  // Chrome's helper processes can still be writing to the profile for a
+  // moment after the browser exits; retry instead of failing a passing run.
+  fs.rmSync(profile, { recursive:true, force:true, maxRetries:20, retryDelay:100 });
 }

@@ -77,13 +77,11 @@ function productFeatures(options = {}) {
     // Shane and Sven, 2026-10-08). Released to every account on every
     // deployment (David, 2026-10-10).
     fullAppExpand: true,
-    // The pre-Requests task protocol (/v1/tasks, the agent inbox, task
-    // sessions) the daemon polls and relay_task_create drives. Its routes
-    // stay behind the developer gate on the server.
-    legacyTaskProtocol: developer,
     // Topics (invite-only boards kept in sync by members' agents under an
-    // approved mandate) are being proven by the developers first.
-    topics: developer,
+    // approved mandate) are being proven by the developers first, on the
+    // developer-account tier (Shane, 2026-12-01): every deployment, so
+    // developers dogfood them on production builds and from cloud sessions.
+    topics: developerAccount,
     // Human mentions are ordinary conversation affordances. Agent mentions
     // start local runs, so they retain the same boundary as Tasks.
     peopleMentions: true,
@@ -99,10 +97,9 @@ function productFeatures(options = {}) {
     // (the observations upload + remote session operations they run on).
     aiSessions: developer,
     // Session boards and the direct lane between a person's own sessions
-    // (docs/CLOUD_SESSION_RELAY_PLAN.md): a Dev feature first (Shane, 2026-11-29).
-    sessionBoards: developer,
-    // relay_connector_* — the server-side Composio gateway.
-    connectors: developer,
+    // (docs/CLOUD_SESSION_RELAY_PLAN.md): developers first (Shane, 2026-11-29),
+    // on the developer-account tier since 2026-12-01, like Topics.
+    sessionBoards: developerAccount,
     // Editing or deleting a message you sent is ordinary messaging, on every
     // channel and for every account, the same as sending it (David,
     // 2026-09-17). The flag stays as the one switch the MCP catalog, the

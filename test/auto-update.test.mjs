@@ -1265,6 +1265,9 @@ test("no automatic update starts while the machine is asleep, and a slept-throug
     decision: () => ({ blocked: false }),
   };
   const build = ({ manual = false } = {}) => createAutoUpdaterImpl({
+    // Never read this machine's real call markers: another test running in
+    // parallel can own one, and the calls wait is checked before sleep.
+    runningCalls: () => [],
     platform: "darwin", packageRoot, releasePolicy, now: () => 100000, useFailureBackoff: !manual,
     getCurrentVersion: () => "1.0.0", getCurrentChannel: () => "dev",
     getCanonicalRuntime: () => ({ packageRoot, version: "1.0.0" }), getCanonicalRuntimeState: () => null,

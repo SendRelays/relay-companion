@@ -1147,7 +1147,7 @@ export const TOOLS = [
   {
     name: "relay_message_edit",
     description:
-      `Edit a message this human sent, when the human asks for the change: the human-facing payload, the agent-facing payload, its attached files, or any of them. Use an exact relayId from relay_sent_list or relay_chat_fetch. Sender-only; only ordinary messages can be edited, within 15 minutes of sending. A message published at a share link keeps its url and the page shows the new text and files. Every recipient sees the edit and it counts as unread for them again. Change at least one of forHuman, forAgent, nature, asks, files or removeAttachmentIds; omit a payload to leave it unchanged, and pass an empty forAgent to remove the agent document. To change a file, put its fileId in removeAttachmentIds and the new copy in files in the same call. For group messages Relay updates every fan-out copy atomically. ${FOR_HUMAN_COMPOSITION_SUMMARY}`,
+      `Edit a message or Task this human sent, when the human asks for the change: the human-facing payload, the agent-facing payload, its attached files, or any of them. Use an exact relayId from relay_sent_list or relay_chat_fetch. Sender-only. A message can be edited within 15 minutes of sending. A Task can be edited until someone it went to reads it (or their agent starts or claims it, or its link is opened); after that it refuses with task_already_read, and a correction goes as a new message. A message published at a share link keeps its url and the page shows the new text and files. Every recipient sees the edit and it counts as unread for them again. Change at least one of forHuman, forAgent, nature, asks, files or removeAttachmentIds; omit a payload to leave it unchanged, and pass an empty forAgent to remove the agent document. To change a file, put its fileId in removeAttachmentIds and the new copy in files in the same call. For group messages Relay updates every fan-out copy atomically. ${FOR_HUMAN_COMPOSITION_SUMMARY}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1659,6 +1659,9 @@ async function boardSessionIdentity(sessionContext = DEFAULT_MCP_SESSION_CONTEXT
     nativeSessionId,
     ...(workspace.repo ? { repo: workspace.repo } : {}),
     ...(workspace.folder ? { folder: workspace.folder } : {}),
+    // The full path, so Relay gives a throwaway folder (temp, app data, the
+    // home folder) no board. The board's name is still only the folder name.
+    ...(sessionContext.cwd ? { folderPath: path.resolve(String(sessionContext.cwd)) } : {}),
     ...(workspace.branch ? { branch: workspace.branch } : {}),
     ...(workspace.worktree ? { worktree: workspace.worktree } : {}),
     ...(Array.isArray(workspace.dirtyFiles) ? { dirtyFiles: workspace.dirtyFiles } : {}),
@@ -1973,6 +1976,14 @@ function toolsForFeatures(tools, {
         " (milestone Relays back on)",
       );
       return settings;
+    }
+    if (tool.name === "relay_message_edit") {
+      // Editing a sent Task is Task vocabulary: messages keep their window.
+      const edit = structuredClone(tool);
+      edit.description = edit.description
+        .replace("Edit a message or Task this human sent", "Edit a message this human sent")
+        .replace(" A Task can be edited until someone it went to reads it (or their agent starts or claims it, or its link is opened); after that it refuses with task_already_read, and a correction goes as a new message.", "");
+      return edit;
     }
     if (tool.name === "relay_sent_list") {
       const sent = structuredClone(tool);

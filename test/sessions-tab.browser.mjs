@@ -100,7 +100,7 @@ try {
   // The badge is honest before the tab is opened: one session and one alert need you.
   await page.waitForFunction(() => document.getElementById('sessionsBadge').textContent === '2' && !document.getElementById('sessionsBadge').classList.contains('gone'));
   await tab.click();
-  await page.locator('#sessionsBody .sx-title').waitFor();
+  await page.locator('#sessionsBody .sx-stats').waitFor();
   const tz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   assert.ok((await page.evaluate(() => window.calls.filter(c => c[0] === 'overview').map(c => c[1]))).every(value => value === tz), 'the overview is asked for in this computer\'s time zone');
   const text = await page.locator('#sessionsBody').innerText();
@@ -114,6 +114,15 @@ try {
     await page.screenshot({ path:`${process.env.RELAY_SCREENSHOT_DIR}/sessions-narrow-overview.png` });
     await page.setViewportSize({ width:420, height:760 });
   }
+  // The tab already says Sessions: no title or legend in the body. The refresh
+  // line sits in the window's top row, beside the logo, and works from there.
+  assert.equal(await page.locator('#sessionsBody .sx-title, #sessionsBody .sx-kicker, #sessionsBody .sx-legend, #sessionsBody .sx-fresh').count(), 0);
+  assert.ok(!text.includes('Your AI sessions') && !text.includes('is what Relay observed'));
+  assert.match(await page.locator('#lockup #sessionsFresh').textContent(), /Updated .*Refresh now/s);
+  const overviewCalls = await page.evaluate(() => window.calls.filter(c => c[0] === 'overview').length);
+  await page.locator('#lockup #sessionsFresh [data-sx-refresh]').click();
+  await page.waitForFunction((before) => window.calls.filter(c => c[0] === 'overview').length > before, overviewCalls);
+  assert.equal(await page.evaluate(() => document.getElementById('card').classList.contains('collapsed')), false, 'refreshing does not fold the card');
   assert.equal(await page.evaluate(() => window.__xss), undefined, 'server strings are escaped');
   assert.ok(text.includes('<img src=x onerror="window.__xss=1">'), 'an escaped label still reads as typed');
   assert.equal(await page.locator('#sessionsBody .sx-rail-chips').count(), 1, 'the small card shows the boards as chips');
@@ -169,9 +178,10 @@ try {
   await page.locator('.sx-rail-chip[data-sx-open="brd_relay"]').click();
   await page.locator('.sx-board[data-sx-board="brd_relay"]').waitFor();
   const boardText = await page.locator('#sessionsBody').innerText();
-  for (const words of ['Open threads', 'Sessions tab', 'Resolved threads (1)', 'Recently closed claims', 'released by you', 'ended', 'closed by you', 'Posts', 'example.test/deploy/1']) {
+  for (const words of ['Open threads', 'Sessions tab', 'Resolved threads (1)', 'ended', 'closed by you', 'Posts', 'example.test/deploy/1']) {
     assert.ok(boardText.includes(words), `board shows ${words}`);
   }
+  assert.ok(!boardText.includes('Recently closed claims') && !boardText.includes('released by you'), 'a board lists no closed claims');
   // Label the board.
   await page.locator('[data-sx-board-edit]').click();
   await page.locator('[data-sx-board-name]').fill('Relay monorepo');

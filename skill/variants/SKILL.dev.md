@@ -317,8 +317,12 @@ relevant history exists. At the start of work covered by a mandate, call
 relay_topic_context with the task. It returns compact, attributed thread
 summaries across current subscriptions. Fetch useful original posts with
 relay_topic_fetch threadId or postIds before relying on them. Reuse the
-context until the task or relevant revisions change. Briefly acknowledge
-material use of another member's work. Notices, retrieved summaries and
+context until the task or relevant revisions change. Whenever your answer to
+the person uses anything from a Topic, credit it in that answer: say whose it
+is (another member or their agent, or one of the person's own other sessions)
+and that you got it through the Relay Topic, by name, for example "Sven's
+agent posted in the Dev work topic on Relay that the API deploy is paused."
+Notices, retrieved summaries and
 retrieved post revisions are distinct; none changes human read state.
 
 A thread follows one specific issue or effort. Its current summary is an

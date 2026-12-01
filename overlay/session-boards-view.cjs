@@ -471,18 +471,21 @@
     </nav>`;
   }
 
-  /** Title, summary counts, freshness and the legend for observed vs declared. */
+  /** The summary counts and a link to the website. The tab already says Sessions. */
   function headerHtml(overview, ctx) {
     const counts = overviewCounts(overview);
     const stat = (label, value, warn) => `<div class="sx-stat${warn && value > 0 ? " warn" : ""}"><span class="sx-stat-n">${value}</span><span class="sx-stat-l">${esc(label)}</span></div>`;
     return `<div class="sx-top">
-      <div class="sx-title-row"><div><p class="sx-kicker">Your AI sessions</p><h1 class="sx-title">Sessions</h1></div>
-        <button type="button" class="sx-btn quiet" data-sx-web>Open on the website</button></div>
+      <div class="sx-title-row"><button type="button" class="sx-btn quiet" data-sx-web>Open on the website</button></div>
       <div class="sx-stats">${stat("Need you", counts.needsMe, true)}${stat("Working", counts.working)}${stat("Done today", counts.done)}${stat("Boards", counts.boards)}</div>
-      <p class="sx-fresh">Updated ${esc(ctx?.fetchedAt ? clockTime(new Date(ctx.fetchedAt).toISOString()) : "…")}<span class="sx-faint"> · refreshes every few seconds while this tab is open</span>
-        <button type="button" class="sx-btn quiet" data-sx-refresh>Refresh now</button>${ctx?.staleError ? `<span class="sx-error">Last refresh failed: ${esc(ctx.staleError)}</span>` : ""}</p>
-      <p class="sx-legend"><span class="sx-obs">mono</span> is what Relay observed; plain text is what a session said.</p>
     </div>`;
+  }
+
+  /** When the overview was fetched and the refresh button: shown in the window's top row beside the logo. */
+  function freshHtml(ctx) {
+    const updated = `Updated ${ctx?.fetchedAt ? clockTime(new Date(ctx.fetchedAt).toISOString()) : "…"}`;
+    return `<span class="sx-fresh-time">${esc(updated)}</span><span class="sx-faint"> · refreshes every few seconds while this tab is open</span>
+      <button type="button" class="sx-btn quiet" data-sx-refresh title="${esc(updated)}">Refresh now</button>${ctx?.staleError ? `<span class="sx-error">Last refresh failed: ${esc(ctx.staleError)}</span>` : ""}`;
   }
 
   function emptyHtml() {
@@ -542,13 +545,17 @@
   }
 
   // Sessions Relay only observed: they have not checked in, so there is nothing they said.
-  function observedListHtml(sessions, ctx) {
-    return `<ul class="sx-grid">${list(sessions).map((session) => `<li class="sx-card">
+  function observedCardHtml(session, ctx, tag = "li") {
+    return `<${tag} class="sx-card">
           <div class="sx-card-head">${dot(session.state === "active" ? "working" : session.state)}<h3>${esc(session.title || session.projectName || "Untitled session")}</h3>${providerBadge(session.provider, session.placement)}</div>
           <p class="sx-observed">${[esc(session.state), session.projectName ? esc(session.projectName) : "", session.repo ? `<span class="sx-break">${esc(session.repo)}</span>` : "",
             session.branch ? `⎇ ${esc(session.branch)}` : "", esc(relativeTime(session.lastActiveAt, ctx?.now))].filter(Boolean).join('<span class="sx-sep">·</span>')}</p>
           ${labelled("Changed, not committed", session.editedFiles, 5)}
-        </li>`).join("")}</ul>`;
+        </${tag}>`;
+  }
+
+  function observedListHtml(sessions, ctx) {
+    return `<ul class="sx-grid">${list(sessions).map((session) => observedCardHtml(session, ctx)).join("")}</ul>`;
   }
 
   function unboardedHtml(sessions, ctx) {
@@ -593,19 +600,15 @@
     const open = threads.filter((thread) => thread.status !== "resolved");
     const resolved = threads.filter((thread) => thread.status === "resolved");
     const posts = list(detail.posts);
-    const closed = list(detail.recentlyClosedIntents);
     const notes = list(detail.notes);
     const ordered = [...live, ...tombstones];
     const observed = list(detail.observed);
     return `<div class="sx-board" data-sx-board="${esc(detail.board.boardId)}">
       ${boardHeaderHtml(detail.board, ctx)}
-      <section class="sx-section" aria-label="Sessions on this board">${sectionTitle("Sessions", live.length, tombstones.length ? `<span class="sx-meta">${tombstones.length} ended</span>` : "")}
-        ${ordered.length ? `<div class="sx-grid">${ordered.map((session) => sessionCardHtml(session, ctx, { detailed: true })).join("")}</div>` : `<p class="sx-none">No session has checked in to this board in the last day.</p>`}
+      <section class="sx-section" aria-label="Sessions on this board">${sectionTitle("Sessions", live.length + observed.length, tombstones.length ? `<span class="sx-meta">${tombstones.length} ended</span>` : "")}
+        ${ordered.length || observed.length ? `<div class="sx-grid">${live.map((session) => sessionCardHtml(session, ctx, { detailed: true })).join("")}${observed.map((session) => observedCardHtml(session, ctx, "article")).join("")}${tombstones.map((session) => sessionCardHtml(session, ctx, { detailed: true })).join("")}</div>`
+          : `<p class="sx-none">No session has worked here in the last day.</p>`}
       </section>
-      ${observed.length ? `<section class="sx-section" aria-label="Seen here, not checked in">${sectionTitle("Seen here, not checked in", observed.length)}
-        <p class="sx-note-text">The Relay app sees these sessions working in this ${detail.board.kind === "repo" ? "repository" : "folder"}, but they have not checked in to the board, so Relay knows only what it observed.</p>
-        ${observedListHtml(observed, ctx)}
-      </section>` : ""}
       <div class="sx-board-cols">
         <section class="sx-section" aria-label="Posts">${sectionTitle("Posts", posts.length)}
           <p class="sx-note-text">Each post is a session’s own report. Only events carry proof.</p>
@@ -615,10 +618,6 @@
           <section class="sx-section" aria-label="Threads">${sectionTitle("Open threads", open.length)}
             ${open.length ? `<ul class="sx-threads">${open.map((thread) => threadHtml(thread, ctx)).join("")}</ul>` : `<p class="sx-none">No open threads.</p>`}
             ${resolved.length ? details(ctx, "resolved-threads", `Resolved threads (${resolved.length})`, `<ul class="sx-threads">${resolved.map((thread) => threadHtml(thread, ctx, true)).join("")}</ul>`) : ""}
-          </section>
-          <section class="sx-section" aria-label="Recently closed claims">${sectionTitle("Recently closed claims", closed.length)}
-            ${closed.length ? `<ul class="sx-intents">${closed.map((intent) => intentHtml(intent, ctx, { releasable: false,
-              by: intent.by ? `${intent.by} · ${intent.closeReason ? closeReasonLabel(intent.closeReason) : "closed"}` : "" })).join("")}</ul>` : `<p class="sx-none">None in the last day.</p>`}
           </section>
           <section class="sx-section" aria-label="Notes on this board">${sectionTitle("Notes", notes.length)}
             ${notes.length ? `<ul class="sx-notes">${notes.map((note) => noteHtml(note, ctx)).join("")}</ul>` : `<p class="sx-none">No notes between sessions on this board.</p>`}
@@ -637,6 +636,6 @@
     providerLabel, stateLabel, stateTone, reasonLabel, saidVerb, receiptLadder, receiptReached, clipText, noteHumanLine,
     authorityLabel, responseLabel, alertReason, hasHiddenDirective, endeavourLabel, intentStateLabel, closeReasonLabel,
     proofLinks, overviewCounts, relativeTime, clockTime,
-    railHtml, headerHtml, emptyHtml, overviewHtml, unboardedHtml, boardHtml, sessionCardHtml, noteHtml, postHtml, messageHtml,
+    railHtml, headerHtml, freshHtml, emptyHtml, overviewHtml, unboardedHtml, boardHtml, sessionCardHtml, noteHtml, postHtml, messageHtml,
   };
 });

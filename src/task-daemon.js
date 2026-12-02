@@ -22,7 +22,9 @@ import { startDesktopStartupMigration } from "./desktop-migration.js";
 import { ensureWindowsAutostartTasks, repairAgentMcpRegistrations } from "./install.js";
 import { apiUrl, readConfig } from "./config.js";
 import { signInInProgress } from "./installation-authorization.js";
-import { activeSessionOperationCount, runSessionDirectoryOnce } from "./session-controller.js";
+import { activeSessionOperationCount, runSessionDirectoryOnce, runTurnInNativeSession } from "./session-controller.js";
+import { runTaskCheckInSweep, TASK_CHECK_IN_SWEEP_MS } from "./task-check-in.js";
+import { executionEnabled } from "./native-task-launch.js";
 import { productFeatures } from "./product-features.js";
 import { migratePersistedContentFields } from "./content-field-migration.js";
 import { startReleaseTidy } from "./release-tidy.js";
@@ -539,6 +541,22 @@ export async function sessionControllerTick({ client, log, features, run = runSe
   }
 }
 
+// Task check-ins (task-check-in.js) ride on Task execution, a developer-account
+// feature on every deployment. The sweep itself needs this computer's opt-in
+// to running agents, and returns at once: a wake runs in the background.
+export async function taskCheckInTick({ client, log, features, sweep = runTaskCheckInSweep } = {}) {
+  if (!features || features.taskExecution !== true) return { ran: false };
+  let config = {};
+  try { config = readConfig(); } catch {}
+  return sweep({
+    client,
+    log,
+    deviceId: config.deviceId,
+    executionAllowed: () => { try { return executionEnabled(readConfig()); } catch { return false; } },
+    runTurn: runTurnInNativeSession,
+  });
+}
+
 function daemonProductFeatures(log, user) {
   const features = productFeatures({ env: process.env, config: readConfig(), apiUrl: apiUrl(), user });
   // The gate covers a developer-only extra. Say what stays on: a reader who
@@ -906,13 +924,15 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   bindLocalAgentConnection, health, stop = () => false, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   getFeatures = daemonProductFeatures, refreshFeatures = refreshDaemonProductFeatures,
   followAccount = followAccountDrift, makeClient = () => new RelayClient(),
-  sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce,
+  sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce, checkInTick = taskCheckInTick,
   attachments = processInboxAttachments, completionWakes = defaultProcessTaskCompletionWakes,
   wokeAt = () => lastWokeAt(), interrupted = (since) => wokeSince(since),
 } = {}) {
   let features = getFeatures(log, me.user);
   let featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
   let topicsPolledAt = 0;
+  // The first sweep waits a while after start, so a restart never wakes a session.
+  let checkInsAt = Date.now();
   const components = createDaemonComponents({ health, log, wokeAt });
   for (; !stop();) {
     let settled = true;
@@ -942,6 +962,10 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
     const featureSnapshot = features;
     // Do not rebind an in-flight operation's client during account switches.
     if (settled) void components.run("agent-sessions", () => sessionTick({ client: makeClient(), log, features: featureSnapshot }));
+    if (features.taskExecution === true && settled && Date.now() - checkInsAt >= TASK_CHECK_IN_SWEEP_MS) {
+      checkInsAt = Date.now();
+      void components.run("task-check-ins", () => checkInTick({ client: makeClient(), log, features: featureSnapshot }));
+    }
     if (!features.topics) components.disable("topics");
     if (features.topics && settled && Date.now() - topicsPolledAt >= TOPICS_POLL_MS) {
       topicsPolledAt = Date.now();

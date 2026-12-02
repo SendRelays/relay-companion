@@ -261,6 +261,9 @@ const NOT_FAILURE_RECORDS = [
   "setup-intent.json", "state.json", "task-completion-wake.json", "task-ledger.json", "topics.json", "trust.json", "upload.json",
   // Diagnostics bookkeeping: a pending log-extract request and when one was last sent.
   "log-request.json", "logs-sent.json",
+  // Task check-ins (task-check-in.js): only when each Task was last tried, a
+  // retry throttle; how the check-in went is not stored in it.
+  "task-check-ins.json",
   // Relay's last working addresses, a cache for when DNS fails (relay-host-lookup.cjs);
   // the failure itself is reported as connection.dns.
   "addresses.json",

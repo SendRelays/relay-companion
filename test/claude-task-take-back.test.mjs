@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { CLAUDE_MOVED_NOTICE, claudeConversationState, claudeTakenOverPrompt, claudeTurnStartedAfter, nativeProgress, nativeTranscriptRows, retireUnstartedClaudeConversation, stopClaudeConversation } from "../src/native-task-launch.js";
+import { CLAUDE_TAKEN_BACK_PROMPT, claudeConversationState, claudeTakenOverPrompt, claudeTurnStartedAfter, nativeProgress, nativeTranscriptRows, retireUnstartedClaudeConversation, stopClaudeConversation } from "../src/native-task-launch.js";
 import { BACKGROUND_STATUS, executeNativeTask, executionRecordPath, markMovedToBackground, nativeExecutionStatus } from "../src/native-task-execute.js";
 
 function claudeFixture(t, rows) {
@@ -34,26 +34,24 @@ function claudeFixture(t, rows) {
 const seed = { type: "assistant", uuid: "seed", entrypoint: "relay-execute", message: { role: "assistant", content: [{ type: "text", text: "[Relay created this conversation.]" }] } };
 const task = { type: "user", uuid: "msg_1", parentUuid: "seed", message: { role: "user", content: "the Task" } };
 
-test("a Task Claude holds is taken back: its process is stopped and the conversation says where the Task went", async (t) => {
+test("a Task Claude holds is taken back: its process is stopped and nothing is written into the conversation", async (t) => {
   const { session, child } = claudeFixture(t, [seed, task]);
   const exited = new Promise((resolve) => child.once("exit", resolve));
   assert.deepEqual(await retireUnstartedClaudeConversation(session, { messageId: "msg_1" }), { retired: true });
   await exited;
   const rows = nativeTranscriptRows(session);
-  const notice = rows.at(-1);
-  assert.equal(notice.type, "assistant");
-  assert.equal(notice.parentUuid, "msg_1");
-  assert.equal(notice.entrypoint, "relay-execute");
-  assert.equal(notice.message.content[0].text, CLAUDE_MOVED_NOTICE);
-  assert.equal(claudeTurnStartedAfter(rows, "msg_1"), false, "Relay's notice is not the model starting the Task");
+  assert.deepEqual(rows.map((row) => row.uuid), ["seed", "msg_1"], "the Task stays the conversation's last message, for the background run to start");
+  assert.equal(claudeTurnStartedAfter(rows, "msg_1"), false);
   assert.notEqual(nativeProgress(session, { messageId: "msg_1" }), "Claude finished a turn · continue in Claude Code");
+  assert.match(CLAUDE_TAKEN_BACK_PROMPT, /Start that Relay Task now/);
+  assert.doesNotMatch(CLAUDE_TAKEN_BACK_PROMPT, /Do not start/, "nothing tells the model not to do what the run asks");
 });
 
-test("a Task the model answered while Relay stopped it counts as started, with no notice", async (t) => {
+test("a Task the model answered while Relay stopped it counts as started", async (t) => {
   const answer = { type: "assistant", uuid: "a1", parentUuid: "msg_1", message: { role: "assistant", content: [{ type: "text", text: "On it" }] } };
   const { session } = claudeFixture(t, [seed, task, answer]);
   assert.deepEqual(await retireUnstartedClaudeConversation(session, { messageId: "msg_1" }), { started: true });
-  assert.equal(nativeTranscriptRows(session).some((row) => row.message?.content?.[0]?.text === CLAUDE_MOVED_NOTICE), false);
+  assert.equal(nativeTranscriptRows(session).length, 3);
 });
 
 test("a process that will not stop leaves the Task where it is", async (t) => {

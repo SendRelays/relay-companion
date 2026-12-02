@@ -73,11 +73,14 @@ function cached(map, key, ttlMs, load, now) {
   return pending;
 }
 
-/** Repo, branch and top-level folder. Cheap enough for the session-directory heartbeat. Never throws. */
-export async function sessionCheckout(cwd, { now = Date.now() } = {}) {
+/**
+ * Repo, branch and top-level folder. Cheap enough for the session-directory heartbeat. Never throws.
+ * `ttlMs` lets a caller that only needs the repository of a quiet folder reuse an older reading.
+ */
+export async function sessionCheckout(cwd, { now = Date.now(), ttlMs = CHECKOUT_CACHE_MS } = {}) {
   if (!cwd) return {};
   const key = path.resolve(String(cwd));
-  const value = await cached(checkouts, key, CHECKOUT_CACHE_MS, async () => {
+  const value = await cached(checkouts, key, ttlMs, async () => {
     const top = (await git(["rev-parse", "--show-toplevel"], key)).trim();
     if (!top) return { folder: path.basename(key) };
     const [origin, branch] = await Promise.all([

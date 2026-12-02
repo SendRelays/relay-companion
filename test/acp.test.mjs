@@ -124,6 +124,80 @@ test("Claude app metadata is published only after its ACP writer closes", async 
   assert.equal(opened, `claude://resume?session=${encodeURIComponent(worker.sessionId)}`);
 });
 
+test("a titled Claude conversation reaches the app however its turn ends", async t => {
+  temporaryHome(t);
+  const ends = {
+    cancelled: { onPrompt: ({ finish }) => finish("cancelled") },
+    refused: { onPrompt: ({ finish }) => finish("refusal") },
+    crashed: { exitOnPrompt: true },
+  };
+  for (const [ending, behaviour] of Object.entries(ends)) {
+    const agent = fakeAgent(behaviour);
+    const adopted = [];
+    const worker = await startAcpRun({ provider: "claude", title: `Run (${ending})`, prompt: "Work", clientFactory: agent.factory,
+      transcriptCwd: () => "/work/project",
+      materializeSession: async options => { assert.equal(agent.child.exitCode, 0, "the writer has closed first"); adopted.push(options); return { materialized: true }; } });
+    if (ending === "cancelled") assert.equal((await worker.done).stopReason, "cancelled");
+    else await assert.rejects(worker.done, ending === "refused" ? /ACP run stopped: refusal/ : /./, "the turn's own error is kept");
+    assert.equal(adopted.length, 1, `${ending}: added to the app`);
+    assert.equal(adopted[0].sessionId, worker.sessionId);
+    assert.equal(adopted[0].importIntoDesktop, false);
+  }
+});
+
+test("every Codex run is announced to a running Codex app however it ends, never opening it", async t => {
+  const root = temporaryHome(t);
+  for (const behaviour of [{}, { onPrompt: ({ finish }) => finish("cancelled") }, { exitOnPrompt: true }]) {
+    const notified = [];
+    const worker = await startAcpRun({ provider: "codex", cwd: root, prompt: "Work", clientFactory: fakeAgent(behaviour).factory,
+      notifyCodex: async input => { notified.push(input); } });
+    await worker.done.catch(() => {});
+    await worker.announced;
+    assert.deepEqual(notified, [{ threadIds: [worker.sessionId], workspaceRootsByThreadId: { [worker.sessionId]: [path.resolve(root)] }, primeOpen: false }]);
+    assert.equal("openThreadId" in notified[0], false, "a background refresh never launches or opens the app");
+  }
+  const quiet = [];
+  const oneShot = await startAcpRun({ provider: "codex", cwd: root, prompt: "Work", announceToApp: false, clientFactory: fakeAgent().factory,
+    notifyCodex: async input => { quiet.push(input); } });
+  await oneShot.done;
+  assert.deepEqual(quiet, [], "a one-shot run is not announced");
+  const failing = await startAcpRun({ provider: "codex", cwd: root, prompt: "Work", clientFactory: fakeAgent().factory,
+    notifyCodex: async () => { throw new Error("app not drivable"); } });
+  assert.equal((await failing.done).text, "DONE", "an app that cannot be refreshed never fails the run");
+  assert.equal(await failing.announced, null);
+});
+
+test("an unfinished turn whose transcript never named its folder is not handed to the app", async t => {
+  temporaryHome(t);
+  const agent = fakeAgent({ onPrompt: ({ finish }) => finish("cancelled") });
+  let called = false;
+  const worker = await startAcpRun({ provider: "claude", title: "Cancelled early", prompt: "Work", clientFactory: agent.factory,
+    transcriptCwd: () => "", materializeSession: async () => { called = true; return { materialized: true }; } });
+  assert.equal((await worker.done).stopReason, "cancelled");
+  assert.equal(called, false);
+  assert.equal(worker.materialization.reason, "transcript-has-no-cwd");
+});
+
+test("a computer without a Claude app folder does not fail a finished turn; a failed write does", async t => {
+  temporaryHome(t);
+  const skipped = await startAcpRun({ provider: "claude", title: "No app", prompt: "Work", clientFactory: fakeAgent().factory,
+    materializeSession: async () => ({ attempted: true, materialized: false, skipped: true, reason: "claude-desktop-sessions-folder-not-found" }) });
+  assert.equal((await skipped.done).text, "DONE");
+  assert.equal(skipped.materialization.skipped, true);
+  const failed = await startAcpRun({ provider: "claude", title: "Write failed", prompt: "Work", clientFactory: fakeAgent().factory,
+    materializeSession: async () => ({ attempted: false, reason: "transcript-has-no-cwd" }) });
+  await assert.rejects(failed.done, /could not make its native session available/);
+});
+
+test("an untitled (one-shot) Claude run is never added to the app", async t => {
+  temporaryHome(t);
+  let called = false;
+  const worker = await startAcpRun({ provider: "claude", prompt: "Work", clientFactory: fakeAgent({ onPrompt: ({ finish }) => finish("cancelled") }).factory,
+    transcriptCwd: () => "/work", materializeSession: async () => { called = true; return { materialized: true }; } });
+  await worker.done;
+  assert.equal(called, false);
+});
+
 test("resume replay never becomes the new answer, and tool progress is not the final answer", async t => {
   const root = temporaryHome(t);
   const agent = fakeAgent({ onPrompt: ({ message, update, finish }) => {

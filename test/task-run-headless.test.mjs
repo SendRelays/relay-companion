@@ -48,13 +48,12 @@ test("a Task started elsewhere, or off this computer's execution, sends nothing"
   assert.equal(off.calls.prompted, false);
 });
 
-test("a finished Codex run is announced to Codex's app in its folder", async () => {
+test("a background Codex run leaves announcing it to Codex's app to the runner", async () => {
+  // startAcpRun announces every Codex run however it ends (acp.test.mjs);
+  // announcing here as well would refresh the app twice.
   const r = runner();
-  const notified = [];
   const client = { taskExecute: async (_id, body) => ({ taskRunOwner: { provider: "codex", nativeSessionId: body.sourceNativeId } }) };
-  const { nativeId } = await startHeadlessTaskRun({ ...base, client, provider: "codex", start: r.start, notifyCodex: async (input) => { notified.push(input); } });
-  assert.deepEqual(notified, [], "nothing is announced while it runs");
-  r.finish();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(notified, [{ threadIds: [nativeId], workspaceRootsByThreadId: { [nativeId]: ["/Users/sven/relay"] }, primeOpen: false }]);
+  await startHeadlessTaskRun({ ...base, client, provider: "codex", start: r.start });
+  assert.equal("notifyCodex" in r.calls.started, false);
+  assert.notEqual(r.calls.started.announceToApp, false, "a Task run is announced");
 });

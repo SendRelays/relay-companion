@@ -27,7 +27,8 @@ function defaults(options = {}) {
   const homedir = options.homedir || options.homeDir || env.HOME || os.homedir();
   const exists = options.exists || ((file) => { try { return Boolean(file) && fs.existsSync(file); } catch { return false; } });
   const readdir = options.readdir || ((dir) => { try { return fs.readdirSync(dir); } catch { return []; } });
-  return { env, platform, homedir, exists, readdir, appsDir: options.appsDir || "" };
+  const mtime = options.mtime || ((file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } });
+  return { env, platform, homedir, exists, readdir, mtime, appsDir: options.appsDir || "" };
 }
 
 function firstExisting(paths, exists) {
@@ -70,23 +71,56 @@ function macAppPath(names, options = {}) {
 }
 
 /**
- * Every directory the Claude app keeps its data in. On Windows the Store
- * (MSIX) app reads a virtualised copy under Packages while its own "Edit
- * Config" opens %APPDATA%\Claude, so both count. Claude-3p is the
- * enterprise/partner build. CLAUDE_USER_DATA_DIR wins verbatim.
+ * When the Claude app last wrote a Code-tab session under this data
+ * directory: the newest modification time of claude-code-sessions and of the
+ * account and organization folders in it (a new local_<id>.json changes its
+ * organization folder's time, not the root's). 0 when there are none.
+ */
+function claudeSessionsWrittenAt(dir, options = {}) {
+  const { platform, readdir, mtime } = defaults(options);
+  const lib = pathLib(platform);
+  const root = lib.join(dir, "claude-code-sessions");
+  let newest = mtime(root);
+  if (!newest) return 0;
+  for (const account of readdir(root)) {
+    const accountDir = lib.join(root, account);
+    newest = Math.max(newest, mtime(accountDir));
+    for (const org of readdir(accountDir)) newest = Math.max(newest, mtime(lib.join(accountDir, org)));
+  }
+  return newest;
+}
+
+/**
+ * Every directory the Claude app keeps its data in, the one it is actually
+ * using first: the one whose Code-tab sessions were written most recently
+ * (ties keep the order below). CLAUDE_USER_DATA_DIR wins verbatim.
+ *
+ * On Windows the Store (MSIX) app keeps its real data in
+ * %LOCALAPPDATA%\Claude-Data\claude_<package hash> (claude-code-sessions,
+ * claude_desktop_config.json, claude-code), leaving %APPDATA%\Claude with
+ * only a `.user-data-left.claude_<hash>` marker (Shane's PC, 2026-12-02).
+ * Older Store builds read a virtualised copy under Packages, and the app's
+ * own "Edit Config" opens %APPDATA%\Claude, so those still count. Claude-3p is
+ * the enterprise/partner build. No Claude-Data folder has been seen on macOS.
  */
 function claudeDesktopDirs(options = {}) {
-  const { env, platform, homedir, exists, readdir } = defaults(options);
+  const o = defaults(options);
+  const { env, platform, homedir, exists, readdir } = o;
   if (env.CLAUDE_USER_DATA_DIR) return [env.CLAUDE_USER_DATA_DIR];
+  let dirs = [];
   if (platform === "darwin") {
     const base = path.posix.join(homedir, "Library", "Application Support");
-    return [path.posix.join(base, "Claude"), path.posix.join(base, "Claude-3p")].filter(exists);
-  }
-  if (platform === "win32") {
-    const dirs = [];
+    dirs = [path.posix.join(base, "Claude"), path.posix.join(base, "Claude-3p")].filter(exists);
+  } else if (platform === "win32") {
     if (env.LOCALAPPDATA) {
+      // Both folder names carry the package hash, so glob rather than pin it.
+      const data = path.win32.join(env.LOCALAPPDATA, "Claude-Data");
+      for (const entry of readdir(data)) {
+        if (!/^claude_/i.test(entry)) continue;
+        const dir = path.win32.join(data, entry);
+        if (exists(dir)) dirs.push(dir);
+      }
       const packages = path.win32.join(env.LOCALAPPDATA, "Packages");
-      // The package family name carries a hash, so glob rather than pin it.
       for (const entry of readdir(packages)) {
         if (!/^Claude_/.test(entry)) continue;
         const dir = path.win32.join(packages, entry, "LocalCache", "Roaming", "Claude");
@@ -99,10 +133,24 @@ function claudeDesktopDirs(options = {}) {
       const roaming = path.win32.join(env.APPDATA, "Claude");
       if (exists(roaming)) dirs.push(roaming);
     }
-    return dirs;
+  } else {
+    // Anthropic ships no Linux desktop build.
+    return [];
   }
-  // Anthropic ships no Linux desktop build.
-  return [];
+  if (dirs.length < 2) return dirs;
+  const written = new Map(dirs.map((dir) => [dir, claudeSessionsWrittenAt(dir, o)]));
+  return dirs.sort((a, b) => written.get(b) - written.get(a));
+}
+
+/**
+ * The claude-code-sessions folder the Claude app is using, or "" when no data
+ * directory has one yet. CLAUDE_DESKTOP_SESSIONS_DIR wins verbatim.
+ */
+function claudeDesktopSessionsRoot(options = {}) {
+  const o = defaults(options);
+  if (o.env.CLAUDE_DESKTOP_SESSIONS_DIR) return o.env.CLAUDE_DESKTOP_SESSIONS_DIR;
+  const lib = pathLib(o.platform);
+  return firstExisting(claudeDesktopDirs(o).map((dir) => lib.join(dir, "claude-code-sessions")), o.exists);
 }
 
 /** The Claude Code command-line tool. */
@@ -239,6 +287,8 @@ module.exports = {
   claudeAppCodeCli,
   conductorAppPath,
   claudeDesktopDirs,
+  claudeDesktopSessionsRoot,
+  claudeSessionsWrittenAt,
   macAppPath,
   findOnPath,
 };

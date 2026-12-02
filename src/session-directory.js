@@ -364,10 +364,24 @@ export async function readClaudeTranscriptActivityAsync(transcriptPath, { tailBy
   }
 }
 
-function liveClaudeState(registration, transcriptActivity, recoverable, nativeId) {
+// A registered session whose messaging pipe cannot be found may still be
+// running: a Claude Desktop scheduled-task run on 2026-12-02 worked for an hour
+// and read as offline throughout, so its board never learned its repository.
+// Its transcript kept moving, and that is the evidence used here. Its pid is
+// not: Windows reuses pids, and a crashed session's registry file outlives it
+// (a September registry entry here names a pid that is now svchost). A
+// leftover's transcript stops, so it reads offline once this window passes.
+export const UNADDRESSABLE_CLAUDE_LIVE_MS = 15 * 60_000;
+
+function liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs = Date.now()) {
   const owner = acpSessionOwner("claude", nativeId);
   if (owner) return owner.state;
   const registryState = registration ? claudeState(registration) : recoverable ? "idle" : "offline";
+  if (registration && !registration.socketLive) {
+    const lastEventAt = Number(transcriptActivity?.lastEventAt || 0);
+    const moving = lastEventAt > 0 && nowMs - lastEventAt <= UNADDRESSABLE_CLAUDE_LIVE_MS;
+    return moving && ["active", "idle"].includes(transcriptActivity.state) ? transcriptActivity.state : registryState;
+  }
   // A transcript can refine a LIVE registry's missing busy flag. It cannot
   // make a dead process active: a crashed turn often ends on a user/tool row.
   if (!registration?.socketLive || registryState !== "idle") return registryState;
@@ -424,7 +438,7 @@ function claudeSessionRow(candidate, transcriptActivity, nowMs) {
       title: String(row.title || `Claude ${nativeId.slice(0, 8)}`),
       projectName: basenameProject(cwd),
       cwd,
-      state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId),
+      state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs),
       lastActiveAt: new Date(Math.max(lastActiveAt, registration?.updatedAt || 0)).toISOString(),
       lastMessageAt: new Date(transcriptActivity.lastMessageAt || lastActiveAt).toISOString(),
       nativeRef: {
@@ -448,7 +462,7 @@ function claudeSessionRow(candidate, transcriptActivity, nowMs) {
       title: String(registration.name || registration.title || `Claude ${nativeId.slice(0, 8)}`),
       projectName: basenameProject(cwd),
       cwd,
-      state: liveClaudeState(registration, transcriptActivity, Boolean(transcriptPath), nativeId),
+      state: liveClaudeState(registration, transcriptActivity, Boolean(transcriptPath), nativeId, nowMs),
       lastActiveAt: new Date(registration.updatedAt || registration.startedAt || nowMs).toISOString(),
       lastMessageAt: new Date(transcriptActivity.lastMessageAt || registration.updatedAt || registration.startedAt || nowMs).toISOString(),
       nativeRef: {
@@ -470,7 +484,7 @@ function claudeSessionRow(candidate, transcriptActivity, nowMs) {
     title: saved.title || `Claude ${String(nativeId).slice(0, 8)}`,
     projectName: basenameProject(saved.cwd),
     cwd: saved.cwd || "",
-    state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId),
+    state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs),
     lastActiveAt: new Date(Math.max(Number(saved.lastActiveAt || 0), registration?.updatedAt || 0)).toISOString(),
     lastMessageAt: new Date(transcriptActivity.lastMessageAt || Number(saved.lastActiveAt || 0) || registration?.updatedAt || nowMs).toISOString(),
     nativeRef: {

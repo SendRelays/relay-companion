@@ -16,6 +16,7 @@
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { relayRowTitle, renderRelayRowSeed } from "./relay-briefing.js";
 import { claudeDesktopSessionsDir, claudeProjectsDir } from "./host-paths.js";
@@ -454,6 +455,23 @@ export async function adoptClaudeSessionIntoDesktop({
     effort,
   });
   if (!importIntoDesktop) {
+    if (!metadataPath) {
+      // Nothing was written, so nothing is in the app. `skipped` marks a
+      // computer where the app has no folder Relay may write to (not
+      // installed, never signed in, or several accounts and none is this
+      // one), as opposed to a write that failed.
+      return {
+        attempted: true,
+        materialized: false,
+        skipped: true,
+        reason: claudeDesktopSessionGroup().reason || "claude-desktop-session-folder-not-found",
+        sessionId,
+        cwd: resolvedCwd,
+        sessionPath,
+        waitedMs,
+        metadataPath: null,
+      };
+    }
     return {
       attempted: true,
       materialized: true,
@@ -825,15 +843,53 @@ export function claudeProjectKey(cwd) {
   return path.resolve(String(cwd || process.cwd())).replace(/[^0-9A-Za-z]/g, "-");
 }
 
-function findClaudeDesktopSessionGroupDir() {
-  const root = claudeDesktopSessionsDir();
-  if (!fs.existsSync(root)) return null;
-  const accountDirs = childDirectories(root);
-  for (const accountDir of accountDirs) {
-    const groupDirs = childDirectories(accountDir);
-    if (groupDirs.length) return groupDirs[0];
+// The Claude Code account this computer is signed in to: ~/.claude.json (or
+// $CLAUDE_CONFIG_DIR/.claude.json) `oauthAccount`. Its two ids are exactly the
+// two folder levels of the Claude app's claude-code-sessions, and it is the
+// account a background run used. Null for an API-key user. The ids are folder
+// names only: never logged, never sent anywhere.
+export function claudeSignedInAccount({ env = process.env, homedir = os.homedir() } = {}) {
+  const file = env.CLAUDE_CODE_CONFIG
+    || (env.CLAUDE_CONFIG_DIR ? path.join(env.CLAUDE_CONFIG_DIR, ".claude.json") : path.join(homedir, ".claude.json"));
+  const account = readJsonIfExists(file, null)?.oauthAccount;
+  const safe = (value) => (typeof value === "string" && /^[0-9A-Za-z][0-9A-Za-z_-]*$/.test(value) ? value : "");
+  const accountUuid = safe(account?.accountUuid);
+  const organizationUuid = safe(account?.organizationUuid);
+  return accountUuid && organizationUuid ? { accountUuid, organizationUuid } : null;
+}
+
+/**
+ * The claude-code-sessions/<account>/<organization> folder a session's
+ * metadata belongs in: the signed-in Claude Code account's, or, when the app
+ * has no folder for it (signed in to another account, or not at all) or there
+ * is no signed-in account, the only account folder there is. Never a guess
+ * between several. `reason` says why there is none, without naming accounts.
+ */
+export function claudeDesktopSessionGroup({ root = claudeDesktopSessionsDir(), account = claudeSignedInAccount() } = {}) {
+  if (!root || !isDirectory(root)) return { groupDir: null, reason: "claude-desktop-sessions-folder-not-found" };
+  if (account) {
+    const own = path.join(root, account.accountUuid, account.organizationUuid);
+    if (isDirectory(own)) return { groupDir: own, source: "signed-in-account" };
   }
-  return null;
+  const groups = childDirectories(root).flatMap((accountDir) => childDirectories(accountDir));
+  if (groups.length === 1) return { groupDir: groups[0], source: "only-account-folder" };
+  if (!groups.length) return { groupDir: null, reason: "claude-desktop-has-no-account-folder" };
+  return {
+    groupDir: null,
+    reason: account ? "claude-desktop-not-signed-in-to-this-account" : "claude-code-not-signed-in-and-several-desktop-accounts",
+  };
+}
+
+function findClaudeDesktopSessionGroupDir() {
+  return claudeDesktopSessionGroup().groupDir;
+}
+
+function isDirectory(dir) {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function claudeDesktopSessionMetadataPath(sessionId) {

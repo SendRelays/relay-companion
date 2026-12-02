@@ -340,27 +340,27 @@ export function claudeTakenOverPrompt(waitingFor) {
   return `[Relay moved this conversation to a background run on this computer because it was waiting for ${what} and nobody is here to give it. The request it was waiting on was not carried out. Continue the Relay Task from where you left off.]`;
 }
 
-export const CLAUDE_MOVED_NOTICE ="[Relay moved this Task to a background run because Claude did not start it here. Do not start the Task in this conversation. This notice is from Relay, not a model response.]";
+/**
+ * The message that starts, in the background, a Task Claude's app received
+ * and never started: the Task is already the conversation's last message.
+ */
+export const CLAUDE_TAKEN_BACK_PROMPT = "[Relay is continuing this conversation in a background run on this computer: the Relay Task above was delivered here but not started, and nobody is here to start it. Start that Relay Task now and carry it out as it says.]";
 
 /**
  * Take a pushed Task back from the Relay-made Claude conversation that never
  * started it (only for a Task the phone sent): stop the Claude process
  * holding it, so the held message cannot start when someone next types
- * there, then leave a notice saying where the Task went. Resolves
- * { started } if the model answered after all, { retired } once nothing can
- * start it there, or neither if the process would not stop.
+ * there. Nothing is written into the conversation: the caller continues this
+ * same conversation in the background (CLAUDE_TAKEN_BACK_PROMPT), so the
+ * Task's owner on the server stays right and the person has one conversation
+ * with the work in it. Resolves { started } if the model answered after all,
+ * { retired } once nothing can start it there, or neither if the process
+ * would not stop.
  */
 export async function retireUnstartedClaudeConversation(session, { messageId, timeoutMs = 5000, kill = (pid) => process.kill(pid) } = {}) {
   if (session?.provider !== "claude" || !session.nativeId) return {};
   if (!await stopClaudeConversation(session, { timeoutMs, kill })) return {};
-  const rows = nativeTranscriptRows(session);
-  if (claudeTurnStartedAfter(rows, messageId)) return { started: true };
-  const last = rows.filter((row) => row.uuid).at(-1);
-  fs.appendFileSync(session.transcript, JSON.stringify({
-    type: "assistant", parentUuid: last?.uuid ?? null, isSidechain: false, uuid: randomUUID(), timestamp: new Date().toISOString(),
-    sessionId: session.nativeId, cwd: session.cwd, userType: "external", entrypoint: "relay-execute",
-    message: { id: `relay-moved-${randomUUID()}`, type: "message", role: "assistant", content: [{ type: "text", text: CLAUDE_MOVED_NOTICE }], stop_reason: "end_turn", usage: {} },
-  }) + "\n");
+  if (claudeTurnStartedAfter(nativeTranscriptRows(session), messageId)) return { started: true };
   return { retired: true };
 }
 export async function nativeTurnStarted(session, messageId, { timeoutMs = 12000 } = {}) {

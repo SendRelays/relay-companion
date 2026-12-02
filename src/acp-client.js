@@ -4,22 +4,35 @@ import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
-import { acpProviderBinary } from "./acp-provider-binary.js";
+import { acpProviderBinary, codexAppAcpBinary } from "./acp-provider-binary.js";
 
 const require = createRequire(import.meta.url);
 const PACKAGES = { claude: "@agentclientprotocol/claude-agent-acp", codex: "@agentclientprotocol/codex-acp" };
 export function acpProvider(provider) { return provider === "claude_code" ? "claude" : provider; }
-export function acpLaunchSpec(provider, { env = process.env, execPath = process.execPath } = {}) {
+export function acpLaunchSpec(provider, { env = process.env, execPath = process.execPath, binary = "" } = {}) {
   const name = PACKAGES[acpProvider(provider)];
   if (!name) throw new Error(`Unsupported ACP provider: ${provider}`);
   const entry = require.resolve(`${name}/dist/index.js`);
   const childEnv = { ...env, NODE_USE_SYSTEM_CA: "1" };
-  // Explicitly bind execution and sign-in to the same packaged provider.
-  childEnv[acpProvider(provider) === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH"] = acpProviderBinary(provider);
+  // Explicitly bind execution and sign-in to the same packaged provider,
+  // unless the caller names another binary (the Codex app's own).
+  childEnv[acpProvider(provider) === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH"] = binary || acpProviderBinary(provider);
   // A provider started by another agent must be an independent native session.
   for (const key of ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_PARENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"]) delete childEnv[key];
   if (process.versions.electron) childEnv.ELECTRON_RUN_AS_NODE = "1";
   return { command: execPath, args: [entry], env: childEnv };
+}
+/**
+ * The launches to try, in order. Codex runs with the Codex app's own binary
+ * when it qualifies (codexAppAcpBinary), then the pinned one if that binary
+ * does not open the session; everything else has only the pinned launch.
+ */
+export function acpLaunchSpecs(provider, { env = process.env, execPath = process.execPath, appBinary = codexAppAcpBinary } = {}) {
+  const pinned = acpLaunchSpec(provider, { env, execPath });
+  if (acpProvider(provider) !== "codex") return [pinned];
+  let app = "";
+  try { app = typeof appBinary === "function" ? appBinary({ env }) : appBinary; } catch { app = ""; }
+  return app ? [acpLaunchSpec(provider, { env, execPath, binary: app }), pinned] : [pinned];
 }
 export function acpAvailable(provider) {
   try { return fs.existsSync(acpLaunchSpec(provider).args[0]); } catch { return false; }
@@ -49,11 +62,15 @@ export function acpModelOption(options, requested, provider) {
 }
 
 export class AcpClient {
-  constructor({ provider, cwd = process.cwd(), spawnProcess = spawn, launch, env, onUpdate = () => {}, onPermission, onSpawn, timeoutMs = 60_000 } = {}) {
+  constructor({ provider, cwd = process.cwd(), spawnProcess = spawn, launch, launches, env, onUpdate = () => {}, onPermission, onSpawn, timeoutMs = 60_000 } = {}) {
     this.provider = acpProvider(provider);
     this.cwd = path.resolve(cwd);
     this.spawnProcess = spawnProcess;
-    this.launch = launch;
+    // An explicit launch is used alone; otherwise acpLaunchSpecs decides,
+    // and a later launch is tried only while no prompt has been sent.
+    this.launch = launch || null;
+    this.fallbackLaunches = launch ? [] : launches ? launches.slice(1) : null;
+    if (!launch && launches?.length) this.launch = launches[0];
     this.env = env;
     this.onUpdate = onUpdate;
     this.onPermission = onPermission;
@@ -71,16 +88,27 @@ export class AcpClient {
   async start() {
     if (this.closed) throw new Error("ACP connection is closed");
     if (this.initialized) return this.initialized;
-    const spec = this.launch || acpLaunchSpec(this.provider, { env: this.env || process.env });
-    this.child = this.spawnProcess(spec.command, spec.args, { cwd: this.cwd, env: spec.env, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
-    this.parentExit = () => this.kill();
-    process.once("exit", this.parentExit);
-    const fail = (error) => this.fail(error);
-    this.child.on("error", fail);
-    this.child.stdin.on("error", fail);
-    this.child.stderr?.on("data", chunk => { this.stderr = (this.stderr + chunk.toString()).slice(-16_384); });
-    this.child.stdout.setEncoding("utf8");
-    this.child.stdout.on("data", chunk => {
+    if (!this.launch) {
+      const [first, ...rest] = acpLaunchSpecs(this.provider, { env: this.env || process.env });
+      this.launch = first;
+      this.fallbackLaunches = rest;
+    }
+    const spec = this.launch;
+    const child = this.spawnProcess(spec.command, spec.args, { cwd: this.cwd, env: spec.env, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
+    this.child = child;
+    // Everything below belongs to this child only: a launch replaced by a
+    // fallback (session()) must never feed or close its successor.
+    const live = () => child === this.child;
+    const parentExit = () => this.kill();
+    this.parentExit = parentExit;
+    process.once("exit", parentExit);
+    const fail = (error) => { if (live()) this.fail(error); };
+    child.on("error", fail);
+    child.stdin.on("error", fail);
+    child.stderr?.on("data", chunk => { if (live()) this.stderr = (this.stderr + chunk.toString()).slice(-16_384); });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", chunk => {
+      if (!live()) return;
       this.buffer += chunk;
       if (this.buffer.length > 16 * 1024 * 1024) return fail(new Error("ACP response exceeded the transport limit"));
       let end;
@@ -90,9 +118,10 @@ export class AcpClient {
         try { this.receive(JSON.parse(line)); } catch (error) { fail(error); }
       }
     });
-    this.exited = new Promise(resolve => this.child.once("close", code => {
-      process.removeListener("exit", this.parentExit);
-      this.fail(new Error(`ACP ${this.provider} exited (${code ?? "signal"})${this.stderr ? `: ${this.stderr}` : ""}`)); resolve();
+    this.exited = new Promise(resolve => child.once("close", code => {
+      process.removeListener("exit", parentExit);
+      fail(new Error(`ACP ${this.provider} exited (${code ?? "signal"})${this.stderr ? `: ${this.stderr}` : ""}`));
+      resolve();
     }));
     try {
       this.onSpawn?.(this.child.pid);
@@ -163,7 +192,24 @@ export class AcpClient {
       if (!this.closed) this.send({ id, result: { outcome } });
     }
   }
-  async session({ sessionId, mcpServers = [], model = "", effort = "", mode = "" } = {}) {
+  // Opens the session, trying the next launch (the pinned Codex after the
+  // Codex app's own) when one fails before any prompt was sent, so nothing
+  // the person asked for can have run.
+  async session(options = {}) {
+    for (;;) {
+      try { return await this.openSession(options); }
+      catch (error) {
+        const next = this.fallbackLaunches?.shift();
+        if (!next) throw error;
+        this.launchFallback = { reason: String(error?.message || error).slice(0, 500) };
+        this.launch = next;
+        Object.assign(this, { closed: false, initialized: null, child: null, buffer: "", stderr: "" });
+        this.sessions.clear();
+        this.busy.clear();
+      }
+    }
+  }
+  async openSession({ sessionId, mcpServers = [], model = "", effort = "", mode = "" } = {}) {
     await this.start();
     if (sessionId && !this.initialized.agentCapabilities?.loadSession) throw new Error("ACP adapter cannot load native sessions");
     let result;
@@ -224,12 +270,15 @@ export class AcpClient {
     this.child.kill?.();
   }
   async stop() {
-    if (!this.child) return;
+    // This child, even if a fallback launch replaces this.child meanwhile.
+    const child = this.child;
+    const exited = this.exited;
+    if (!child) return;
     for (const sessionId of this.busy) { try { this.cancel(sessionId); } catch {} }
     this.fail(new Error("ACP connection stopped"));
-    this.child.stdin?.end?.();
+    child.stdin?.end?.();
     let timer;
-    await Promise.race([this.exited, new Promise(resolve => { timer = setTimeout(() => { this.child.kill?.("SIGKILL"); resolve(); }, 2000); })]);
+    await Promise.race([exited, new Promise(resolve => { timer = setTimeout(() => { child.kill?.("SIGKILL"); resolve(); }, 2000); })]);
     clearTimeout(timer);
   }
 }

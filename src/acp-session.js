@@ -7,8 +7,9 @@ import { configDir } from "./config.js";
 import updateActivity from "../bootstrap/update-activity.cjs";
 import { requestAcpPermission } from "./acp-permissions.js";
 import { claimAcpSession } from "./acp-session-owner.js";
-import { adoptClaudeSessionIntoDesktop } from "./claude-session-writer.js";
+import { adoptClaudeSessionIntoDesktop, claudeTranscriptCwd } from "./claude-session-writer.js";
 import { claudeHome } from "./host-paths.js";
+import { notifyCodexDesktopThreads } from "./codex-desktop.js";
 
 const workers = new Map();
 const opening = new Set();
@@ -32,7 +33,8 @@ export function subscribeAcpWorker(sessionId, listener) {
 // One managed writer per native session. A completed prompt is closed before
 // its promise resolves, so Desktop can safely take ownership of its transcript.
 export async function startAcpRun({ provider, sessionId, cwd = process.cwd(), title = "", prompt, displayPrompt = prompt, model, effort, mode,
-  materializeSession = adoptClaudeSessionIntoDesktop,
+  materializeSession = adoptClaudeSessionIntoDesktop, transcriptCwd = claudeTranscriptCwd,
+  notifyCodex = notifyCodexDesktopThreads, announceToApp = true,
   mcpServers = [], logPath, onUpdate, onPermission, onSession, timeoutMs, clientFactory = options => new AcpClient(options), ...transport } = {}) {
   provider = acpProvider(provider);
   const key = sessionId ? `${provider}:${sessionId}` : randomUUID();
@@ -82,22 +84,42 @@ export async function startAcpRun({ provider, sessionId, cwd = process.cwd(), ti
     await onSession?.(worker.sessionId);
     worker.projection = new AcpWorkEvents({ sessionId: worker.sessionId, turnId: worker.turnId, emit });
     worker.projection.start(displayPrompt);
+    // However the turn ended, a titled Claude conversation is handed to the
+    // Claude app once its writer has closed, so the person can open it and
+    // carry on: a finished turn always, a cancelled or failed one whenever
+    // its transcript got far enough to name its folder. (A one-shot chat run
+    // has no title on purpose: it stays out of every session list.)
+    const settleIntoDesktop = async (result) => {
+      if (provider !== "claude" || !title) return;
+      const finished = !worker.error && result?.stopReason === "end_turn";
+      try { await client.stop(); worker.closed = true; } catch {}
+      const sessionPath = path.join(claudeHome(), "projects", worker.cwd.replace(/[^a-zA-Z0-9]/g, "-"), worker.sessionId + ".jsonl");
+      if (!finished && !transcriptCwd(sessionPath)) {
+        worker.materialization = { attempted: false, reason: "transcript-has-no-cwd", sessionPath };
+        return;
+      }
+      try {
+        worker.materialization = await materializeSession({
+          sessionId: worker.sessionId, title, cwd: worker.cwd, model, effort, sessionPath, importIntoDesktop: false,
+        });
+      } catch (error) {
+        worker.materialization = { attempted: true, materialized: false, reason: error?.message || String(error) };
+      }
+      // A computer where the app has no folder Relay may write to is not a
+      // failed turn; a write that failed after a finished turn is.
+      const { materialized, skipped } = worker.materialization || {};
+      if (finished && !materialized && !skipped) throw new Error("The Claude turn finished, but Relay could not make its native session available in the app");
+    };
     worker.done = (async () => {
       let result;
       try {
-        result = await client.prompt(worker.sessionId, prompt, { timeoutMs });
+        try {
+          result = await client.prompt(worker.sessionId, prompt, { timeoutMs });
+          if (worker.error) throw worker.error;
+          if (result.stopReason !== "end_turn" && result.stopReason !== "cancelled") throw new Error(`ACP run stopped: ${result.stopReason}`);
+        } catch (error) { worker.error = error; }
+        await settleIntoDesktop(result);
         if (worker.error) throw worker.error;
-        if (result.stopReason !== "end_turn" && result.stopReason !== "cancelled") throw new Error(`ACP run stopped: ${result.stopReason}`);
-        if (provider === "claude" && title && result.stopReason === "end_turn") {
-          await client.stop();
-          worker.closed = true;
-          worker.materialization = await materializeSession({
-            sessionId: worker.sessionId, title, cwd: worker.cwd, model, effort,
-            sessionPath: path.join(claudeHome(), "projects", worker.cwd.replace(/[^a-zA-Z0-9]/g, "-"), worker.sessionId + ".jsonl"),
-            importIntoDesktop: false,
-          });
-          if (!worker.materialization?.materialized) throw new Error("The Claude turn finished, but Relay could not make its native session available in the app");
-        }
         return { sessionId: worker.sessionId, text: worker.projection.finalText, stopReason: result.stopReason };
       } catch (error) { worker.error = error; throw error; }
       finally {
@@ -106,6 +128,15 @@ export async function startAcpRun({ provider, sessionId, cwd = process.cwd(), ti
         finally {
           try { await client.stop(); worker.closed = true; }
           finally { try { ownership?.release(); ownership = null; } finally { release(); } }
+          // However a Codex run ended, its thread is already in the shared
+          // ~/.codex store; tell a running Codex app so it lists it now. Never
+          // opens or launches the app (no openThreadId): a closed one lists it
+          // when it next starts. A one-shot chat run is not announced.
+          if (provider === "codex" && announceToApp && worker.sessionId) {
+            worker.announced = Promise.resolve()
+              .then(() => notifyCodex({ threadIds: [worker.sessionId], workspaceRootsByThreadId: { [worker.sessionId]: [worker.cwd] }, primeOpen: false }))
+              .catch(() => null);
+          }
           for (const [id, priorWorker] of workers) {
             if (workers.size <= 100) break;
             if (priorWorker.closed && priorWorker !== worker) workers.delete(id);

@@ -52,6 +52,41 @@ test("the heartbeat attaches the first 50 paths, the total and the time to live 
   assert.equal(gone.dirtyFiles, undefined);
 });
 
+// A session seen only while it looked stopped still needs its repository, or
+// its board cannot be found (a scheduled-task run on 2026-12-02 landed on
+// "not on a board" this way). Quiet folders are asked only which repository
+// they are: no git status, no dirty files.
+test("every session folder sends its repository; only live ones send the checkout reading", async () => {
+  const fullReads = [];
+  const identityReads = [];
+  const rows = await withCheckouts(
+    [
+      { cwd: "C:/src/live", state: "active", lastActiveAt: "2026-12-02T10:00:00Z" },
+      { cwd: "C:/src/live", state: "offline", lastActiveAt: "2026-12-02T09:00:00Z" },
+      { cwd: "C:/src/game", state: "offline", lastActiveAt: "2026-12-02T03:51:00Z" },
+      { cwd: "C:/scratch", state: "offline", lastActiveAt: "2026-12-01T03:51:00Z" },
+    ],
+    {
+      checkout: async (folder) => {
+        fullReads.push(folder);
+        return { repo: "github.com/o/live", branch: "main", worktree: folder, dirtyFiles: ["a"], dirtyCount: 1, dirtyCheckedAt: "2026-12-02T10:00:00Z" };
+      },
+      identify: async (folder) => {
+        identityReads.push(folder);
+        return folder === "C:/src/game" ? { repo: "github.com/o/game", branch: "master", worktree: folder } : { folder: "scratch" };
+      },
+      ownEdits: async () => undefined,
+    },
+  );
+  assert.deepEqual(fullReads, ["C:/src/live"]);
+  assert.deepEqual(identityReads.sort(), ["C:/scratch", "C:/src/game"]);
+  assert.equal(rows[0].repo, "github.com/o/live");
+  assert.equal(rows[1].repo, "github.com/o/live", "a stopped session in a live checkout takes that checkout's repository");
+  assert.equal(rows[1].dirtyFiles, undefined);
+  assert.deepEqual(rows[2], { cwd: "C:/src/game", state: "offline", lastActiveAt: "2026-12-02T03:51:00Z", repo: "github.com/o/game" });
+  assert.equal("repo" in rows[3], false, "a folder outside any repository sends none");
+});
+
 test("a failed git status sends no dirty fields rather than an empty list", async () => {
   const [row] = await withCheckouts([{ cwd: "C:/src/r", state: "idle" }], {
     checkout: async () => ({ repo: "github.com/o/r", worktree: "C:/src/r" }),

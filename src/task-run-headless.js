@@ -5,7 +5,6 @@ import { acpMcpServers } from "./acp-client.js";
 import { startAcpRun, acpPermissionMode } from "./acp-session.js";
 import { relayMcpLaunchSpec } from "./runtime.js";
 import { relayClaudePermissionMode } from "./claude-session-runtime.js";
-import { notifyCodexDesktopThreads } from "./codex-desktop.js";
 import relaySettings from "./relay-settings.cjs";
 
 // A Task the person started from their phone, run in the background on this
@@ -36,11 +35,12 @@ export function taskRunAcpMode(provider) {
  * it, before the prompt is sent; a refusal sends nothing. Without reserve,
  * the caller has taken the Task back from the conversation it was reserved
  * for on this computer. Resolves once the
- * prompt is on its way. A finished Claude run is handed to Claude's app by
- * the runner; a finished Codex run is announced to Codex's app.
+ * prompt is on its way. However the run ends, the runner (startAcpRun) hands
+ * a Claude conversation to Claude's app and announces a Codex thread to
+ * Codex's app.
  */
 export async function startHeadlessTaskRun({ client, taskId, operationId, provider, cwd, packet, prompt, allowed, log = () => {},
-  reserve = true, sessionId, start = startAcpRun, notifyCodex = notifyCodexDesktopThreads }) {
+  reserve = true, sessionId, start = startAcpRun }) {
   const title = String(packet?.title || "Relay Task").slice(0, 200);
   const worker = await start({
     // With a sessionId the run continues that conversation (taken over from
@@ -67,9 +67,6 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
     },
   });
   const nativeId = worker.sessionId;
-  worker.done.then(async () => {
-    if (provider !== "codex") return;
-    await notifyCodex({ threadIds: [nativeId], workspaceRootsByThreadId: { [nativeId]: [cwd] }, primeOpen: false });
-  }).catch((error) => log(`background Task run ${taskId} ended: ${error?.message || error}`));
+  worker.done.catch((error) => log(`background Task run ${taskId} ended: ${error?.message || error}`));
   return { nativeId };
 }

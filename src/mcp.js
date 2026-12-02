@@ -1760,7 +1760,20 @@ function exactInboxRelayIds(value) {
   return relayIds;
 }
 
-async function inboxForAgent(client, args = {}, sessionContext = DEFAULT_MCP_SESSION_CONTEXT) {
+// A developer's coding session (Claude Code, Codex) names itself when it reads
+// or starts a Task, so Relay can bring it back to the person while the Task is
+// unfinished (task-check-in.js). Its host sets the id; this says so when it
+// did not. A chat app has no session id and is not asked for one.
+export const TASK_SESSION_REQUIRED =
+  "This coding session did not report its session id to Relay (CLAUDE_CODE_SESSION_ID in Claude Code, CODEX_THREAD_ID in Codex), and a developer account's session must name itself to read or start a Task. Restart this session from an up-to-date Claude Code or Codex, then try again.";
+
+function missingTaskSessionId(sessionContext, features = {}) {
+  if (features.taskExecution !== true) return false;
+  const binding = sessionSourceBinding(sessionContext);
+  return Boolean(binding.sourceProvider && !binding.sourceNativeId);
+}
+
+async function inboxForAgent(client, args = {}, sessionContext = DEFAULT_MCP_SESSION_CONTEXT, features = {}) {
   // A session still holding the retired status-read contract must not mistake
   // the recent index for the listing it asked for.
   if (Object.hasOwn(args, "todoStatuses")) {
@@ -1770,6 +1783,9 @@ async function inboxForAgent(client, args = {}, sessionContext = DEFAULT_MCP_SES
     const relayIds = exactInboxRelayIds(args.relayIds);
     const response = await client.fetchRelayPackets(relayIds, await agentReadProvenance(sessionContext), { includeReplies: true });
     const packets = response?.packets && typeof response.packets === "object" ? response.packets : {};
+    if (missingTaskSessionId(sessionContext, features) && Object.values(packets).some((fetched) => fetched?.packet?.kind === "task")) {
+      throw new Error(`A requested Relay is a Task. ${TASK_SESSION_REQUIRED} Nothing was returned.`);
+    }
     const items = [];
     const unavailableRelayIds = [];
     for (const relayId of relayIds) {
@@ -2546,6 +2562,7 @@ async function handleAdmittedCall(client, name, args, {
       if (!taskRelayId || idempotencyKey.length < 8) {
         throw new Error("taskRelayId and an idempotencyKey of at least 8 characters are required");
       }
+      if (missingTaskSessionId(sessionContext, features)) throw new Error(`${TASK_SESSION_REQUIRED} Nothing was started.`);
       const result = await client.taskStarted(taskRelayId, {
         idempotencyKey,
         source: "relay_mcp_human_requested",
@@ -3007,7 +3024,7 @@ async function handleAdmittedCall(client, name, args, {
       });
     }
     case "relay_inbox_list": {
-      const result = text(withoutThreadTitles(await inboxForAgent(client, args, sessionContext)));
+      const result = text(withoutThreadTitles(await inboxForAgent(client, args, sessionContext, features)));
       const board = sessionContext.sessionDigest;
       if (board) {
         try {

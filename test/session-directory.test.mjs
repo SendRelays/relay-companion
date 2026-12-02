@@ -247,3 +247,36 @@ test("directory distinguishes a live Claude chat from a cold but recoverable idl
   assert.equal(active.nativeRef.messagingSocketPath, socketPath);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+// A scheduled-task run on 2026-12-02 worked for an hour with no reachable
+// messaging pipe and read as offline throughout, so Companion never read its
+// repository and its board never found it. A moving transcript is the proof it
+// runs; a pid is not, because a crashed session's registry file outlives it.
+test("a registered Claude run without a reachable pipe is live while its transcript moves", () => {
+  const root = fixture();
+  const configDir = path.join(root, "claude");
+  const desktopDir = path.join(root, "desktop");
+  const cwd = "/work/game";
+  const projectDir = path.join(configDir, "projects", "-work-game");
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
+  const now = Date.parse("2026-12-02T03:30:00Z");
+  const line = (type, at, extra = {}) => JSON.stringify({ type, timestamp: new Date(at).toISOString(), message: { role: type, ...extra } });
+  const runs = [
+    ["0b3a0000-0000-4000-8000-000000000001", "Working run", [line("user", now - 120_000)]],
+    ["0b3a0000-0000-4000-8000-000000000002", "Between turns", [line("user", now - 300_000), line("assistant", now - 240_000, { stop_reason: "end_turn" })]],
+    ["0b3a0000-0000-4000-8000-000000000003", "Crashed in September", [line("user", now - 3 * 60 * 60_000)]],
+  ];
+  for (const [sessionId, name, rows] of runs) {
+    fs.writeFileSync(path.join(projectDir, `${sessionId}.jsonl`), `${rows.join("\n")}\n`);
+    // No messagingSocketPath: the registry cannot address it.
+    fs.writeFileSync(path.join(configDir, "sessions", `${sessionId}.json`), JSON.stringify({ pid: process.pid, sessionId, cwd, name, startedAt: now - 60 * 60_000 }));
+  }
+  const sessions = discoverClaudeSessions({ configDir, desktopDir, nowMs: now });
+  const state = (title) => sessions.find((row) => row.title === title).state;
+  assert.equal(state("Working run"), "active");
+  assert.equal(state("Between turns"), "idle");
+  assert.equal(state("Crashed in September"), "offline", "a registry leftover whose transcript stopped stays offline, even when its pid was reused");
+  assert.equal(sessions.find((row) => row.title === "Working run").capabilities.send, false, "it still cannot be messaged");
+  fs.rmSync(root, { recursive: true, force: true });
+});

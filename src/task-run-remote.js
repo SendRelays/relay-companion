@@ -18,10 +18,11 @@ import { readConfig } from "./config.js";
 //   instead (task-run-headless.js): at once for Claude with Remote Control on
 //   for all sessions, which holds a pushed Task until someone types there,
 //   and otherwise when the app did not start it in time. A Task Claude
-//   received but did not start is first taken back from the conversation
-//   Relay made for it (its Claude process stopped, a notice left), so it
-//   cannot also start there; one that cannot be taken back, or that may
-//   have reached Codex, is never run twice.
+//   received but did not start is taken back from the conversation Relay
+//   made for it (its Claude process stopped, so it cannot also start there)
+//   and started in that same conversation in the background, which the
+//   server already holds as the Task's owner; one that cannot be taken back,
+//   or that may have reached Codex, is never run twice.
 // - Claude's app never starts a conversation it did not open itself in
 //   Bypass permissions: it drops to Accept edits (Claude Desktop 4.23118,
 //   "Downgrading session ... bypassPermissions → acceptEdits"), and its first
@@ -145,13 +146,14 @@ export async function runTaskOperation(client, operation, claimToken, {
     }
     return packet;
   };
-  const background = async (why, { reserve = true } = {}) => {
+  const background = async (why, { reserve = true, sessionId = "", prompt = "" } = {}) => {
     if (!launch.executionEnabled(config)) throw new Error(TASK_RUN_OFF_MESSAGE);
     // A background run never steps around Claude's own folder trust.
     if (chosen.provider === "claude" && launch.claudeWorkspaceTrusted && !launch.claudeWorkspaceTrusted(chosen.cwd)) throw new Error(CLAUDE_UNTRUSTED_MESSAGE);
     await loaded.startHeadlessTaskRun({
       client, taskId, operationId: operation.id, provider: chosen.provider, cwd: chosen.cwd, packet: await taskPacket(),
-      prompt: loaded.remoteExecutionPrompt(packet, taskId, { cwd: chosen.cwd }),
+      ...(sessionId ? { sessionId } : {}),
+      prompt: prompt || loaded.remoteExecutionPrompt(packet, taskId, { cwd: chosen.cwd }),
       allowed: () => launch.executionEnabled(config), log, reserve,
     });
     if (!reserve) loaded.markMovedToBackground?.(config, taskId);
@@ -211,8 +213,10 @@ export async function runTaskOperation(client, operation, claimToken, {
   };
   // Claude received the Task (or may have) and has not started it. Take it
   // back from that conversation, which Relay made for this Task and reserved
-  // it for, and run it in the background. "started" if the model answered
-  // after all; "stuck" if it cannot be taken back safely.
+  // it for, and start it in that same conversation in the background: the
+  // Task is already its last message, and the server's owner stays right.
+  // "started" if the model answered after all; "stuck" if it cannot be taken
+  // back safely.
   const takeBackFromClaude = async () => {
     const record = loaded.executionRecord?.(config, taskId);
     if (chosen?.provider !== "claude" || record?.session?.provider !== "claude" || typeof launch.retireUnstartedClaudeConversation !== "function") return "stuck";
@@ -220,7 +224,9 @@ export async function runTaskOperation(client, operation, claimToken, {
     const outcome = await launch.retireUnstartedClaudeConversation(record.session, { messageId: record.messageId });
     if (outcome?.started) return "started";
     if (!outcome?.retired) return "stuck";
-    await background(`${app()} received it but did not start it`, { reserve: false });
+    await background(`${app()} received it but did not start it`, {
+      reserve: false, sessionId: record.session.nativeId, prompt: launch.CLAUDE_TAKEN_BACK_PROMPT,
+    });
     return "background";
   };
   // Codex is still opening the conversation: keep making the late launch

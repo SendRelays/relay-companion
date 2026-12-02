@@ -37,6 +37,7 @@ function harness({ enabled = true, providers = [{ provider: "claude", label: "Cl
       ...(states ? { claudeConversationState: () => { calls.polls = (calls.polls || 0) + 1; return states[calls.polls - 1] ?? null; } } : {}),
       stopClaudeConversation: async (session) => { calls.stopped = session; return stops; },
       claudeTakenOverPrompt: (waitingFor) => `continue after ${waitingFor}`,
+      CLAUDE_TAKEN_BACK_PROMPT: "start the Task above",
     },
     workspace: {
       workspaceChoices: choices || (({ providers: offered }) => ({
@@ -205,6 +206,7 @@ test("a Task that may already be in an app conversation, or was started elsewher
   await run(taken);
   assert.equal(taken.calls.background.length, 1, "taken back from Claude's conversation, it runs in the background");
   assert.equal(taken.calls.background[0].reserve, false);
+  assert.equal(taken.calls.background[0].sessionId, "native_gui", "in the same conversation, which the server holds as the owner");
 
   const codex = harness({ result: (state) => { state.phase = "uncertain"; throw new Error("Codex did not confirm the launch."); } });
   await run(codex, { provider: "codex", taskAppChosen: true });
@@ -244,6 +246,8 @@ test("Codex that does not start in time stops waiting, then the Task runs in the
   assert.equal(h.calls.background.length, 1);
   assert.equal(h.calls.background[0].provider, "codex");
   assert.match(h.evidence[0].result.output.message, /^Codex did not start it in time, so it is running in the background in relay\. Codex will have/);
+  assert.equal(h.calls.background[0].sessionId, undefined, "a Task no app received starts a new conversation");
+  assert.equal(h.calls.background[0].prompt, "background prompt for relay_task in C:/work/relay");
 });
 
 test("a Task Claude holds without starting is taken back from that conversation and run in the background", async () => {
@@ -252,6 +256,8 @@ test("a Task Claude holds without starting is taken back from that conversation 
   assert.deepEqual(idle.calls.retired, { session: { provider: "claude", nativeId: "native_gui" }, options: { messageId: "msg_1" } });
   assert.equal(idle.calls.background.length, 1);
   assert.equal(idle.calls.background[0].reserve, false, "the Task is already reserved for this computer's own conversation");
+  assert.equal(idle.calls.background[0].sessionId, "native_gui", "the same conversation continues, so the server's owner stays right");
+  assert.equal(idle.calls.background[0].prompt, "start the Task above", "the Task already in that conversation is started, not sent again");
   assert.equal(idle.calls.moved, 1, "Execute here no longer sends it to that conversation");
   assert.equal(idle.evidence[0].result.output.background, true);
   assert.match(idle.evidence[0].result.output.message, /^Claude Code received it but did not start it, so it is running in the background in relay\./);

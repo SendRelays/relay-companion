@@ -5,8 +5,10 @@
 // Same env-var override names, same default locations, same behavior. Named
 // host-paths.js so it doesn't collide with any other path helper in this package.
 
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import installedApps from "./installed-apps.cjs";
 
 export const DEFAULT_CODEX_HOME = path.join(os.homedir(), ".codex");
 export const DEFAULT_CODEX_GLOBAL_STATE = path.join(DEFAULT_CODEX_HOME, ".codex-global-state.json");
@@ -67,12 +69,28 @@ export function claudeProjectsDir() {
   return process.env.CLAUDE_PROJECTS_DIR || path.join(claudeHome(), "projects");
 }
 
+// The Claude app's files live in whichever data directory it is actually
+// using (installed-apps.cjs claudeDesktopDirs: on a Windows Store install that
+// is %LOCALAPPDATA%\Claude-Data\claude_<hash>, not %APPDATA%\Claude). The
+// fixed defaults above are only the fallback when no data directory has the
+// file yet.
 export function claudeDesktopConfigPath(options = {}) {
   const env = options.env || process.env;
-  return env.CLAUDE_DESKTOP_CONFIG || defaultClaudeDesktopConfigPath({ env, ...options });
+  if (env.CLAUDE_DESKTOP_CONFIG) return env.CLAUDE_DESKTOP_CONFIG;
+  const pathLib = options.platform === "win32" ? path.win32 : options.platform === "darwin" ? path.posix : path;
+  const exists = options.exists || ((file) => fs.existsSync(file));
+  const found = installedApps.claudeDesktopDirs({ ...options, env })
+    .map((dir) => pathLib.join(dir, "claude_desktop_config.json"))
+    .find((file) => exists(file));
+  return found || defaultClaudeDesktopConfigPath({ env, ...options });
 }
 
 export function claudeDesktopSessionsDir(options = {}) {
   const env = options.env || process.env;
-  return env.CLAUDE_DESKTOP_SESSIONS_DIR || defaultClaudeDesktopSessionsDir({ env, ...options });
+  if (env.CLAUDE_DESKTOP_SESSIONS_DIR) return env.CLAUDE_DESKTOP_SESSIONS_DIR;
+  const found = installedApps.claudeDesktopSessionsRoot({ ...options, env });
+  if (found) return found;
+  const pathLib = options.platform === "win32" ? path.win32 : options.platform === "darwin" ? path.posix : path;
+  if (env.CLAUDE_USER_DATA_DIR) return pathLib.join(env.CLAUDE_USER_DATA_DIR, "claude-code-sessions");
+  return defaultClaudeDesktopSessionsDir({ env, ...options });
 }

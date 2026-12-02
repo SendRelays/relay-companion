@@ -984,6 +984,16 @@ export class RelayClient {
     return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/started`, payload);
   }
 
+  /** This person's unfinished Tasks and the sessions that worked on them (developer accounts). */
+  unfinishedTasks({ limit = 50 } = {}) {
+    return this.#req("GET", `/v1/tasks/unfinished?limit=${encodeURIComponent(limit)}`);
+  }
+
+  /** File what a session wrote about a Task as a Relay to the person (task-check-in.js). */
+  postTaskCheckIn(taskRelayId, payload) {
+    return this.#req("POST", `/v1/relays/${encodeURIComponent(taskRelayId)}/task/check-ins`, payload);
+  }
+
   taskExecute(id, payload = {}) {
     return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/execute`, payload);
   }

@@ -1,4 +1,4 @@
-import { HEARTBEAT_DIRTY_CACHE_MS, sessionWorkspace } from "./session-workspace.js";
+import { HEARTBEAT_DIRTY_CACHE_MS, sessionCheckout, sessionWorkspace } from "./session-workspace.js";
 import { sessionOwnEdits } from "./session-edits.js";
 import { randomUUID, createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -10,6 +10,7 @@ import updateActivity from "../bootstrap/update-activity.cjs";
 import { configDir, readConfig } from "./config.js";
 import { executionEnabled, nativeProviders } from "./native-task-launch.js";
 import { runTaskOperation, TASK_RUN_OFF_MESSAGE } from "./task-run-remote.js";
+import { runTaskCheckInReply } from "./task-check-in.js";
 import { CODEX_ACP_PERMISSION, taskClaudePermission } from "./task-run-headless.js";
 import { acpAvailable, acpMcpServers } from "./acp-client.js";
 import { startAcpRun, acpPermissionMode } from "./acp-session.js";
@@ -30,6 +31,7 @@ import { setClaudeDesktopSessionPermissionMode } from "./claude-session-writer.j
 import relaySettings from "./relay-settings.cjs";
 import {
   cachePublishedSessions,
+  claudeTranscriptPath,
   discoverSessions,
   discoverSessionsAsync,
   recordAnonymousSession,
@@ -393,6 +395,8 @@ function controllerObservation() {
       codex: acpAvailable("codex"),
       start: true,
       send: true,
+      // Answers to a Relay Task check-in go back into their session (task-check-in.js).
+      taskCheckIn: true,
       // The desktop apps a Task can run in here, for another device that asks
       // (task-run-remote.js), and whether this account allowed it on this computer.
       nativeExecute: {
@@ -752,7 +756,10 @@ async function executeAcp({ client, claim, target, operation, input, prompt, pro
     const idle = await waitForCodexIdle(target.nativeRef.sessionPath, { timeoutMs: 12 * 60 * 60 * 1000, pollMs: 1000 });
     if (!idle.idle) throw new Error("The selected native session is still working");
   }
-  const worker = await startAcpRun({ provider, sessionId: target?.nativeId, cwd, title: input.oneShot ? "" : title, prompt, logPath: acpOperationLog(operation.id),
+  // However the run ends, startAcpRun hands a titled Claude conversation to
+  // Claude's app and announces a Codex thread to Codex's app; a one-shot run
+  // stays out of both.
+  const worker = await startAcpRun({ provider, sessionId: target?.nativeId, cwd, title: input.oneShot ? "" : title, announceToApp: !input.oneShot, prompt, logPath: acpOperationLog(operation.id),
     model: input.model, effort: input.effort,
     mode: acpPermissionMode(provider, acpRunPermission(provider, input)),
     mcpServers: acpMcpServers({ relay: relayMcpLaunchSpec() }),
@@ -781,6 +788,98 @@ async function executeAcp({ client, claim, target, operation, input, prompt, pro
       if (!settled?.completed) throw new Error("The agent finished without returning an answer");
     }
     await evidence(client, operation.id, claim.claimToken, "completed", { adapter: "acp", nativeSessionId, ...(stable?.id ? { sessionId: stable.id } : {}) });
+  } finally { if (!worker.closed) await worker.client.stop(); }
+}
+
+// The folder a Claude conversation ran in, from its transcript's first rows.
+function transcriptFolder(transcriptPath) {
+  try {
+    const fd = fs.openSync(transcriptPath, "r");
+    try {
+      const buffer = Buffer.alloc(64 * 1024);
+      const read = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      for (const line of buffer.subarray(0, read).toString("utf8").split(/\r?\n/)) {
+        try { const row = JSON.parse(line); if (typeof row?.cwd === "string" && row.cwd) return row.cwd; } catch {}
+      }
+    } finally { fs.closeSync(fd); }
+  } catch {}
+  return "";
+}
+
+const BUSY_STATES = new Set(["running", "busy", "working", "active"]);
+
+/**
+ * One turn in an existing native session, for a Task check-in
+ * (task-check-in.js): typed into a live Claude Code session, or the session
+ * resumed headless over ACP. busy "skip" gives up on a session that is
+ * working (a wake never interrupts); "wait" waits for it (the person's reply).
+ * readOnly refuses every permission the turn asks for. Returns
+ * { text, adapter } or { skipped: reason }.
+ */
+export async function runTurnInNativeSession({
+  provider, nativeSessionId, cwd = "", title = "", prompt, readOnly = false, busy = "skip", logPath,
+  onDelivered = async () => {}, discover = discoverSessionsAsync,
+}) {
+  if (!["claude", "codex"].includes(provider) || !nativeSessionId) return { skipped: "unsupported" };
+  let target = null;
+  try { target = (await discover()).find((row) => row.provider === provider && row.nativeId === nativeSessionId) || null; } catch {}
+  let folder = target?.cwd || cwd;
+  const waitingSince = Date.now();
+  const working = () => {
+    if (acpSessionOwner(provider, nativeSessionId)) return true;
+    if (provider === "claude") return BUSY_STATES.has(String(liveClaudeRegistration(nativeSessionId)?.status || "").toLowerCase());
+    return Boolean(target?.nativeRef?.openTurnId) || target?.state === "active";
+  };
+  if (working()) {
+    if (busy === "skip") return { skipped: "busy" };
+    while (acpSessionOwner(provider, nativeSessionId) || (provider === "claude" && working())) {
+      if (Date.now() - waitingSince > 12 * 60 * 60 * 1000) throw new Error("The session is still working");
+      await sleep(2000);
+    }
+    if (provider === "codex" && target?.nativeRef?.sessionPath) {
+      const idle = await waitForCodexIdle(target.nativeRef.sessionPath, { timeoutMs: 12 * 60 * 60 * 1000, pollMs: 1000 });
+      if (!idle.idle) throw new Error("The session is still working");
+    }
+  }
+  if (provider === "claude") {
+    const transcriptPath = target?.nativeRef?.transcriptPath || claudeTranscriptPath(claudeHome(), folder, nativeSessionId);
+    if (!transcriptPath || !fs.existsSync(transcriptPath)) return { skipped: "not_on_this_computer" };
+    if (!folder) folder = transcriptFolder(transcriptPath);
+    const live = liveClaudeRegistration(nativeSessionId);
+    if (live) {
+      const { deliverToLiveClaudeSession } = await import("./session-delivery.js");
+      const baselineMtime = fs.statSync(transcriptPath).mtimeMs;
+      await deliverToLiveClaudeSession({
+        ...(target || { provider, nativeId: nativeSessionId, cwd: folder }),
+        nativeRef: { ...(target?.nativeRef || {}), sessionId: nativeSessionId, transcriptPath, messagingSocketPath: live.socketPath, pid: live.pid || live.cliPid },
+      }, prompt);
+      await onDelivered({ adapter: "native_app", nativeSessionId });
+      await waitForClaudeCompletion(nativeSessionId, { transcriptPath, baselineMtime });
+      const terminal = await claudeRelayTerminalWhenSettled(transcriptPath, nativeSessionId);
+      if (!terminal.completion?.body) throw new Error(terminal.error || "The session finished without an answer");
+      return { text: String(terminal.completion.body), adapter: "native_app" };
+    }
+  } else if (!target && !folder) {
+    return { skipped: "not_on_this_computer" };
+  }
+  if (!folder) return { skipped: "not_on_this_computer" };
+  // Read-only: Claude asks before every edit or command and Codex runs in its
+  // read-only sandbox, and onPermission refuses whatever is asked.
+  const mode = readOnly
+    ? acpPermissionMode(provider, { permissionMode: "default" })
+    : acpPermissionMode(provider, acpRunPermission(provider, { agentRunRelayId: "task-check-in" }));
+  const worker = await startAcpRun({
+    provider, sessionId: nativeSessionId, cwd: folder, title: target?.title || title, prompt, logPath, mode,
+    mcpServers: acpMcpServers({ relay: relayMcpLaunchSpec() }),
+    ...(readOnly ? { onPermission: async () => null } : {}),
+  });
+  try {
+    await onDelivered({ adapter: "acp", nativeSessionId: worker.sessionId || nativeSessionId });
+    const result = await worker.done;
+    if (result.stopReason === "cancelled") throw new Error("The session's turn was cancelled");
+    const text = String(result.text || "").trim();
+    if (!text) throw new Error("The session finished without an answer");
+    return { text, adapter: "acp" };
   } finally { if (!worker.closed) await worker.client.stop(); }
 }
 
@@ -902,6 +1001,7 @@ async function processClaim(client, claim, log) {
       });
       return;
     }
+    if (await runTaskCheckInReply(client, operation, claim.claimToken, { log, recordEvidence: evidence, runTurn: runTurnInNativeSession })) return;
     if (await runTaskOperation(client, operation, claim.claimToken, { log, recordEvidence: evidence })) return;
     if (await materializeRelayOperation(client, operation, claim.claimToken, { log })) return;
     if (await recoverClaim({ client, claim, target: claim.target, operation })) return;
@@ -1016,15 +1116,25 @@ export function recordPublishedObservations(ledger, { rows, full }, published, n
 }
 
 // Session boards key on a session's repository and show its branch, worktree
-// and the checkout's uncommitted files. Only live sessions are read, at most a
-// few dozen folders; each folder's checkout is cached for minutes and its git
-// status for a minute (session-workspace.js), shared by every session in that
-// checkout, so a large directory of old sessions costs no git calls. Only the
-// first 50 dirty paths travel, the number a board shows, with the full count.
+// and the checkout's uncommitted files. Live sessions' folders are read in
+// full, at most a few dozen; each folder's checkout is cached for minutes and
+// its git status for a minute (session-workspace.js), shared by every session
+// in that checkout. Only the first 50 dirty paths travel, the number a board
+// shows, with the full count.
+//
+// Every other session still needs its repository, or its board cannot be
+// found: a Claude scheduled-task run on 2026-12-02 read as offline for its
+// whole hour, sent no repository, and landed on "not on a board" in a folder
+// every other session there had placed. Quiet folders are asked only which
+// repository they are, most recent first, and that answer is kept for half an
+// hour, so a large directory of old sessions costs a few git calls an hour.
 const CHECKOUT_STATES = new Set(["active", "needs_input", "idle"]);
 const CHECKOUT_FOLDER_LIMIT = 40;
+const IDENTITY_FOLDER_LIMIT = 40;
+const IDENTITY_CACHE_MS = 30 * 60_000;
 const HEARTBEAT_DIRTY_FILES = 50;
 const heartbeatWorkspace = (folder) => sessionWorkspace(folder, { dirtyTtlMs: HEARTBEAT_DIRTY_CACHE_MS });
+const heartbeatIdentity = (folder) => sessionCheckout(folder, { ttlMs: IDENTITY_CACHE_MS });
 const HEARTBEAT_EDITED_FILES = 100;
 
 /** The transcript a directory row was read from, for its own edits (session-edits.js). */
@@ -1034,21 +1144,38 @@ function observationTranscript(row) {
   return "";
 }
 
-export async function withCheckouts(observations, { checkout = heartbeatWorkspace, ownEdits = sessionOwnEdits } = {}) {
+export async function withCheckouts(observations, { checkout = heartbeatWorkspace, identify = heartbeatIdentity, ownEdits = sessionOwnEdits } = {}) {
   const folders = [];
   for (const row of observations) {
     if (!row?.cwd || !CHECKOUT_STATES.has(row.state) || folders.includes(row.cwd)) continue;
     if (folders.length >= CHECKOUT_FOLDER_LIMIT) break;
     folders.push(row.cwd);
   }
-  if (!folders.length) return observations;
+  const quietFolders = [];
+  const byRecency = observations
+    .filter((row) => row?.cwd && !folders.includes(row.cwd))
+    .sort((a, b) => (Date.parse(b.lastActiveAt) || 0) - (Date.parse(a.lastActiveAt) || 0));
+  for (const row of byRecency) {
+    if (quietFolders.length >= IDENTITY_FOLDER_LIMIT) break;
+    if (!quietFolders.includes(row.cwd)) quietFolders.push(row.cwd);
+  }
+  if (!folders.length && !quietFolders.length) return observations;
   const found = new Map();
-  await Promise.all(folders.map(async (folder) => {
-    try { found.set(folder, await checkout(folder)); } catch {}
-  }));
+  const repos = new Map();
+  await Promise.all([
+    ...folders.map(async (folder) => {
+      try { found.set(folder, await checkout(folder)); } catch {}
+    }),
+    ...quietFolders.map(async (folder) => {
+      try {
+        const value = await identify(folder);
+        if (value?.repo) repos.set(folder, value.repo);
+      } catch {}
+    }),
+  ]);
   return Promise.all(observations.map(async (row) => {
     const value = found.get(row.cwd);
-    if (!value) return row;
+    if (!value) return repos.has(row.cwd) ? { ...row, repo: repos.get(row.cwd) } : row;
     // The session's own uncommitted edits are its claim on the board. Left
     // out (not sent empty) when its transcript cannot be read. A stopped
     // session in a checkout that is read anyway is checked again from what
@@ -1067,7 +1194,13 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
     } catch {
       editedFiles = undefined;
     }
-    if (!live) return Array.isArray(editedFiles) ? { ...row, editedFiles: editedFiles.slice(0, HEARTBEAT_EDITED_FILES) } : row;
+    if (!live) {
+      return {
+        ...row,
+        ...(value.repo ? { repo: value.repo } : {}),
+        ...(Array.isArray(editedFiles) ? { editedFiles: editedFiles.slice(0, HEARTBEAT_EDITED_FILES) } : {}),
+      };
+    }
     return {
       ...row,
       ...(value.repo ? { repo: value.repo } : {}),
@@ -1100,7 +1233,7 @@ export async function runSessionDirectoryOnce({
   // comparatively expensive local session scan/upload so a large native
   // session directory cannot add several seconds before the CLI even starts.
   const inbox = await client.sessionControllerInbox();
-  const operations = (inbox.operations || []).filter((operation) => !tasksOnly || operation.input?.taskRelayId);
+  const operations = (inbox.operations || []).filter((operation) => !tasksOnly || operation.input?.taskRelayId || operation.input?.taskCheckIn);
   const urgent = operations.filter((operation) => operation.input?.agentRunRelayId);
   const ordinary = operations.filter((operation) => !urgent.includes(operation));
   const claim = async (operation) => {

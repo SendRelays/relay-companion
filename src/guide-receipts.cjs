@@ -7,7 +7,7 @@
 //
 // The key lives only in this process. A host keeps one MCP server process
 // for a session, so a receipt holds for the conversation; after a restart the
-// next composing call is refused once, with the guide and a fresh receipt.
+// next composing call is refused once, naming the relay_guide call to make.
 // Receipts are checked on the MCP surface only. The skill's helper is the
 // backup for when the tools fail, and the skill carries the same guides.
 
@@ -44,15 +44,27 @@ function mintGuideReceipt(topics, now = Date.now()) {
   return `${payload}.${sign(payload)}`;
 }
 
-function verifiedGuideTopics(receipt, now = Date.now()) {
-  if (typeof receipt !== "string") return null;
-  const parts = receipt.trim().split(".");
-  if (parts.length !== 5 || parts[0] !== "g1" || parts[2] !== CONTRACT.version) return null;
+const blank = (value) => value === undefined || value === null || (typeof value === "string" && !value.trim());
+
+/**
+ * What a receipt proves: { topics } or { refusal } saying why it proves
+ * nothing. The signature is checked before the version and expiry, so a forged
+ * or foreign receipt is never described as merely old.
+ */
+function checkGuideReceipt(receipt, now = Date.now()) {
+  if (blank(receipt)) return { refusal: "missing" };
+  const parts = typeof receipt === "string" ? receipt.trim().split(".") : [];
   const expiresAt = parseInt(parts[3], 36);
-  if (!Number.isFinite(expiresAt) || expiresAt <= now) return null;
-  if (!matches(sign(parts.slice(0, 4).join(".")), parts[4])) return null;
-  const topics = [...parts[1]].map((letter) => BY_LETTER[letter]);
-  return topics.every(Boolean) ? topics : null;
+  const topics = [...(parts[1] || "")].map((letter) => BY_LETTER[letter]);
+  if (parts.length !== 5 || parts[0] !== "g1" || !Number.isFinite(expiresAt) || !parts[4] || !topics.every(Boolean)) return { refusal: "malformed" };
+  if (!matches(sign(parts.slice(0, 4).join(".")), parts[4])) return { refusal: "foreign" };
+  if (parts[2] !== CONTRACT.version) return { refusal: "outdated" };
+  if (expiresAt <= now) return { refusal: "expired" };
+  return { topics };
+}
+
+function verifiedGuideTopics(receipt, now = Date.now()) {
+  return checkGuideReceipt(receipt, now).topics || null;
 }
 
 function mintBoardReadReceipt(now = Date.now()) {
@@ -60,12 +72,25 @@ function mintBoardReadReceipt(now = Date.now()) {
   return `${payload}.${sign(payload)}`;
 }
 
-function boardReadReceiptValid(receipt, now = Date.now()) {
-  if (typeof receipt !== "string") return false;
-  const parts = receipt.trim().split(".");
-  if (parts.length !== 3 || parts[0] !== "br1") return false;
+/** Why a board-read receipt does not let a post through ("missing", "expired", "invalid"), or null when it does. */
+function boardReadRefusal(receipt, now = Date.now()) {
+  if (blank(receipt)) return "missing";
+  const parts = typeof receipt === "string" ? receipt.trim().split(".") : [];
   const expiresAt = parseInt(parts[1], 36);
-  return Number.isFinite(expiresAt) && expiresAt > now && matches(sign(parts.slice(0, 2).join(".")), parts[2]);
+  if (parts.length !== 3 || parts[0] !== "br1" || !Number.isFinite(expiresAt) || !parts[2]) return "invalid";
+  if (!matches(sign(parts.slice(0, 2).join(".")), parts[2])) return "invalid";
+  return expiresAt > now ? null : "expired";
+}
+
+function boardReadReceiptValid(receipt, now = Date.now()) {
+  return boardReadRefusal(receipt, now) === null;
+}
+
+/** A refused composing call: why, and the relay_guide call that fetches what is missing. Same template as the hosted connector. */
+function refusalText(name, missing, refusal, held) {
+  const reason = CONTRACT.refusalReasons[refusal];
+  const values = { name, missing: missing.join(" and "), why: reason.local.replace("{held}", held.join(" and ")), topics: JSON.stringify(missing), code: reason.code };
+  return CONTRACT.refusalTemplate.replace(/\{(name|missing|why|topics|code)\}/g, (_, key) => values[key]);
 }
 
 function requirementFor(name, args = {}) {
@@ -93,35 +118,28 @@ function guideResult(args = {}, { developer, now = Date.now() } = {}) {
   const receipt = mintGuideReceipt(union(verifiedGuideTopics(args.guideReceipt, now) || [], requested), now);
   return textResult([
     `guideReceipt: ${receipt}`,
-    "Pass this guideReceipt on every Relay call in this conversation. It covers the parts below and any your earlier receipt covered, and lasts a day or until Relay's guides change; a call that needs more returns what it needs and a new receipt.",
+    "Pass this guideReceipt on every Relay call in this conversation. It covers the parts below and any your earlier receipt covered, and lasts a day or until Relay's guides change; a call that needs more says which part to fetch.",
     documentFor(requested, developer ? "dev" : "prod"),
   ].join("\n\n"));
 }
 
 /**
  * Runs one MCP tool call under the receipt rules: relay_guide is answered, a
- * composing call without the guide it needs is refused with that guide and a
- * fresh receipt, a board post needs a recent board read, and any other call
+ * composing call without the guide it needs is refused with the relay_guide
+ * call that fetches it, a board post needs a recent board read, and any other call
  * without a receipt gets the general guide attached.
  */
 async function callWithGuides(name, args, run, { developer, now = Date.now() } = {}) {
   const channel = developer ? "dev" : "prod";
   const { guideReceipt, boardReadReceipt, ...toolArgs } = args || {};
   if (name === "relay_guide") return guideResult(args, { developer, now });
-  const held = verifiedGuideTopics(guideReceipt, now);
+  const checked = checkGuideReceipt(guideReceipt, now);
+  const held = checked.topics || null;
   const required = requirementFor(name, toolArgs);
   const missing = required.filter((topic) => !(held || []).includes(topic));
-  if (missing.length) {
-    const receipt = mintGuideReceipt(union(held || [], required), now);
-    return textResult([
-      `Relay did not run ${name}: it needs Relay's ${missing.join(" and ")} guide first, and nothing was sent or changed. Read the guide below in full, then retry this exact call with guideReceipt set to the receipt here. Pass that receipt on every later Relay call in this conversation.`,
-      `guideReceipt: ${receipt}`,
-      documentFor(missing, channel),
-    ].join("\n\n"), true);
-  }
-  if (name === "relay_board_post" && !boardReadReceiptValid(boardReadReceipt, now)) {
-    return textResult("Relay did not post: read the board first with relay_board action read, then retry this exact call with boardReadReceipt set to the receipt that read returns. A board read lasts two hours. Nothing was posted.", true);
-  }
+  if (missing.length) return textResult(refusalText(name, missing, checked.refusal || "partial", held || []), true);
+  const boardRefusal = name === "relay_board_post" ? boardReadRefusal(boardReadReceipt, now) : null;
+  if (boardRefusal) return textResult(CONTRACT.boardReadRefusals[boardRefusal], true);
   const result = await run(toolArgs);
   if (!result || result.isError || !Array.isArray(result.content)) return result;
   const extra = [];
@@ -153,7 +171,9 @@ module.exports = {
   withGuideReceiptArguments,
   mintGuideReceipt,
   verifiedGuideTopics,
+  checkGuideReceipt,
   mintBoardReadReceipt,
+  boardReadRefusal,
   boardReadReceiptValid,
   topicsFor,
 };

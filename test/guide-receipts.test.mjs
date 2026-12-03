@@ -49,15 +49,19 @@ test("relay_guide leads the catalogue and offers developer parts only where Topi
 
 const sendArgs = { recipient: { contactId: "con_1" }, kind: "message", title: "A title", forHuman: "Hi.", forAgent: "Context.", idempotencyKey: "guide-local-1" };
 
-test("a send without the writing guide is refused with the guide and a receipt; the retry runs without the receipt argument", async () => {
+test("a refused send is short and names the relay_guide call; the retry runs without the receipt argument", async () => {
   const runs = [];
   const run = async (args) => { runs.push(args); return { content: [{ type: "text", text: "{\"relayId\":\"relay_1\"}" }] }; };
   const refused = await GUIDES.callWithGuides("relay_send", sendArgs, run, { developer: false });
   assert.equal(refused.isError, true);
   assert.equal(runs.length, 0);
-  assert.match(refused.content[0].text, /did not run relay_send: it needs Relay's writing guide first/);
-  assert.ok(refused.content[0].text.includes(GUIDES.CONTRACT.texts.prod.writing));
-  const receipt = /guideReceipt: (\S+)/.exec(refused.content[0].text)[1];
+  const text = refused.content[0].text;
+  assert.match(text, /did not run relay_send: it needs Relay's writing guide first/);
+  assert.ok(text.includes('Call relay_guide with topics ["writing"]'), text);
+  assert.ok(text.length < 1_000, `${text.length} characters`);
+  assert.doesNotMatch(text, /guideReceipt: \S/, "a refusal mints no receipt");
+  const guide = await GUIDES.callWithGuides("relay_guide", { topics: ["writing"] }, run, { developer: false });
+  const receipt = /guideReceipt: (\S+)/.exec(guide.content[0].text)[1];
   const sent = await GUIDES.callWithGuides("relay_send", { ...sendArgs, guideReceipt: receipt }, run, { developer: false });
   assert.notEqual(sent.isError, true);
   assert.equal(runs.length, 1);
@@ -89,10 +93,38 @@ test("a board post needs the boards guide and a board read from the last two hou
   const guide = GUIDES.guideResult({ topics: ["boards"] }, { developer: true });
   const receipt = /guideReceipt: (\S+)/.exec(guide.content[0].text)[1];
   const unread = await GUIDES.callWithGuides("relay_board_post", { guideReceipt: receipt }, run, { developer: true });
-  assert.match(unread.content[0].text, /read the board first/);
+  assert.match(unread.content[0].text, /read the board first/i);
   const read = await GUIDES.callWithGuides("relay_board", { action: "read", guideReceipt: receipt }, run, { developer: true });
   const boardReadReceipt = /boardReadReceipt: (\S+)/.exec(read.content.map((item) => item.text).join("\n"))[1];
   const posted = await GUIDES.callWithGuides("relay_board_post", { guideReceipt: receipt, boardReadReceipt }, run, { developer: true });
   assert.notEqual(posted.isError, true);
   assert.equal(GUIDES.boardReadReceiptValid(boardReadReceipt, Date.now() + GUIDES.CONTRACT.boardReadReceiptTtlMs + 1), false);
+});
+
+test("each refusal says why the receipt did not work, with its own code", async () => {
+  const run = async () => ({ content: [{ type: "text", text: "{}" }] });
+  const now = Date.now();
+  const refusal = async (guideReceipt, at = now) => (await GUIDES.callWithGuides("relay_send", { ...sendArgs, guideReceipt }, run, { developer: false, now: at })).content[0].text;
+  const reading = GUIDES.mintGuideReceipt(["relay", "reading"], now);
+  const writing = GUIDES.mintGuideReceipt(["writing"], now);
+  const cases = [
+    [undefined, "guide_receipt_missing", /carried no guideReceipt/],
+    ["g1.fake.0.0.x", "guide_receipt_malformed", /not a Relay guide receipt/],
+    [writing.replace(/\.[^.]+$/, ".AAAAAAAAAAAAAAAAAAAAAA"), "guide_receipt_foreign", /hosted Relay connector/],
+    [reading, "guide_receipt_partial", /covers only reading and relay/],
+  ];
+  for (const [receipt, code, words] of cases) {
+    const text = await refusal(receipt);
+    assert.ok(text.endsWith(`(reason: ${code})`) || text.split("\n\n")[0].endsWith(`(reason: ${code})`), `${code}: ${text.slice(0, 300)}`);
+    assert.match(text.split("\n\n")[0], words);
+  }
+  const expired = await refusal(writing, now + GUIDES.CONTRACT.receiptTtlMs + 1);
+  assert.match(expired.split("\n\n")[0], /has expired.*\(reason: guide_receipt_expired\)$/);
+
+  const board = GUIDES.mintGuideReceipt(["boards"], now);
+  const post = { title: "Work", overviewLine: "Doing work", forAgent: "Detail", nature: "plan", idempotencyKey: "board-post-1", guideReceipt: board };
+  const postText = async (boardReadReceipt, at = now) => (await GUIDES.callWithGuides("relay_board_post", { ...post, boardReadReceipt }, run, { developer: true, now: at })).content[0].text;
+  assert.match(await postText(undefined), /board_read_receipt_missing\)$/);
+  assert.match(await postText("br1.zz.nope"), /board_read_receipt_invalid\)$/);
+  assert.match(await postText(GUIDES.mintBoardReadReceipt(now), now + GUIDES.CONTRACT.boardReadReceiptTtlMs + 1), /board_read_receipt_expired\)$/);
 });

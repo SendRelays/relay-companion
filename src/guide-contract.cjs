@@ -179,10 +179,48 @@ module.exports = {
   },
   "guideReceiptProperty": {
     "type": "string",
-    "description": "The guideReceipt relay_guide returned. Sending and posting tools refuse without one covering the guide they need, and return that guide; other tools attach Relay's general guide when it is missing."
+    "description": "The guideReceipt relay_guide returned. Sending and posting tools refuse without one covering the guide they need, and say which guide to fetch; other tools attach Relay's general guide when it is missing."
   },
   "boardReadReceiptProperty": {
     "type": "string",
     "description": "The boardReadReceipt your latest relay_board action read returned. Required: read the board before you post to it."
+  },
+  "refusalTemplate": "Relay did not run {name}: it needs Relay's {missing} guide first, and {why}. Nothing was sent or changed. Call relay_guide with topics {topics}, passing any guideReceipt you already hold so the new receipt keeps its parts, and read everything it returns. Then retry this exact call with guideReceipt set to the receipt relay_guide returned, and pass that receipt on every later Relay call in this conversation. (reason: {code})",
+  "refusalReasons": {
+    "missing": {
+      "code": "guide_receipt_missing",
+      "hosted": "this call carried no guideReceipt",
+      "local": "this call carried no guideReceipt"
+    },
+    "malformed": {
+      "code": "guide_receipt_malformed",
+      "hosted": "the guideReceipt this call carried is not a Relay guide receipt; copy the receipt exactly as Relay returned it",
+      "local": "the guideReceipt this call carried is not a Relay guide receipt; copy the receipt exactly as Relay returned it"
+    },
+    "foreign": {
+      "code": "guide_receipt_foreign",
+      "hosted": "the guideReceipt this call carried was not issued by this Relay connector; a receipt from the Relay app on a computer, or from another account, does not work here",
+      "local": "the guideReceipt this call carried was not issued by this computer's Relay app since it last started; a receipt from the hosted Relay connector, another computer or an earlier start of the Relay app does not work here"
+    },
+    "outdated": {
+      "code": "guide_receipt_outdated",
+      "hosted": "the guideReceipt this call carried is from before Relay's guides changed, so the guide may have new rules",
+      "local": "the guideReceipt this call carried is from before Relay's guides changed, so the guide may have new rules"
+    },
+    "expired": {
+      "code": "guide_receipt_expired",
+      "hosted": "the guideReceipt this call carried has expired; a receipt lasts a day",
+      "local": "the guideReceipt this call carried has expired; a receipt lasts a day"
+    },
+    "partial": {
+      "code": "guide_receipt_partial",
+      "hosted": "the guideReceipt this call carried covers only {held}",
+      "local": "the guideReceipt this call carried covers only {held}"
+    }
+  },
+  "boardReadRefusals": {
+    "missing": "Relay did not post: this call carried no boardReadReceipt. Read the board first with relay_board action read, then retry this exact call with boardReadReceipt set to the receipt that read returns. A board read lasts two hours. Nothing was posted. (reason: board_read_receipt_missing)",
+    "expired": "Relay did not post: the boardReadReceipt this call carried has expired; a board read lasts two hours. Read the board again with relay_board action read, then retry this exact call with boardReadReceipt set to the receipt that read returns. Nothing was posted. (reason: board_read_receipt_expired)",
+    "invalid": "Relay did not post: the boardReadReceipt this call carried was not issued here. Read the board first with relay_board action read on this same Relay connection, then retry this exact call with boardReadReceipt set to the receipt that read returns. A board read lasts two hours. Nothing was posted. (reason: board_read_receipt_invalid)"
   }
 };

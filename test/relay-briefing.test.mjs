@@ -100,7 +100,8 @@ test("a plain relay with row.thread seeds the full transcript, oldest first, foc
   assert.ok(seed.visible.includes(`**Sven** — ${localIso("2026-08-05T10:00:00Z")} (the message the user opened)`));
   assert.match(seed.operatorNote, /thread relay_root/);
   assert.match(seed.operatorNote, /relay_thread_fetch/);
-  assert.match(seed.operatorNote, /inReplyToRelayId/);
+  assert.match(seed.operatorNote, /relay_send using replyToRelayId/);
+  assert.doesNotMatch(seed.operatorNote, /inReplyToRelayId/);
 });
 
 test("every thread message body stays inside the untrusted-content quote frame", () => {

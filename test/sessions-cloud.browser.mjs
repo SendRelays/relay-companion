@@ -1,4 +1,4 @@
-// The Sessions page tells the person whether their cloud sessions can join
+// The Agents page tells the person whether their cloud sessions can join
 // these boards, and helps them add Relay to their Claude account when they
 // cannot (Shane, 2026-11-30). Run: node test/sessions-cloud.browser.mjs
 import assert from 'node:assert/strict';
@@ -55,7 +55,10 @@ async function openSessions(options, viewport = { width:1100, height:860 }) {
   await page.addInitScript(fixtureScript(), options);
   await page.goto(new URL('../overlay/inbox.html', import.meta.url).href);
   await page.locator('.tab[data-view="sessions"]').click();
-  await page.locator('#sessionsBody .sx-cloud').waitFor();
+  await page.locator('#sessionsBody .sx-cloud').waitFor({ state:'attached' });
+  // Not set up, the card is folded to one line at the top of the feed: open it.
+  const fold = page.locator('[data-sx-details="cloud"] > summary');
+  if (await fold.count()) await fold.click();
   return page;
 }
 

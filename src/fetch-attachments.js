@@ -80,6 +80,11 @@ export async function fetchAttachments(client, fileIds, { root = path.join(store
       } catch (error) {
         if (temporary) await fs.rm(temporary, { force: true }).catch(() => {});
         // Never echo fetch exceptions containing a bearer URL or upstream internals.
+        if (error?.body?.error === "attachment_expired") {
+          results[index] = { fileId, status: "failed", code: "attachment_expired",
+            message: "This file has expired and is no longer stored on Relay. Only its sender can send it again." };
+          continue;
+        }
         const code = typeof error.code === "string" && /^[a-z][a-z0-9_]*$/.test(error.code) ? error.code
           : error.name === "TimeoutError" ? "download_timeout"
             : error.status === 403 ? "access_denied" : error.status === 404 ? "attachment_unavailable" : "download_failed";

@@ -425,7 +425,7 @@ test("only a deliberately presented full card counts as on stage", () => {
   assert.equal(isOnStage(true, false, false, false, card("bye")), false, "dismissal in progress");
 });
 
-function arrivalHarness({ collapsed = false, peeking = false, reader = false, signup = false, presented = true } = {}) {
+function arrivalHarness({ collapsed = false, peeking = false, reader = false, signup = false, presented = true, meta = {} } = {}) {
   const classes = new Set([...(collapsed ? ["collapsed"] : []), ...(signup ? ["signup"] : [])]);
   const calls = [];
   const context = vm.createContext({
@@ -443,9 +443,9 @@ function arrivalHarness({ collapsed = false, peeking = false, reader = false, si
     commitNavigation: () => calls.push(["navigate"]),
     sizePeek: () => calls.push(["resize"]),
     setTimeout: () => { calls.push(["timer"]); return 1; }, clearTimeout() {},
-    notificationDurationMs: 7000,
+    notificationDurationMs: 7000, pendingDwellStart: null, meta,
   });
-  vm.runInContext(`${sliceFunction(html, "function dwellFor(")}\n${sliceFunction(html, "function sendAttentionDone(")}\n${sliceFunction(html, "function notifyArrival(")}\nnotifyArrival([{ id: "arrival" }], {});`, context);
+  vm.runInContext(`${sliceFunction(html, "function dwellFor(")}\n${sliceFunction(html, "function holdDwellUntilPresent(")}\n${sliceFunction(html, "function personIsPresent(")}\n${sliceFunction(html, "function sendAttentionDone(")}\n${sliceFunction(html, "function notifyArrival(")}\nnotifyArrival([{ id: "arrival" }], meta);`, context);
   return { context, classes, calls };
 }
 
@@ -473,6 +473,83 @@ test("compact arrivals still banner and successive arrivals can update that bann
   }
 });
 
+test("a banner that arrives while nobody is at the machine waits for them before its dwell starts", () => {
+  const { context, calls } = arrivalHarness({ collapsed: true, meta: { holdUntilPresent: true } });
+  assert.equal(context.peeking, true, "the banner is up");
+  assert.deepEqual(calls, [["navigate"], ["resize"]], "no fold timer while the person is away");
+  vm.runInContext("personIsPresent();", context);
+  assert.deepEqual(calls, [["navigate"], ["resize"], ["timer"]], "their first input starts the dwell");
+  vm.runInContext("personIsPresent();", context);
+  assert.equal(calls.filter(([name]) => name === "timer").length, 1, "later input never restarts it");
+});
+
+test("the banner's dwell waits for presence on both banner kinds, and input on the card counts", () => {
+  assert.match(sliceFunction(html, "function notifyArrival("), /holdDwellUntilPresent\(meta, \(\) => \{\n\s+peekTimer = setTimeout/);
+  assert.match(sliceFunction(html, "function ghostArrival("), /holdDwellUntilPresent\(meta, \(\) => \{\n\s+ghostTimer = setTimeout/);
+  assert.match(sliceFunction(html, "function sendAttentionDone("), /pendingDwellStart = null;/);
+  assert.match(html, /notifInteracted = true;\n\s+personIsPresent\(\);/);
+  assert.match(html, /window\.relay\.onAttentionPresent\(\(\) => personIsPresent\(\)\)/);
+  assert.match(preload, /onAttentionPresent: \(cb\) => ipcRenderer\.on\("relay:attentionPresent"/);
+});
+
+function heldShowHarness() {
+  const intervals = [];
+  const sent = [];
+  let idle = 40;
+  let now = 0;
+  const context = vm.createContext({
+    Date: { now: () => now },
+    idleSecondsSafe: () => idle, dwellMs: () => 20000,
+    systemSuspended: false, screenLocked: false, loginSessionActive: true,
+    observedFreshSystemInput: (previous, current) => Number.isFinite(previous) && Number.isFinite(current) && current < previous - 0.5,
+    win: { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } },
+    setInterval: (fn) => { intervals.push(fn); return intervals.length; }, clearInterval() {},
+  });
+  vm.runInContext([
+    sliceFunction(main, "function heldAwaitingPresence("),
+    sliceFunction(main, "function signalShowPresence("),
+    sliceFunction(main, "function beginShowSampling("),
+    "show = beginShowSampling(['r1'], false, { holdUntilPresent: true });",
+  ].join("\n"), context);
+  const tick = (nextIdle, seconds = 1) => { idle = nextIdle; now += seconds * 1000; intervals[0](); };
+  return { context, sent, tick };
+}
+
+test("main holds a banner until real input after it appeared, and a wake is not input", () => {
+  const { context, sent, tick } = heldShowHarness();
+  for (let s = 41; s < 600; s += 1) tick(s);
+  assert.equal(sent.length, 0, "ten untouched minutes: still waiting");
+  // Sleep and wake: the OS idle counter resets, which is not a person.
+  context.systemSuspended = true;
+  tick(700, 100);
+  context.systemSuspended = false;
+  tick(0, 30);
+  tick(1);
+  tick(2);
+  assert.equal(sent.length, 0, "the idle reset at wake never counts as presence");
+  tick(0);
+  assert.equal(JSON.stringify(sent), JSON.stringify([["relay:attentionPresent", ["r1"]]]), "the first real input releases the banner");
+  assert.ok(context.show.presentAt > 0);
+  tick(0);
+  assert.equal(sent.length, 1, "released once");
+});
+
+test("lock and sleep keep a waiting banner on screen; a dead renderer still replays it", () => {
+  const requeue = sliceFunction(main, "function requeueActiveAttention(");
+  assert.match(requeue, /if \(keepHeldBanner && heldAwaitingPresence\(currentShow\)\) \{\n\s+currentShow\.presenceIdleSample = null;\n\s+return;/);
+  for (const event of ["suspend", "lock-screen", "user-did-resign-active"]) {
+    const start = main.indexOf(`powerMonitor.on("${event}"`);
+    assert.match(main.slice(start, start + 300), /requeueActiveAttention\(\{ keepHeldBanner: true \}\)/, event);
+  }
+  const gone = main.indexOf('win.webContents.on("render-process-gone"');
+  assert.match(main.slice(gone, gone + 600), /requeueActiveAttention\(\);/);
+  // Newer arrivals join a waiting banner instead of queueing behind it.
+  const pump = sliceFunction(main, "function pumpAttention(");
+  assert.match(pump, /const joiningHeldShow = !pillHidden && heldShowHasNewArrivals\(\);/);
+  assert.match(pump, /if \(!joiningHeldShow && userIsAway\(\)\)/);
+  assert.match(pump, /if \(joiningHeldShow\) withdrawHeldShow\(\);\n\s+for \(const id of ids\) attention\.beginShow/);
+});
+
 test("an in-flight arrival during onboarding never resizes or retires unseen mail", () => {
   for (const collapsed of [false, true]) {
     const { context, classes, calls } = arrivalHarness({ signup: true, collapsed, presented: false });
@@ -496,6 +573,7 @@ test("the attention pump leaves setup arrivals pending before starting or showin
       pillHidden: false, userIsAway: () => false, dismissed: false, payload,
       // A sign-in still reading its history also holds arrivals (get started, 2026-09-13).
       signInHistoryPending: new Set(), onboardingAccountKey: () => "user:test",
+      heldShowHasNewArrivals: () => false,
     });
     vm.runInContext(`${sliceFunction(main, "function pumpAttention(")}\nresult = pumpAttention(payload);`, context);
     assert.equal(context.result, false);

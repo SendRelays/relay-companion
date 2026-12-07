@@ -112,18 +112,15 @@ test("the pill says the files are the checkout's, how old the reading is, and ho
     dirtyCount: 212,
     dirtyCheckedAt: "2026-11-30T15:00:00.000Z",
   };
-  const html = view.sessionCardHtml(session, { now }, { detailed: true });
+  const detail = (row) => view.sessionDetailHtml({ board: { name: "Game" }, sessions: [row], posts: [] }, row.memberId, { now });
+  const html = detail(session);
   assert.match(html, /212 uncommitted in the shared checkout · checked 7h ago/);
   assert.match(html, /sx-stale-text/);
-  assert.match(html, /Uncommitted files in the shared checkout \(50 of 212\)/);
+  assert.match(html, /Uncommitted in the shared checkout \(50 of 212\)/);
   assert.match(html, /\+162 more/);
 
-  const fresh = view.sessionCardHtml(
-    { ...session, sharesCheckout: false, dirtyFiles: ["a.rs"], dirtyCount: 1, dirtyCheckedAt: "2026-11-30T21:59:00.000Z" },
-    { now },
-    { detailed: true },
-  );
+  const fresh = detail({ ...session, sharesCheckout: false, dirtyFiles: ["a.rs"], dirtyCount: 1, dirtyCheckedAt: "2026-11-30T21:59:00.000Z" });
   assert.match(fresh, /1 uncommitted in the checkout · checked 1m ago/);
   assert.doesNotMatch(fresh, /sx-stale-text/);
-  assert.match(fresh, /Uncommitted files in the checkout \(1\)/);
+  assert.match(fresh, /Uncommitted in the checkout \(1\)/);
 });

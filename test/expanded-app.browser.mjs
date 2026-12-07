@@ -24,20 +24,15 @@ try {
       relay('relay-h1', 'room-shane', 'Shane Acton', 'The staging build is green now.', 90),
       relay('relay-k1', 'room-kiara', 'Kiara Moodley', 'The site copy reads so much better.', 120),
     ];
-    const topic = {id:'tpc_dev', name:'Dev work and deploys', mandate:'Engineering and deploys.', mandateVersion:1, memberCount:3, newPostCount:0, postCount:4, latestPostAt:ago(40),
-      membership:{role:'member', state:'active', approvedMandateVersion:1, mandateCurrent:true, postConfirmation:'auto'}};
     window.fixture = {
       account:{paired:true,userId:'self',name:'Test User',email:'self@example.test',hasSentRelay:true},
       ui:{canDismiss:true,onboardingRequired:false,completedOnboardingVersion:1},
-      features:{requests:false,todo:false,replyThreads:true,topics:true,fullAppExpand:true},
+      features:{requests:false,todo:false,replyThreads:true,fullAppExpand:true},
       contacts:[{contactId:'c-sven',name:'Sven Wellmann',email:'sven@example.test'},{contactId:'c-shane',name:'Shane Acton',email:'shane@example.test'},{contactId:'c-kiara',name:'Kiara Moodley',email:'kiara@example.test'},{contactId:'c-aron',name:'Aron van Ammers',email:'aron@example.test'}],
       relays, sent:[], requests:[], chats:[],
     };
     const api = {isTestOverlay:true,refresh:async()=>structuredClone(window.fixture),refreshSent:async()=>({items:[]}),contacts:async()=>window.fixture.contacts,
       groups:async()=>({ok:true,result:[]}),accountInfo:async()=>window.fixture.account,agentSurfaces:async()=>({}),setupSnapshot:async()=>({hosts:[],scannedAt:Date.now()}),
-      topicsList:async()=>({ok:true,result:[topic]}),topicGet:async()=>({ok:true,result:{...topic,members:[]}}),
-      topicThreads:async()=>({ok:true,result:{topic,threads:[],nextCursor:null}}),topicSeen:async()=>({ok:true,result:topic}),
-      topicPosts:async()=>({ok:true,result:{topic,posts:[],nextCursor:null}}),
       // Someone you have never written to: the chat is created on the server.
       openChatWith:async(email,name)=>{ await new Promise(r=>setTimeout(r,120)); return {ok:true,recipient:{email},
         chat:{chatId:'chat_aron',kind:'direct',title:name,participants:[{id:'self',name:'Test User',self:true},{id:'aron',name,self:false,email}],items:[],unreadCount:0,messageCount:0,updatedAt:ago(1)}}; },
@@ -134,14 +129,7 @@ try {
 
   // Tabs swap the sidebar and keep the frame; coming back finds the same chat.
   const roomBefore = (await state()).room;
-  await page.locator('.tab[data-view="topics"]').click();
-  await settle();
-  assert.equal(await wide(), true, 'Topics stays expanded');
-  assert.equal(await page.locator('#topicsSide [data-topic-open]').count(), 1, 'the topics list is the sidebar');
-  assert.equal(await page.locator('#wideEmpty').isVisible(), true, 'nothing open: the pane says so');
-  await page.locator('#topicsSide [data-topic-open]').click();
-  await page.waitForFunction(() => topicsState.detail && !document.getElementById('topicsView').classList.contains('hidden'));
-  assert.equal(await width(), FULL.w);
+  assert.equal(await page.locator('.tab[data-view="topics"]').count(), 0, 'Topics is retired');
   await page.locator('.tab[data-view="contacts"]').click();
   await settle();
   assert.equal(await wide(), true, 'Contacts stays expanded');

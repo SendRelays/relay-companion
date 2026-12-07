@@ -80,6 +80,29 @@ test("main proxies the six calls behind the sessionBoards row, with the server's
   assert.match(main, /idempotencyKey: String\(input\?\.idempotencyKey \|\| `pill_session_note_\$\{randomUUID\(\)\}`\)/);
 });
 
+test("main proxies the shared-board acts, passing on only the fields each act takes", () => {
+  for (const line of [
+    'ipcMain.handle("relay:sessionsBoardCreate", (_e, input) => sessionBoardCall((c) => c.createMandateBoard({',
+    'ipcMain.handle("relay:sessionsBoardInvites", () => sessionBoardCall((c) => c.boardInvites()));',
+    'return sessionBoardCall((c) => c.sessionBoardAction(String(boardId || ""), String(action), payload));',
+    'if (!payload) return { ok: false, error: "That is not something the app can do to a board.", code: "unknown_action" };',
+    // An answer is accept or decline; accepting merges unless the person chose to start fresh.
+    'input?.accept === true ? { accept: true, history: input?.history === "fresh" ? "fresh" : "merge" } : { accept: false }',
+  ]) {
+    assert.ok(main.includes(line), line);
+  }
+  for (const action of ["invites", "answer", "leave", "mandate", "accept-terms", "note", "sources"]) {
+    assert.ok(main.includes(`case "${action}":`), action);
+  }
+});
+
+test("the Topics tab is gone from the pill", () => {
+  assert.doesNotMatch(main, /relay:topic/);
+  assert.doesNotMatch(main, /topicStandingRules/);
+  assert.doesNotMatch(preload, /topic/i);
+  assert.doesNotMatch(html, /data-view="topics"|id="topicsView"|id="topicsSide"|topicsState|renderTopics|loadTopics/);
+});
+
 test("preload bridges every Sessions call", () => {
   for (const bridge of [
     'sessionsOverview: (timeZone) => ipcRenderer.invoke("relay:sessionsOverview", String(timeZone || ""))',
@@ -88,13 +111,16 @@ test("preload bridges every Sessions call", () => {
     'sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || ""))',
     'sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {})',
     'sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {})',
+    'sessionsBoardCreate: (input = {}) => ipcRenderer.invoke("relay:sessionsBoardCreate", input || {})',
+    'sessionsBoardInvites: () => ipcRenderer.invoke("relay:sessionsBoardInvites")',
+    'sessionsBoardAction: (boardId, action, input = {}) => ipcRenderer.invoke("relay:sessionsBoardAction", String(boardId || ""), String(action || ""), input || {})',
   ]) {
     assert.ok(preload.includes(bridge), bridge);
   }
 });
 
-test("the renderer keeps Sessions on the developer row and polls only while it is on screen", () => {
-  assert.match(html, /<button class="tab gone" type="button" data-view="sessions">Sessions <span class="tab-badge amber gone" id="sessionsBadge">0<\/span><\/button>/);
+test("the renderer keeps Agents on the developer row and polls only while it is on screen", () => {
+  assert.match(html, /<button class="tab gone" type="button" data-view="sessions">Agents <span class="tab-badge amber gone" id="sessionsBadge">0<\/span><\/button>/);
   assert.match(html, /<script src="\.\/session-boards-view\.cjs"><\/script>/);
   assert.match(html, /\(view === "sessions" && payload\.features\?\.sessionBoards !== true\)/);
   assert.match(html, /if \(payload\.features\?\.sessionBoards !== true && activeView === "sessions"\) \{\s*activeView = "relays";/);
@@ -118,18 +144,26 @@ test("the view module escapes every server string", () => {
     overlaps: [{ memberId: evil, label: evil, state: evil, claim: evil, goals: [evil], claimedPaths: [evil], editingNow: [evil], sharedInterfaces: [evil] }] };
   const note = { noteId: evil, from: evil, to: evil, authority: evil, delivery: "urgent", forHuman: evil, message: evil, paths: [evil], state: evil, response: "agree",
     responseText: evil, flags: ["directive_not_in_forHuman"], receipt: { accepted: true, targetState: evil, wake: evil, escalated: true }, createdAt: evil };
-  const post = { postId: evil, boardId: evil, by: evil, nature: evil, stateChange: evil, overviewLine: evil, title: evil, forHuman: evil, forAgent: evil, proof: { commit: evil, pr: evil, url: evil }, createdAt: evil };
+  const post = { postId: evil, boardId: evil, by: evil, memberId: evil, threadId: evil, nature: evil, stateChange: evil, overviewLine: evil, title: evil, forHuman: evil, forAgent: evil, proof: { commit: evil, pr: evil, url: evil }, createdAt: evil };
   const overview = { dayStart: evil, now: { needsMe: [session], alerts: [note], working: [session], done: [session] },
     today: [{ endeavour: evil, boards: [{ boardId: evil, name: evil, achieved: [post], said: [post], latestLines: [{ memberId: evil, by: evil, overviewLine: evil, postId: evil, state: evil }] }] }],
     boards: [{ boardId: evil, name: evil, key: evil, endeavour: evil, live: 1, sessions: 1 }], trail: [note],
     unboarded: [{ aiSessionId: evil, provider: evil, placement: evil, title: evil, projectName: evil, repo: evil, branch: evil, state: evil, lastActiveAt: evil }] };
-  const detail = { board: { boardId: evil, name: evil, key: evil, kind: "repo", endeavour: evil }, sessions: [session, { ...session, state: "ended", endedReason: evil }],
-    threads: [{ threadId: evil, title: evil, summary: evil, status: evil, by: evil, updatedAt: evil }], posts: [post],
+  const people = [{ relayUserId: evil, name: evil, state: "active", you: false, termsPending: true }, { relayUserId: evil, name: evil, state: "invited", invitedBy: evil }];
+  const sources = [{ key: evil, kind: "repo", name: evil }, { key: evil, kind: "folder", name: evil }];
+  const invite = { boardId: evil, name: evil, kind: "repo", mandate: evil, sources, people, invitedBy: evil, invitedAt: evil, mergesWith: [{ boardId: evil, name: evil }] };
+  const detail = { board: { boardId: evil, name: evil, key: evil, kind: "repo", endeavour: evil, sources, mandate: evil, yourNote: evil, termsVersion: evil,
+    termsPending: true, termsChangedBy: evil, termsChangedAt: evil, shared: true, shareable: true, people }, sessions: [session, { ...session, state: "ended", endedReason: evil }],
+    threads: [{ threadId: evil, title: evil, summary: evil, status: evil, by: evil, updatedAt: evil }], posts: [post, { ...post, postId: "loose", threadId: undefined }],
     recentlyClosedIntents: [{ intentId: evil, goal: evil, paths: [evil], interfaces: [evil], state: "closed", closeReason: evil, by: evil, updatedAt: evil }], notes: [note] };
   const ctx = { now: Date.now(), replying: { memberId: evil, draft: evil }, wake: { [evil]: evil }, errors: { [`member:${evil}`]: evil }, staleError: evil, pending: new Set(), openDetails: new Set() };
   const markup = [
-    view.headerHtml(overview, ctx), view.railHtml(overview, evil), view.railHtml(overview, evil, { mode: "chips" }), view.overviewHtml(overview, ctx),
-    view.unboardedHtml(overview.unboarded, ctx), view.boardHtml(detail, ctx), view.boardHtml(detail, { ...ctx, editingBoard: true }), view.messageHtml(evil),
+    view.headerHtml(), view.railHtml(overview, evil), view.railHtml({ boards: [...overview.boards, ...overview.boards] }, evil, { mode: "chips" }),
+    view.boardHtml(detail, ctx), view.boardHtml(detail, { ...ctx, editingBoard: true }), view.boardHtml({ ...detail, threads: [], posts: [{ ...post, threadId: evil }] }, ctx),
+    view.boardHtml(detail, { ...ctx, session: evil }), view.boardHtml(detail, { ...ctx, session: "nobody" }), view.messageHtml(evil),
+    view.boardHtml(detail, { ...ctx, showAll: true, editing: "mandate", inviting: true, drafts: { mandate: evil, invite: evil }, notices: { invite: evil }, armed: `leave:${evil}` }),
+    view.boardHtml(detail, { ...ctx, editing: "note", drafts: { note: evil } }),
+    view.invitesHtml([invite, { ...invite, mergesWith: [] }], ctx), view.newBoardHtml({ ...ctx, createDraft: { name: evil, mandate: evil }, errors: { create: evil } }),
   ].join("\n");
   assert.doesNotMatch(markup, /<img/);
   assert.ok(markup.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
@@ -157,8 +191,35 @@ test("receipts, 'said' wording, proof and counts follow the website's rules", ()
   assert.deepEqual(view.overviewCounts({ now: { needsMe: [1], alerts: [1, 2], working: [1], done: [] }, boards: [1, 2] }), { needsMe: 3, working: 1, done: 0, boards: 2 });
 });
 
+test("people see significant posts by default; agents get every post", () => {
+  for (const post of [{ nature: "decision" }, { nature: "finding" }, { nature: "question" }, { nature: "event" }, { nature: "plan", stateChange: "done" }, { nature: "plan", stateChange: "blocked" }]) {
+    assert.equal(view.isSignificant(post), true, JSON.stringify(post));
+  }
+  for (const post of [{ nature: "plan" }, { nature: "opinion" }, { nature: "plan", stateChange: "started" }, { nature: "plan", stateChange: "milestone" }]) {
+    assert.equal(view.isSignificant(post), false, JSON.stringify(post));
+  }
+  const detail = { threads: [], posts: [
+    { postId: "a", seq: 3, threadId: "t", nature: "finding", title: "found", createdAt: "2026-12-07T10:00:00Z" },
+    { postId: "b", seq: 2, threadId: "t", nature: "plan", stateChange: "started", title: "start", createdAt: "2026-12-07T09:00:00Z" },
+    { postId: "c", seq: 1, nature: "opinion", title: "loose", createdAt: "2026-12-07T08:00:00Z" },
+  ] };
+  const significant = view.boardFeed(detail, { significantOnly: true });
+  assert.deepEqual(significant.map((item) => item.key), ["thread:t"]);
+  assert.deepEqual(significant[0].shown.map((post) => post.postId), ["a"]);
+  assert.equal(significant[0].posts.length, 2, "the thread still counts every post");
+  assert.deepEqual(view.boardFeed(detail).map((item) => item.key), ["thread:t", "post-card:c"]);
+});
+
+test("a board says what it covers, plainly", () => {
+  const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.equal(text(view.sourcesHtml({ kind: "repo", sources: [{ key: "repo:github.com/SendRelays/relay", kind: "repo", name: "relay" }], mandate: "" })), "Covers Repository SendRelays/relay");
+  assert.equal(text(view.sourcesHtml({ kind: "mandate", sources: [], mandate: "Product thinking, at length." })), "Covers Anything that matches its mandate");
+  assert.equal(text(view.sourcesHtml({ kind: "folder", key: "folder:scratch", name: "scratch" })), "Covers Folder scratch", "an older summary without sources still says what it covers");
+});
+
 test("observed facts and declared lines stay apart, and the empty state is two plain sentences", () => {
-  const card = view.sessionCardHtml({ memberId: "m", label: "S", provider: "codex", placement: "cloud", state: "working", branch: "main", overviewLine: "Doing the thing", lastActivityAt: "", intents: [] }, { now: Date.now() });
+  const session = { memberId: "m", label: "S", provider: "codex", placement: "cloud", state: "working", branch: "main", overviewLine: "Doing the thing", lastActivityAt: "", intents: [] };
+  const card = view.sessionDetailHtml({ board: { name: "relay" }, sessions: [session], posts: [] }, "m", { now: Date.now() });
   assert.match(card, /<p class="sx-observed" title="Observed by Relay"><span>⎇ main<\/span><\/p>/);
   assert.match(card, /<p class="sx-said">Doing the thing<\/p>/);
   assert.match(card, /Codex<span class="sx-sep">·<\/span>cloud/);

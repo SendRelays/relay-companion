@@ -188,23 +188,21 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
     // First-run onboarding, for every new account (2026-10-10).
     "relay_onboarding_current", "relay_onboarding_recent_work", "relay_onboarding_ideas", "relay_onboarding_wait_pick",
   ]);
-  // A developer on production gets the ordinary catalog plus Topics and
-  // session boards, the developer-account tier (2026-12-01); nothing else.
+  // A developer on production gets the ordinary catalog plus session boards,
+  // the developer-account tier (2026-12-01); Topics was retired 2026-12-07.
   const productionDeveloper = productFeatures({ env: {}, user: DEVELOPER });
   const accountTier = toolsForAccount(productionDeveloper).map((tool) => tool.name).filter((name) => !ordinary.includes(name));
   assert.deepEqual(accountTier.sort(), [
     "relay_board", "relay_board_post",
-    "relay_topic_context", "relay_topic_create", "relay_topic_edit", "relay_topic_fetch", "relay_topic_invite",
-    "relay_topic_member", "relay_topic_post", "relay_topic_threads", "relay_topics_list",
   ]);
   assert.ok(ordinary.every((name) => toolsForAccount(productionDeveloper).some((tool) => tool.name === name)));
   // The complete catalog requires the role and the dev channel together.
   const developer = productFeatures({ env: { RELAY_UPDATE_CHANNEL: "dev" }, user: DEVELOPER });
   // relay_board_post and relay_board joined the developer row on 2026-11-29.
   // relay_guide joined every row on 2026-11-30. The three relay_connector_*
-  // tools left every row on 2026-12-01.
-  assert.equal(toolsForAccount(developer).length, 51);
-  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 55);
+  // tools left every row on 2026-12-01. The nine Topic tools left on 2026-12-07.
+  assert.equal(toolsForAccount(developer).length, 42);
+  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 46);
   assert.ok(toolsForAccount({ ...developer, orgAdmin: true }).every((tool) => !tool.name.startsWith("relay_connector_")));
   assert.ok(!ordinary.includes("relay_board") && toolsForAccount(developer).some((tool) => tool.name === "relay_board"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_task_unclaim"));
@@ -246,8 +244,8 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
       assert.match(answer.content[0].text, new RegExp(`Unknown tool ${name}`));
     }
   }
-  // Topics ride the same developer row: refused before transport when off, and
-  // no shipped tool so much as names them.
+  // Topics was retired on 2026-12-07: refused before transport on every row,
+  // and no tool so much as names them.
   for (const [name, args] of [
     ["relay_topics_list", {}],
     ["relay_topic_fetch", { topicId: "tpc_1" }],
@@ -256,13 +254,12 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
     ["relay_topic_invite", { topicId: "tpc_1", recipient: { contactId: "con_1" } }],
     ["relay_topic_member", { topicId: "tpc_1", relayUserId: "usr_1", action: "remove" }],
   ]) {
-    await assert.rejects(handleCall(client, name, args, { features: shipped }), /unavailable in this Relay release/);
+    for (const features of [shipped, developer]) {
+      await assert.rejects(handleCall(client, name, args, { features }), /was retired/);
+    }
   }
-  for (const tool of toolsForAccount(shipped)) {
-    assert.doesNotMatch(JSON.stringify(tool), /relay_topic|Topics/, `${tool.name} must not mention Topics to a production agent`);
-  }
-  for (const name of ["relay_topics_list", "relay_topic_fetch", "relay_topic_context", "relay_topic_threads", "relay_topic_edit", "relay_topic_post", "relay_topic_create", "relay_topic_invite", "relay_topic_member"]) {
-    assert.ok(toolsForAccount(developer).some((tool) => tool.name === name), `${name} stays on dev`);
+  for (const tool of [...toolsForAccount(shipped), ...toolsForAccount(developer)]) {
+    assert.doesNotMatch(JSON.stringify(tool), /relay_topic/, `${tool.name} must not name a retired Topic tool`);
   }
   // No catalog, on any row, names the removed Todo feature, and a remembered
   // status read is refused before transport.
@@ -286,8 +283,11 @@ test("the first payload render follows the account-gated tabs", () => {
   assert.doesNotMatch(source, /features\?\.todo|data-view="tasks"/, "the Todo tab is removed");
   assert.match(source, /if \(activeView === "tasks" \|\| activeView === "requestDetail"\) \{\s+activeView = "relays";/,
     "a remembered retired view lands on the inbox");
-  // The only account-gated tab left is Topics.
-  assert.match(source, /view === "topics" && payload\.features\?\.topics !== true/);
+  // Topics is retired: no tab, and a remembered Topics view lands on the inbox.
+  // The only account-gated tab left is Agents.
+  assert.doesNotMatch(source, /data-view="topics"/);
+  assert.match(source, /if \(activeView === "topics"\) \{\s+activeView = "relays";/);
+  assert.match(source, /tab\.classList\.toggle\("gone", \(view === "sessions" && payload\.features\?\.sessionBoards !== true\)\);/);
 });
 
 test("customer builds keep person mentions while hiding agent mentions", () => {

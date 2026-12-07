@@ -32,7 +32,8 @@ test("right after a wake the slow parts wait a minute while task wakes carry on"
   });
   assert.equal(ran.wakes, 3);
   // Held for the first two cycles, run once the wake had settled.
-  assert.deepEqual([ran.sessions, ran.topics, ran.attachments], [1, 1, 1]);
+  // Topics was retired on 2026-12-07 and is never polled.
+  assert.deepEqual([ran.sessions, ran.topics, ran.attachments], [1, 0, 1]);
 });
 
 test("a part the machine slept through starts its stall clock again at the wake, and its failure is not recorded", async () => {

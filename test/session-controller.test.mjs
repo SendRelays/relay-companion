@@ -86,6 +86,7 @@ test("ordinary AI-to-AI sends retain the peer envelope", () => {
   }, { id:"source_peer", title:"Source", provider:"claude" }, { provider:"codex" });
   assert.match(prompt, /Relay conversation: rconv_peer/);
   assert.match(prompt, /Peer message/);
+  assert.match(prompt, /say this message came through Relay from your session "Source": name Relay/);
 });
 
 test("a remote action materializes the exact Relay instead of inventing a second prompt", async () => {

@@ -2933,9 +2933,6 @@ function buildPayload() {
       agentHosts: { last: lastHost, claude: claudeRunning, codex: codexRunning },
       onboardingVersion: COMPANION_ONBOARDING_VERSION,
       tutorialPrompt: require("./returning-tutorial-prompt.cjs")(`${webBase()}/llm_guide.md`),
-      // The rules every Topic has, shown under each mandate; generated from
-      // the shared guide so the pill and the agents read the same list.
-      topicStandingRules: require("../src/topic-standing-rules.cjs"),
       completedOnboardingVersion,
       onboardingRequired: currentAccount.paired && (networkOnboardingState.required || completedOnboardingVersion < COMPANION_ONBOARDING_VERSION),
       networkOnboarding: networkOnboardingState,
@@ -3097,7 +3094,16 @@ function userIsAway() {
 // If the machine locks or sleeps while a notification is still on screen, it was
 // probably never seen. Abort the in-flight show: the queue keeps the entries, and
 // the return pump replays them on unlock/resume instead of losing them for good.
-function requeueActiveAttention() {
+// A banner still waiting for the person to come back (heldAwaitingPresence) is
+// the exception when the window survives (lock, sleep, switched-out session):
+// it simply stays where it is, and the person finds it on their return. Its
+// idle baseline is dropped, because a wake resets the OS idle counter and
+// that drop is not anyone touching the keyboard.
+function requeueActiveAttention({ keepHeldBanner = false } = {}) {
+  if (keepHeldBanner && heldAwaitingPresence(currentShow)) {
+    currentShow.presenceIdleSample = null;
+    return;
+  }
   abortCurrentShow("presence-lost");
   deferredAttention = attention.pendingCount(attentionQueue) > 0;
 }
@@ -3176,34 +3182,96 @@ function abortCurrentShow(reason, { penalize = true } = {}) {
   writeOverlayPrefs();
 }
 
+// A banner stays on screen until the person is at the machine (Shane,
+// 2026-12-07): if a Relay arrives while the laptop sits untouched, the banner
+// waits for them instead of folding away unseen. Its dwell only starts once
+// mouse or keyboard input happens after it appeared — anywhere on the
+// machine, seen as a drop in the OS idle counter, or on the card itself (the
+// renderer starts the dwell on its own for that). Main tells the renderer
+// with relay:attentionPresent.
+function heldAwaitingPresence(show) {
+  return Boolean(show && show.holdUntilPresent && !show.presentAt);
+}
+
+// The harnesses drive presence through their own seams, not a real keyboard.
+function presenceAssumedForTests() {
+  return testAwayOverride === false || process.env.RELAY_OVERLAY_TEST_FORCE_ACTIVE === "1";
+}
+
+function signalShowPresence(show) {
+  if (!show || show.presentAt) return;
+  show.presentAt = Date.now();
+  if (win && !win.isDestroyed()) win.webContents.send("relay:attentionPresent", show.ids);
+}
+
 // Confirm requires evidence a human was there: either the renderer saw an
 // interaction on the card, or the global idle counter dropped below its
 // no-input extrapolation during the dwell (= real input somewhere while the
 // card was visible). A wake resets the idle counter, so the sampler alone —
 // not a single end-of-dwell reading — is what makes wake-to-black-screen
 // dwells fail closed and stay queued.
-function beginShowSampling(entryIds, digest, { sticky = false, dwellMs: showDwell = dwellMs() } = {}) {
+function beginShowSampling(entryIds, digest, { sticky = false, dwellMs: showDwell = dwellMs(), holdUntilPresent = false } = {}) {
   const idleAtStart = idleSecondsSafe();
   const startedAt = Date.now();
-  const show = { ids: entryIds, digest: Boolean(digest), startedAt, idleAtStart, inputSeen: false, sampler: null };
+  const show = {
+    ids: entryIds, digest: Boolean(digest), startedAt, idleAtStart, inputSeen: false, sampler: null,
+    holdUntilPresent: Boolean(holdUntilPresent && !sticky), presentAt: 0, presenceIdleSample: idleAtStart,
+  };
   // Sticky cards latch open indefinitely and only ever confirm via a renderer
   // interaction (interacted=true), which needs no idle evidence — so don't run
   // a 1Hz idle query for the whole time one sits on screen.
   if (sticky) return show;
   // Cap the sampler at a few dwells past the fold deadline: the renderer's
   // attentionDone lands within one dwell, and evidence gathered after ~30s
-  // could never belong to this card's visible interval anyway.
+  // could never belong to this card's visible interval anyway. A held banner
+  // samples for as long as it waits, and its cap counts from the person's return.
   const samplerCapMs = Math.max(showDwell * 4, 30000);
   show.sampler = setInterval(() => {
     const elapsed = (Date.now() - startedAt) / 1000;
     const expected = show.idleAtStart + elapsed;
-    if (idleSecondsSafe() < expected - 1) show.inputSeen = true;
-    if (Date.now() - startedAt > samplerCapMs && show.sampler) {
+    const idle = idleSecondsSafe();
+    if (idle < expected - 1) show.inputSeen = true;
+    if (heldAwaitingPresence(show)) {
+      // Sample to sample, like chat-read presence: a locked, sleeping or
+      // switched-out machine has no baseline, so the first reading after it
+      // comes back only re-establishes one.
+      if (systemSuspended || screenLocked || !loginSessionActive) {
+        show.presenceIdleSample = null;
+      } else if (observedFreshSystemInput(show.presenceIdleSample, idle)) {
+        signalShowPresence(show);
+      } else {
+        show.presenceIdleSample = idle;
+      }
+      return;
+    }
+    const capFrom = show.presentAt || startedAt;
+    if (Date.now() - capFrom > samplerCapMs && show.sampler) {
       clearInterval(show.sampler);
       show.sampler = null;
     }
   }, 1000);
   return show;
+}
+
+// A Relay that arrives while a banner is still waiting for the person joins
+// that banner (the collation law) instead of queueing behind it.
+function heldShowHasNewArrivals(now = Date.now()) {
+  if (!heldAwaitingPresence(currentShow)) return false;
+  const onStage = new Set(currentShow.ids);
+  for (const [id, entry] of attentionQueue.entries()) {
+    if (onStage.has(id)) continue;
+    if (entry.notBefore && now < entry.notBefore) continue;
+    return true;
+  }
+  return false;
+}
+
+function withdrawHeldShow() {
+  if (!currentShow) return;
+  if (currentShow.sampler) clearInterval(currentShow.sampler);
+  for (const id of currentShow.ids) attention.withdrawShow(attentionQueue, id);
+  currentShow = null;
+  activeAttentionIds = new Set();
 }
 
 // One card (or one digest) at a time. Every exit from the queue is either a
@@ -3212,7 +3280,12 @@ function beginShowSampling(entryIds, digest, { sticky = false, dwellMs: showDwel
 // the hot pump path never parses state.json a second time per tick.
 function pumpAttention(prebuiltPayload = null) {
   if (!win || win.isDestroyed() || !pillReady || !rendererListening) return false;
-  if (currentShow || attention.hasShowing(attentionQueue)) return false;
+  // A banner waiting for the person takes newer arrivals into itself, even
+  // while they are away: it is already on screen, so the away gate below does
+  // not apply to replacing it. The held show is only withdrawn right before
+  // its replacement goes out, so any early return below leaves it on stage.
+  const joiningHeldShow = !pillHidden && heldShowHasNewArrivals();
+  if (!joiningHeldShow && (currentShow || attention.hasShowing(attentionQueue))) return false;
   // "Keep Relay hidden" means no attention theatre at all. Return BEFORE
   // attention.beginShow so the queue's attempts/sticky/notBefore backoff is never
   // touched — the relays stay pending and present normally once the setting is off.
@@ -3222,7 +3295,7 @@ function pumpAttention(prebuiltPayload = null) {
     deferredAttention = false;
     return false;
   }
-  if (userIsAway()) {
+  if (!joiningHeldShow && userIsAway()) {
     deferredAttention = attention.pendingCount(attentionQueue) > 0;
     return false;
   }
@@ -3268,7 +3341,11 @@ function pumpAttention(prebuiltPayload = null) {
     if (entry.sticky === true) sticky = true;
   }
   if (!ids.length) { writeOverlayPrefs(); return false; }
+  // The arrival that would have joined the waiting banner was already read
+  // elsewhere: the banner stays exactly as it is, without a second chime.
+  if (joiningHeldShow && ids.every((id) => currentShow.ids.includes(id))) { writeOverlayPrefs(); return false; }
   const rows = ids.map((id) => unreadRows.get(id)).filter(Boolean);
+  if (joiningHeldShow) withdrawHeldShow();
   for (const id of ids) attention.beginShow(attentionQueue, id);
   burstShown += 1;
 
@@ -3291,7 +3368,7 @@ function pumpAttention(prebuiltPayload = null) {
   maybeShow({ force: true });
   activeAttentionIds = new Set(ids);
   const showDwell = showDwellMs(rows);
-  currentShow = beginShowSampling(ids, digestMode, { sticky, dwellMs: showDwell });
+  currentShow = beginShowSampling(ids, digestMode, { sticky, dwellMs: showDwell, holdUntilPresent: true });
   setThrottlingForShow(true);
   lastEngagedAt = Date.now(); // a live card warrants tight sent/host cadence briefly
   currentShow.sticky = sticky;
@@ -3307,7 +3384,9 @@ function pumpAttention(prebuiltPayload = null) {
     sticky,
     dwellMs: showDwell,
     remaining: attention.pendingCount(attentionQueue) - ids.length,
+    holdUntilPresent: currentShow.holdUntilPresent,
   });
+  if (currentShow.holdUntilPresent && presenceAssumedForTests()) signalShowPresence(currentShow);
   syncTray();
   return true;
 }
@@ -8916,7 +8995,7 @@ function installPowerAttentionLifecycle() {
     systemSuspended = true;
     syncViewTelemetryAway();
     interruptChatReadPresence();
-    requeueActiveAttention();
+    requeueActiveAttention({ keepHeldBanner: true });
   });
   powerMonitor.on("resume", () => {
     systemSuspended = false;
@@ -8928,7 +9007,7 @@ function installPowerAttentionLifecycle() {
     screenLocked = true;
     syncViewTelemetryAway();
     interruptChatReadPresence();
-    requeueActiveAttention();
+    requeueActiveAttention({ keepHeldBanner: true });
   });
   powerMonitor.on("unlock-screen", () => {
     screenLocked = false;
@@ -8940,7 +9019,7 @@ function installPowerAttentionLifecycle() {
     powerMonitor.on("user-did-resign-active", () => {
       loginSessionActive = false;
       interruptChatReadPresence();
-      requeueActiveAttention();
+      requeueActiveAttention({ keepHeldBanner: true });
     });
     powerMonitor.on("user-did-become-active", () => {
       loginSessionActive = true;
@@ -10305,81 +10384,6 @@ ipcMain.handle("relay:groupRemoveMember", (_e, id, contactId) => groupCall((c) =
 ipcMain.handle("relay:groupLeave", (_e, id) => groupCall((c) => c.leaveGroup(id)));
 ipcMain.handle("relay:contactsSearch", (_e, q) => groupCall((c) => c.searchContacts(String(q || ""))));
 
-// Topics (Topics tab): thin proxies over the API, gated like every other
-// developer surface. Membership and the versioned mandate are enforced by the
-// server; every mutation returns its view so the renderer never guesses.
-const topicCall = async (fn) => {
-  if (currentProductFeatures().topics !== true) {
-    return { ok: false, error: "Topics are available only to Relay developer accounts on dev." };
-  }
-  return groupCall(fn);
-};
-ipcMain.handle("relay:topicsList", () => topicCall(async (c) => (await c.topics()).topics || []));
-ipcMain.handle("relay:topicGet", (_e, id) => topicCall((c) => c.topic(id)));
-ipcMain.handle("relay:topicCreate", (_e, input) => topicCall((c) => c.createTopic({
-  name: String(input?.name || ""),
-  mandate: String(input?.mandate || ""),
-})));
-ipcMain.handle("relay:topicUpdate", (_e, id, input) => topicCall((c) => c.updateTopic(id, {
-  ...(input?.name !== undefined ? { name: String(input.name) } : {}),
-  ...(input?.mandate !== undefined ? { mandate: String(input.mandate) } : {}),
-})));
-ipcMain.handle("relay:topicArchive", (_e, id) => topicCall((c) => c.archiveTopic(id)));
-ipcMain.handle("relay:topicInvite", (_e, id, recipient) => topicCall((c) => c.inviteToTopic(id, recipient || {})));
-ipcMain.handle("relay:topicApprove", (_e, id, mandateVersion) => topicCall((c) => c.approveTopicMandate(id, Number(mandateVersion))));
-ipcMain.handle("relay:topicDecline", (_e, id) => topicCall((c) => c.declineTopicInvite(id)));
-ipcMain.handle("relay:topicLeave", (_e, id) => topicCall((c) => c.leaveTopic(id)));
-ipcMain.handle("relay:topicMembership", (_e, id, input) => topicCall((c) => c.updateTopicMembership(id, {
-  postConfirmation: input?.postConfirmation === "ask" ? "ask" : "auto",
-})));
-ipcMain.handle("relay:topicSeen", (_e, id) => topicCall((c) => c.markTopicSeen(id)));
-ipcMain.handle("relay:topicMemberRole", (_e, id, userId, role) => topicCall((c) => c.setTopicMemberRole(id, userId, role === "admin" ? "admin" : "member")));
-ipcMain.handle("relay:topicMemberRemove", (_e, id, userId) => topicCall((c) => c.removeTopicMember(id, userId)));
-ipcMain.handle("relay:topicThreads", (_e, id, input = {}) => topicCall(c => c.topicThreads(id, {
-  query: String(input.query || ""), cursor: String(input.cursor || ""), threadId: String(input.threadId || ""), limit: 30,
-})));
-ipcMain.handle("relay:topicMovePosts", (_e, id, threadId, input = {}) => topicCall(c => c.moveTopicPosts(id, threadId, {
-  postIds: Array.isArray(input.postIds) ? input.postIds.map(String) : [], targetThreadId: input.targetThreadId,
-  title: input.title, expectedVersion: input.expectedVersion,
-})));
-ipcMain.handle("relay:topicPosts", (_e, id, input) => topicCall((c) => c.topicPosts(id, {
-  ...(input?.cursor ? { cursor: String(input.cursor) } : {}),
-  ...(input?.since ? { since: String(input.since) } : {}),
-  ...(input?.threadId ? { threadId: String(input.threadId) } : {}),
-  ...(input?.updatesOnly === true ? { updatesOnly:true } : {}),
-  ...(Number.isInteger(input?.limit) ? { limit: input.limit } : {}),
-})));
-// A person's own post from the pill: the same text serves both lanes, so what
-// they typed is also the complete context another member's agent receives.
-ipcMain.handle("relay:topicPostCreate", (_e, id, input) => topicCall((c) => c.createTopicPost(id, {
-  nature: String(input?.nature || ""),
-  title: String(input?.title || ""),
-  forHuman: String(input?.forHuman || ""),
-  forAgent: String(input?.forAgent || input?.forHuman || ""),
-  ...(input?.threadId ? { threadId: String(input.threadId) } : {}),
-  ...(input?.inReplyToPostId ? { inReplyToPostId: String(input.inReplyToPostId) } : {}),
-  ...(input?.newThread === true ? { newThread: true } : {}),
-  importance: input?.importance === "detail" ? "detail" : "update",
-  idempotencyKey: String(input?.idempotencyKey || `pill-topic-post:${randomUUID()}`),
-})));
-ipcMain.handle("relay:topicPostDelete", (_e, id, postId) => topicCall((c) => c.deleteTopicPost(id, postId)));
-// A reply from the pill: the post's author gets a Relay that quotes the post
-// ("private"), and in "topic" mode the same words also go on the board as a
-// post answering the original. The Relay lands in the sender's room with the
-// author, so the sent cache refreshes once the server has it.
-ipcMain.handle("relay:topicPostReply", async (_e, id, postId, input) => {
-  const result = await topicCall((c) => c.replyToTopicPost(id, postId, {
-    mode: input?.mode === "topic" ? "topic" : "private",
-    forHuman: String(input?.forHuman || ""),
-    forAgent: String(input?.forAgent || input?.forHuman || ""),
-    ...(input?.nature ? { nature: String(input.nature) } : {}),
-    ...(input?.title ? { title: String(input.title) } : {}),
-    idempotencyKey: String(input?.idempotencyKey || `pill-topic-reply:${randomUUID()}`),
-  }));
-  if (result && result.ok && result.result && result.result.relay) refreshSent().catch(() => {});
-  return result;
-});
-
 // Sessions (Sessions tab): the person's own AI sessions on their boards
 // (docs/CLOUD_SESSION_RELAY_PLAN.md, section 11). Thin proxies over the API
 // behind the sessionBoards row. The four writes name this app relay-app in
@@ -10416,6 +10420,38 @@ ipcMain.handle("relay:sessionsPersonNote", (_e, input) => sessionBoardCall((c) =
   message: String(input?.message || ""),
   idempotencyKey: String(input?.idempotencyKey || `pill_session_note_${randomUUID()}`).slice(0, 200),
 })));
+// Shared boards (docs/AGENTS_BOARDS_DESIGN.md): a board defined by a mandate,
+// invitations, and the person's own acts on a board. Each write is the
+// person's, so the client names this app relay-app; only the fields each act
+// takes are passed on.
+ipcMain.handle("relay:sessionsBoardCreate", (_e, input) => sessionBoardCall((c) => c.createMandateBoard({
+  name: String(input?.name || "").trim().slice(0, 120),
+  mandate: String(input?.mandate || "").trim().slice(0, 4000),
+})));
+ipcMain.handle("relay:sessionsBoardInvites", () => sessionBoardCall((c) => c.boardInvites()));
+const sessionBoardActionPayload = (action, input) => {
+  switch (action) {
+    case "invites": {
+      const recipient = input?.recipient || {};
+      if (recipient.contactId) return { recipient: { contactId: String(recipient.contactId) } };
+      if (recipient.relayUserId) return { recipient: { relayUserId: String(recipient.relayUserId) } };
+      return { recipient: { email: String(recipient.email || "").trim().slice(0, 320) } };
+    }
+    case "answer":
+      return input?.accept === true ? { accept: true, history: input?.history === "fresh" ? "fresh" : "merge" } : { accept: false };
+    case "leave": return {};
+    case "mandate": return { mandate: String(input?.mandate ?? "").trim().slice(0, 4000) };
+    case "accept-terms": return { termsVersion: Number(input?.termsVersion) };
+    case "note": return { note: String(input?.note ?? "").trim().slice(0, 4000) };
+    case "sources": return { repo: String(input?.repo || "").trim().slice(0, 500) };
+    default: return null;
+  }
+};
+ipcMain.handle("relay:sessionsBoardAction", (_e, boardId, action, input) => {
+  const payload = sessionBoardActionPayload(String(action || ""), input || {});
+  if (!payload) return { ok: false, error: "That is not something the app can do to a board.", code: "unknown_action" };
+  return sessionBoardCall((c) => c.sessionBoardAction(String(boardId || ""), String(action), payload));
+});
 
 // Settings tab: account card + the sign-out / switch-account lifecycle.
 ipcMain.handle("relay:accountInfo", () => accountInfo());
@@ -11497,7 +11533,7 @@ if (!gotSingleInstanceLock) {
         pollHosts,
         setAway: (away) => {
           testAwayOverride = Boolean(away);
-          if (testAwayOverride) requeueActiveAttention();
+          if (testAwayOverride) requeueActiveAttention({ keepHeldBanner: true });
           else scheduleReturnReconciliation();
         },
         setSentCache: (items) => {

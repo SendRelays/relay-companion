@@ -966,13 +966,11 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
       checkInsAt = Date.now();
       void components.run("task-check-ins", () => checkInTick({ client: makeClient(), log, features: featureSnapshot }));
     }
-    if (!features.topics) components.disable("topics");
-    if (features.topics && settled && Date.now() - topicsPolledAt >= TOPICS_POLL_MS) {
-      topicsPolledAt = Date.now();
-      void components.run("topics", () => topicsPoll({ client: makeClient(), log }));
-    } else if (!features.topics && topicsPolledAt === 0) {
-      // A machine moved off the developer row keeps no topic list for the hook:
-      // a production session must never be shown a stale dev snapshot.
+    // Topics was retired on 2026-12-07 (folded into session boards): nothing
+    // polls it any more, and the snapshot an older build left is emptied once
+    // so no session is shown a stale topic list.
+    components.disable("topics");
+    if (topicsPolledAt === 0) {
       topicsPolledAt = Date.now();
       try { recordAgentTopicIndex(storeDir(), client?.token || "", { topics: [] }); } catch {}
     }

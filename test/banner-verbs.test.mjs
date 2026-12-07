@@ -156,7 +156,7 @@ test("a banner stays 20 s by default, a Task 30 s, and nothing about Tasks latch
   assert.match(show, /Math\.round\(base \* TASK_DWELL_FACTOR\)/);
   // The per-show dwell rides the newRelay meta and bounds the idle sampler.
   assert.match(main, /dwellMs: showDwell,\n    remaining:/);
-  assert.match(main, /beginShowSampling\(ids, digestMode, \{ sticky, dwellMs: showDwell \}\)/);
+  assert.match(main, /beginShowSampling\(ids, digestMode, \{ sticky, dwellMs: showDwell, holdUntilPresent: true \}\)/);
   assert.match(main, /const samplerCapMs = Math\.max\(showDwell \* 4, 30000\);/);
   // Sticky stays what it was: only repeatedly-missed relays latch; a Task does not.
   assert.doesNotMatch(show, /sticky/);

@@ -79,3 +79,17 @@ test("ordinary accounts discover both local save and URL-only tools", () => {
   assert.ok(tools.some(tool => tool.name === "relay_files_fetch"));
   assert.ok(tools.some(tool => tool.name === "relay_file_download"));
 });
+
+test("an expired file is reported as expired, and the rest still download", async t => {
+  const root = await directory(t);
+  const client = { fileDownload: async id => {
+    if (id !== "gone") return metadata(id);
+    throw Object.assign(new Error("This file has expired"), { status: 410, body: { error: "attachment_expired", message: "This file has expired" } });
+  } };
+  const result = await fetchAttachments(client, ["gone", "kept"], { root, fetchImpl: async () => new Response(body) });
+  assert.equal(result.downloaded, 1);
+  const expired = result.files.find(file => file.fileId === "gone");
+  assert.equal(expired.status, "failed");
+  assert.equal(expired.code, "attachment_expired");
+  assert.match(expired.message, /sender/);
+});

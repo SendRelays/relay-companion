@@ -48,7 +48,7 @@ function harness({ saved = {}, surfaces = "both", preference = null, features = 
     const hostKeyFor = app => app === "Codex" ? "codex" : "claude";
     ${section("  function esc(s)", "  function agentMentionSpans(")}
     const readerRow = () => null, relayById = () => null;
-    ${section("  function isTaskRow(r)", "  // ---- Topics")}
+    ${section("  function isTaskRow(r)", "  // ---- Agents")}
     const relaySubject = row => row.title || "Test";
     const relaySender = () => "Taylor";
     ${code}

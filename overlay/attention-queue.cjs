@@ -104,6 +104,17 @@ function beginShow(queue, id) {
   return entry;
 }
 
+// Take an entry back off stage as though its show never began: no attempt is
+// charged and no cool-off starts. Used when a banner still waiting for the
+// person to come back is replaced by one that carries newer arrivals too.
+function withdrawShow(queue, id) {
+  const entry = queue.get(String(id || ""));
+  if (!entry) return null;
+  if (entry.showing) entry.attempts = Math.max(0, entry.attempts - 1);
+  entry.showing = false;
+  return entry;
+}
+
 // The renderer confirmed a real, user-present dwell (or an interaction).
 // Returns true when the id was pending.
 function confirmSeen(queue, id) {
@@ -161,6 +172,7 @@ module.exports = {
   enqueueUnseen,
   nextToShow,
   beginShow,
+  withdrawShow,
   confirmSeen,
   abortShow,
   drop,

@@ -811,6 +811,14 @@ export class RelayClient {
     return this.#req("POST", "/v1/session-boards/end", payload, { clientName: "relay-local-mcp" });
   }
 
+  async boardSearch(payload) {
+    return this.#req("POST", "/v1/session-boards/search", payload, { clientName: "relay-local-mcp" });
+  }
+
+  async boardPostEdit(postId, payload) {
+    return this.#req("PATCH", `/v1/session-boards/posts/${encodeURIComponent(postId)}`, payload, { clientName: "relay-local-mcp" });
+  }
+
   async sessionNote(payload) {
     return this.#req("POST", "/v1/session-notes", payload, { clientName: "relay-local-mcp" });
   }
@@ -851,6 +859,23 @@ export class RelayClient {
 
   async personSessionNote(payload) {
     return this.#req("POST", "/v1/session-notes/person", payload, { clientName: "relay-app" });
+  }
+
+  // Agents: sharing a board and setting its terms are the person's acts too.
+  async createMandateBoard(payload) {
+    return this.#req("POST", "/v1/session-boards", payload, { clientName: "relay-app" });
+  }
+
+  async boardInvites() {
+    return this.#req("GET", "/v1/session-boards/invites");
+  }
+
+  /** action: invites | answer | leave | mandate | accept-terms | note | sources */
+  async sessionBoardAction(boardId, action, payload = {}) {
+    const methods = { invites: "POST", answer: "POST", leave: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST" };
+    const method = methods[action];
+    if (!method) throw new Error(`Unknown board action ${action}`);
+    return this.#req(method, `/v1/session-boards/${encodeURIComponent(boardId)}/${action}`, payload, { clientName: "relay-app" });
   }
 
   async updateTopicPost(topicId, postId, payload, provenance = {}) {
@@ -1051,10 +1076,14 @@ export class RelayClient {
   // the packet refresh only serves recipients, and an attachment's durable
   // openUrl is the web app's route, which wants a browser session, not a
   // device token.
-  attachmentDownloadUrl(relayId, attachmentId) {
+  // purpose "preview": a copy the app keeps or draws for itself, which does
+  // not count as the reader downloading the file (it leaves the expiry clock
+  // showing). Anything the person or their agent asked for omits it.
+  attachmentDownloadUrl(relayId, attachmentId, { purpose } = {}) {
+    const query = purpose === "preview" ? "?purpose=preview" : "";
     return this.#req(
       "GET",
-      `/v1/relays/${encodeURIComponent(relayId)}/attachments/${encodeURIComponent(attachmentId)}/download-url`,
+      `/v1/relays/${encodeURIComponent(relayId)}/attachments/${encodeURIComponent(attachmentId)}/download-url${query}`,
     );
   }
 

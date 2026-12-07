@@ -225,7 +225,7 @@ test("automatic chat reads require recent system-wide activity without requiring
   assert.match(main, /CHAT_READ_IDLE_THRESHOLD_SECONDS/);
   assert.match(main, /ipcMain\.handle\("relay:ackMany"[\s\S]*chatReadPresenceIsAvailable\(win\)/);
   assert.match(main, /ipcMain\.handle\("relay:canonicalChatRead"[\s\S]*chatReadPresenceIsAvailable\(win\)/);
-  assert.match(main, /interruptChatReadPresence\(\);[\s\S]*requeueActiveAttention\(\)/,
+  assert.match(main, /interruptChatReadPresence\(\);[\s\S]*requeueActiveAttention\(\{ keepHeldBanner: true \}\)/,
     "sleep and lock invalidate read presence alongside notification presence");
   const readPresence = main.slice(main.indexOf("function chatReadPresenceIsAvailable("), main.indexOf("function chatReadPresenceIsAvailable(") + 1000);
   assert.doesNotMatch(readPresence, /isFocused/,

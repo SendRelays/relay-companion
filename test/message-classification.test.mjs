@@ -23,14 +23,12 @@ test("ordinary accounts can classify a Relay without acquiring Topic or Task cap
   assert.equal(body.forHuman, "Here is the plan. What would you change?");
 });
 
-test("Topic posting transports every nature and ask unchanged", async () => {
-  let body;
-  await handleCall({ async createTopicPost(id, value) { body = value; return { post: { id, ...value } }; } }, "relay_topic_post", {
-    topicId: "tpc_labels", nature: ["event", "finding"], asks: ["action"], title: "Please verify the release",
-    forAgent: "The release happened. The cause is our finding. Please test it.", idempotencyKey: "labels-topic-post",
-  });
-  assert.deepEqual(body.nature, ["event", "finding"]);
-  assert.deepEqual(body.asks, ["action"]);
+test("Topic posting was retired: the tool is refused before any client call", async () => {
+  let calls = 0;
+  await assert.rejects(handleCall({ async createTopicPost() { calls++; } }, "relay_topic_post", {
+    topicId: "tpc_labels", nature: ["event"], title: "Please verify the release", forAgent: "Context.", idempotencyKey: "labels-topic-post",
+  }), /was retired/);
+  assert.equal(calls, 0);
 });
 
 test("invalid labels fail before any client call rather than being silently dropped", async () => {

@@ -30,7 +30,8 @@ test("real receiver loop survives optional synchronous and asynchronous failures
   assert.equal(wakes, 4); assert.equal(sessions, 4);
   assert.equal(health.snapshot().sequence, 4); assert.equal(health.ready(), true);
   assert.equal(health.snapshot().components["agent-sessions"], "failed");
-  assert.equal(health.snapshot().components.topics, "failed");
+  // Topics was retired on 2026-12-07: the component is switched off, never polled.
+  assert.equal(health.snapshot().components.topics, "disabled");
 });
 
 test("a stuck optional component never overlaps and reports degraded health, then recovers", async () => {

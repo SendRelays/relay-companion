@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("relay", {
   // streams from main -> renderer
   onInbox: (cb) => ipcRenderer.on("inbox", (_e, payload) => cb(payload)),
   onNewRelay: (cb) => ipcRenderer.on("newRelay", (_e, relay, opts) => cb(relay, opts || {})),
+  // The person is at the machine again: a banner waiting for them may start its dwell.
+  onAttentionPresent: (cb) => ipcRenderer.on("relay:attentionPresent", (_e, ids) => cb(Array.isArray(ids) ? ids : [])),
   onOpenDone: (cb) => ipcRenderer.on("openDone", (_e, id) => cb(id)),
   onChooseSession: (cb) => ipcRenderer.on("chooseSession", (_e, id, selection) => cb(id, selection || {})),
   // The open failed (CLI error / helper wouldn't spawn). The row stays unread, so
@@ -55,27 +57,6 @@ contextBridge.exposeInMainWorld("relay", {
   taskReject: (id, note) => ipcRenderer.invoke("relay:taskReject", String(id || ""), String(note || "")),
   taskCancel: (id, note) => ipcRenderer.invoke("relay:taskCancel", String(id || ""), String(note || "")),
   taskDone: (id, note) => ipcRenderer.invoke("relay:taskDone", String(id || ""), String(note || "")),
-  // Topics: invite-only boards under a mandate. Every mutation returns the
-  // server's view; the renderer never guesses at membership or mandate state.
-  topicsList: () => ipcRenderer.invoke("relay:topicsList"),
-  topicGet: (id) => ipcRenderer.invoke("relay:topicGet", String(id || "")),
-  topicCreate: (input = {}) => ipcRenderer.invoke("relay:topicCreate", input || {}),
-  topicUpdate: (id, input = {}) => ipcRenderer.invoke("relay:topicUpdate", String(id || ""), input || {}),
-  topicArchive: (id) => ipcRenderer.invoke("relay:topicArchive", String(id || "")),
-  topicInvite: (id, recipient = {}) => ipcRenderer.invoke("relay:topicInvite", String(id || ""), recipient || {}),
-  topicApprove: (id, mandateVersion) => ipcRenderer.invoke("relay:topicApprove", String(id || ""), Number(mandateVersion)),
-  topicDecline: (id) => ipcRenderer.invoke("relay:topicDecline", String(id || "")),
-  topicLeave: (id) => ipcRenderer.invoke("relay:topicLeave", String(id || "")),
-  topicMembership: (id, input = {}) => ipcRenderer.invoke("relay:topicMembership", String(id || ""), input || {}),
-  topicSeen: (id) => ipcRenderer.invoke("relay:topicSeen", String(id || "")),
-  topicMemberRole: (id, userId, role) => ipcRenderer.invoke("relay:topicMemberRole", String(id || ""), String(userId || ""), String(role || "")),
-  topicMemberRemove: (id, userId) => ipcRenderer.invoke("relay:topicMemberRemove", String(id || ""), String(userId || "")),
-  topicThreads: (id, input = {}) => ipcRenderer.invoke("relay:topicThreads", String(id || ""), input),
-  topicMovePosts: (id, threadId, input) => ipcRenderer.invoke("relay:topicMovePosts", String(id || ""), String(threadId || ""), input),
-  topicPosts: (id, input = {}) => ipcRenderer.invoke("relay:topicPosts", String(id || ""), input || {}),
-  topicPostCreate: (id, input = {}) => ipcRenderer.invoke("relay:topicPostCreate", String(id || ""), input || {}),
-  topicPostReply: (id, postId, input = {}) => ipcRenderer.invoke("relay:topicPostReply", String(id || ""), String(postId || ""), input || {}),
-  topicPostDelete: (id, postId) => ipcRenderer.invoke("relay:topicPostDelete", String(id || ""), String(postId || "")),
   // Sessions: the person's own AI sessions on their boards. Reads poll while
   // the tab is open; the four writes are the person's own acts.
   sessionsOverview: (timeZone) => ipcRenderer.invoke("relay:sessionsOverview", String(timeZone || "")),
@@ -84,6 +65,12 @@ contextBridge.exposeInMainWorld("relay", {
   sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || "")),
   sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {}),
   sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {}),
+  // Shared boards: a new board defined by a mandate, invitations, and the
+  // person's acts on a board (invites, answer, leave, mandate, accept-terms,
+  // note, sources).
+  sessionsBoardCreate: (input = {}) => ipcRenderer.invoke("relay:sessionsBoardCreate", input || {}),
+  sessionsBoardInvites: () => ipcRenderer.invoke("relay:sessionsBoardInvites"),
+  sessionsBoardAction: (boardId, action, input = {}) => ipcRenderer.invoke("relay:sessionsBoardAction", String(boardId || ""), String(action || ""), input || {}),
   requestReviewSafety: (id) => ipcRenderer.invoke("relay:requestReviewSafety", String(id || "")),
   requestCompletionSend: (id) => ipcRenderer.invoke("relay:requestCompletionSend", String(id || "")),
   // The hand-off: Send/Start opens a real session in the desktop app and

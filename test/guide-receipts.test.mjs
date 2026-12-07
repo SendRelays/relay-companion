@@ -42,7 +42,7 @@ test("relay_guide leads the catalogue and offers developer parts only where Topi
   const developer = toolsForAccount({ requests: true });
   const ordinary = toolsForAccount({ requests: true, topics: false, sessionBoards: false });
   assert.equal(developer[0].name, "relay_guide");
-  assert.deepEqual(developer[0].inputSchema.properties.topics.items.enum, ["relay", "writing", "reading", "milestones", "topics", "boards", "local"]);
+  assert.deepEqual(developer[0].inputSchema.properties.topics.items.enum, ["relay", "writing", "reading", "milestones", "boards", "local"]);
   assert.deepEqual(ordinary[0].inputSchema.properties.topics.items.enum, ["relay", "writing", "reading", "milestones", "local"]);
   assert.doesNotMatch(JSON.stringify(ordinary[0]), /board|topic post/i);
 });

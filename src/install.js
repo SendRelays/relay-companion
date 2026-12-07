@@ -1496,11 +1496,19 @@ export function removeClaudeCodeMcpConfig(configPath = claudeCodeConfigPath()) {
 // so chats created before a companion upgrade can still finish cleanly.
 const RELAY_CLAUDE_TOPIC_POLICY_TOOLS = [
   ...[...READ_ONLY_RELAY_TOOL_NAMES].map((name) => `mcp__relay__${name}`),
-  // The API enforces a one-time account grant before either Topic write.
-  "mcp__relay__relay_topic_post",
-  "mcp__relay__relay_topic_edit",
   // Shows first-run ideas in this computer's Relay app; it sends nothing.
   "mcp__relay__relay_onboarding_ideas",
+];
+
+// Topics was retired on 2026-12-07. Earlier releases allowed these, so
+// uninstall still takes the rules out; new installs no longer add them.
+const RELAY_CLAUDE_RETIRED_TOPIC_TOOLS = [
+  "mcp__relay__relay_topics_list",
+  "mcp__relay__relay_topic_context",
+  "mcp__relay__relay_topic_threads",
+  "mcp__relay__relay_topic_fetch",
+  "mcp__relay__relay_topic_post",
+  "mcp__relay__relay_topic_edit",
 ];
 
 const RELAY_CLAUDE_ALLOWED_TOOLS = [
@@ -1511,6 +1519,7 @@ const RELAY_CLAUDE_ALLOWED_TOOLS = [
   // Retired with the connector gateway; earlier releases allowed it, so
   // uninstall still takes the rule out.
   "mcp__relay__relay_connector_list_tools",
+  ...RELAY_CLAUDE_RETIRED_TOPIC_TOOLS,
   ...RELAY_CLAUDE_TOPIC_POLICY_TOOLS,
 ];
 
@@ -2077,7 +2086,10 @@ export function codexRelayMcpTomlSection(
 
 // relay_onboarding_ideas only shows first-run ideas in this computer's Relay
 // app; a host prompt before it would interrupt the person's first minute.
-const RELAY_CODEX_TOPIC_TOOL_POLICY = ["relay_topic_post", "relay_topic_edit", "relay_onboarding_ideas"];
+const RELAY_CODEX_TOPIC_TOOL_POLICY = ["relay_onboarding_ideas"];
+// Topics was retired on 2026-12-07: earlier releases approved these, so
+// uninstall still takes their tables out.
+const RELAY_CODEX_RETIRED_TOOL_POLICY = ["relay_topic_post", "relay_topic_edit"];
 
 function withCodexTopicToolPolicy(config) {
   let next = config;
@@ -2250,7 +2262,7 @@ export function removeCodexMcpConfig(configPath = codexConfigPath()) {
   if (!fs.existsSync(configPath)) return { ok: true, configPath };
   try {
     let withoutRelayServer = fs.readFileSync(configPath, "utf8");
-    for (const name of RELAY_CODEX_TOPIC_TOOL_POLICY)
+    for (const name of [...RELAY_CODEX_TOPIC_TOOL_POLICY, ...RELAY_CODEX_RETIRED_TOOL_POLICY])
       withoutRelayServer = removeTomlTable(withoutRelayServer, `mcp_servers.relay.tools.${name}`);
     withoutRelayServer = removeTomlTable(withoutRelayServer, "mcp_servers.relay");
     writeTextAtomic(

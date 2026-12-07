@@ -392,7 +392,7 @@ test("the room renders the card and the event bubble in place of the claim slot 
 
 test("item filters distinguish agent documents from chat texts on both Sent and Received", () => {
   const source = between(inbox, "function relaysFilterKeeps(row)", "// HOVER WITH INTENT");
-  const taskSource = between(inbox, "function isTaskRow(r)", "// ---- Topics ----");
+  const taskSource = between(inbox, "function isTaskRow(r)", "// ---- Agents ----");
   const keeps = (filter, row) => Function("relaysFilter", "row", `${taskSource}\n${source}\nreturn relaysFilterKeeps(row);`)(filter, row);
   const texts = [
     { kind:"message", forHuman:"cool", forAgent:"" },

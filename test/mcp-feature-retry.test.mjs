@@ -119,14 +119,14 @@ test("a session whose first profile check failed gains developer tools when the 
 
   const before = (await host.listTools()).tools.map((tool) => tool.name);
   assert.ok(before.includes("relay_send"), "ordinary tools are there from the start");
-  assert.ok(!before.includes("relay_topic_post"), "developer tools wait for a heard profile");
+  assert.ok(!before.includes("relay_board_post"), "developer tools wait for a heard profile");
 
   for (let i = 0; i < 100 && !changed; i++) await delay(10);
   assert.equal(changed, 1, "the host is told its tool list changed");
   const after = (await host.listTools()).tools.map((tool) => tool.name);
-  assert.ok(after.includes("relay_topic_post"), "the session now offers Topics");
+  assert.ok(after.includes("relay_board_post"), "the session now offers session boards");
   assert.ok(after.includes("relay_send"));
-  assert.equal(session.features.topics, true);
+  assert.equal(session.features.sessionBoards, true);
 });
 
 test("a session whose first check was heard does not keep asking", async (t) => {
@@ -147,5 +147,5 @@ test("a session whose first check was heard does not keep asking", async (t) => 
   t.after(async () => { await session.close(); });
   await delay(60);
   assert.equal(profileCalls, 1);
-  assert.equal(session.features.topics, true);
+  assert.equal(session.features.sessionBoards, true);
 });

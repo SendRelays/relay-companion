@@ -16,8 +16,7 @@ const skillGuide = (await readFile(new URL("../skill/relay/SKILL.md", import.met
 const devSkillGuide = (await readFile(new URL("../skill/variants/SKILL.dev.md", import.meta.url), "utf8")) + "\n" + skillReferences;
 const SEND_GATE = "Only send a Relay to a person or channel when the user asks.";
 
-const EXPECTED_TOOLS = [
-  "relay_topic_context", "relay_topic_threads", "relay_topic_edit",
+const EXPECTED_TOOLS = [ "relay_topic_threads", "relay_topic_edit",
   "relay_board_post", "relay_board",
   "relay_ai_sessions",
   "relay_ai_session",
@@ -25,12 +24,6 @@ const EXPECTED_TOOLS = [
   "relay_task_start",
   "relay_task_complete",
   "relay_task_unclaim",
-  "relay_topics_list",
-  "relay_topic_fetch",
-  "relay_topic_post",
-  "relay_topic_create",
-  "relay_topic_invite",
-  "relay_topic_member",
   "relay_agent_complete",
   "relay_send",
   "relay_forward",
@@ -69,7 +62,7 @@ const EXPECTED_TOOLS = [
 ];
 
 test("the complete MCP catalog has unique, internally valid model contracts", () => {
-  assert.deepEqual([...byName.keys()], EXPECTED_TOOLS);
+  assert.deepEqual([...byName.keys()], EXPECTED_TOOLS.filter((name) => !name.startsWith("relay_topic")));
   assert.equal(byName.size, TOOLS.length, "tool names are unique");
   for (const tool of TOOLS) {
     assert.match(tool.name, /^relay_/, `${tool.name} has a stable Relay tool name`);
@@ -145,11 +138,9 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   assert.match(skillGuide, /within 120 words by default/);
   assert.match(skillGuide, /a review, not a limit/);
   assert.match(skillGuide, /accepted as-is/);
-  // Standing approval must be visible before a deferred posting tool is opened.
-  for (const guidance of [RELAY_MCP_INSTRUCTIONS, SESSION_CHECKIN_AUDIT, byName.get("relay_topic_post").description, devSkillGuide]) {
-    assert.match(guidance, /Post qualifying work to joined Topics and tell the person/);
-    assert.match(guidance, /On topic_first_post_approval_required, show the draft and ask once/);
-  }
+  // Topics was retired (2026-12-07): no always-on text or tool names it.
+  assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /Topic/);
+  assert.equal(byName.has("relay_topic_post"), false);
   assert.doesNotMatch(REQUESTS_DISABLED_INSTRUCTIONS, /Topic|auto-post/);
   assert.match(RELAY_MCP_INSTRUCTIONS, /Task Runs finish automatically/i);
   assert.match(RELAY_MCP_INSTRUCTIONS, /authorized Task work \(research too\): relay_task_start first, relay_task_complete last/i);
@@ -173,7 +164,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   }
   assert.match(
     source,
-    /const startupInstructions = features\.topics === false[\s\S]{0,120}?startupInstructionsFor\(features\)[\s\S]{0,120}?instructionsWithTopics\(startupInstructionsFor\(features\)[\s\S]{0,1400}?instructions: startupInstructions,[\s\S]{0,1400}?server\._instructions = instructionsForClient\(startupInstructions, request\?\.params\?\.clientInfo, features\)/,
+    /const startupInstructions = startupInstructionsFor\(features\);[\s\S]{0,1400}?instructions: startupInstructions,[\s\S]{0,1400}?server\._instructions = instructionsForClient\(startupInstructions, request\?\.params\?\.clientInfo, features\)/,
     "the MCP initialize response carries guidance for the active product surface",
   );
   // Tasks and Topics are separate switches: the production row (Tasks on,

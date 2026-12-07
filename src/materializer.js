@@ -738,6 +738,11 @@ async function materializeAttachmentFilesNow(row, { log = () => {}, refreshUrls 
   const materialized = await mapWithConcurrency(attachments, ATTACHMENT_DOWNLOAD_CONCURRENCY, async (attachment, index) => {
     if (!attachment || typeof attachment !== "object") return null;
     const name = String(attachment.name || attachment.filename || `attachment-${index + 1}`).trim() || `attachment-${index + 1}`;
+    // An expired file has no bytes left on Relay; a copy saved earlier stays.
+    if (attachmentExpired(attachment)) {
+      const kept = await existingAttachmentCopy({ attachment, dir, name, index });
+      return { ...attachment, name, filename: name, ...(kept ? { localPath: kept } : {}) };
+    }
     // Staged sent items copy each attachment's openUrl into attachmentUrls, so
     // a "signed" entry may really be the durable web route. Sort that out here,
     // at the one place that fetches, rather than at every producer.
@@ -911,7 +916,9 @@ async function defaultMintAttachmentUrl(relayId, attachmentId) {
   // knows legacy relay ids.
   if (!id || !att || id.startsWith("erelay_") || id.startsWith("egmsg_")) return "";
   const { RelayClient } = await import("./client.js");
-  const response = await new RelayClient().attachmentDownloadUrl(id, att);
+  // Companion caches received files on its own; that is not the person
+  // downloading them, so it does not clear their expiry clock.
+  const response = await new RelayClient().attachmentDownloadUrl(id, att, { purpose: "preview" });
   return String(response?.url || "").trim();
 }
 
@@ -923,6 +930,21 @@ async function defaultRefreshAttachmentUrls(row) {
   const response = await client.fetchRelayPackets([id]);
   const entry = response?.packets?.[id];
   return entry && entry.attachmentUrls && typeof entry.attachmentUrls === "object" ? entry.attachmentUrls : null;
+}
+
+/** True once Relay has deleted the file's bytes, or its expiry has passed. */
+function attachmentExpired(attachment) {
+  if (attachment?.expiredAt) return true;
+  const expiresAt = Date.parse(String(attachment?.expiresAt || ""));
+  return Number.isFinite(expiresAt) && expiresAt <= Date.now();
+}
+
+/** A copy saved before the file expired, without fetching anything. */
+async function existingAttachmentCopy({ attachment, dir, name, index }) {
+  const existing = String(attachment.localPath || "").trim();
+  if (existing && fs.existsSync(existing) && sizeMatches(existing, attachment.bytes)) return existing;
+  const filePath = path.join(dir, attachmentFileName(attachment, name, index));
+  return fs.existsSync(filePath) && sizeMatches(filePath, attachment.bytes) ? filePath : "";
 }
 
 async function ensureAttachmentLocalCopy({ attachment, url, dir, name, index, log }) {

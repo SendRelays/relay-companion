@@ -141,7 +141,7 @@ test("one arrival sound, gated once: never for your own taps, never a macOS aler
 });
 
 test("a hidden pill presents nothing: pumpAttention returns before it can touch the queue", () => {
-  const pump = between(main, "function pumpAttention(", "if (userIsAway())");
+  const pump = between(main, "function pumpAttention(", "if (!joiningHeldShow && userIsAway())");
   assert.match(pump, /if \(pillHidden\) \{/);
   assert.match(pump, /deferredAttention = false;/, "or the 1s return-edge poll spawns a process list every tick");
   // Returning before beginShow is what keeps attempts/sticky/notBefore clean, so

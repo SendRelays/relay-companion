@@ -7,6 +7,7 @@ import {
   enqueueUnseen,
   nextToShow,
   beginShow,
+  withdrawShow,
   confirmSeen,
   abortShow,
   drop,
@@ -91,4 +92,18 @@ test("legacy/garbage prefs shapes load safely", () => {
       assert.equal(entry.showing, false);
     }
   }
+});
+
+test("withdrawShow takes a held banner back without charging an attempt or a cool-off", () => {
+  const q = loadQueue({});
+  enqueueUnseen(q, ["held"], { now: 1 });
+  beginShow(q, "held");
+  withdrawShow(q, "held");
+  const entry = q.get("held");
+  assert.equal(entry.showing, false);
+  assert.equal(entry.attempts, 0);
+  assert.ok(!entry.notBefore, "no cool-off: it re-presents at once with the newer arrival");
+  assert.equal(withdrawShow(q, "gone"), null);
+  withdrawShow(q, "held");
+  assert.equal(entry.attempts, 0, "withdrawing twice never goes below zero");
 });

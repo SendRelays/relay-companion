@@ -3083,6 +3083,15 @@
   .sx-person { padding:0 6px; border-radius:var(--r-pill); background:var(--accent-soft); color:var(--accent); font-size:10.5px; font-weight:600; white-space:nowrap; }
   .sx-invite-form { display:flex; flex-direction:column; gap:6px; }
   .sx-invite-form .cv-input { width:100%; box-sizing:border-box; }
+  /* The invite picker: every contact with a checkbox, several at once. */
+  .sx-pick-list { display:flex; flex-direction:column; max-height:260px; overflow-y:auto; border:1px solid var(--hair); border-radius:var(--r-2); }
+  .sx-pick-row { display:flex; align-items:baseline; gap:8px; padding:7px 10px; border-bottom:1px solid var(--hair); font-size:12.5px; color:var(--ink); cursor:pointer; }
+  .sx-pick-row:last-child { border-bottom:0; }
+  .sx-pick-row:hover { background:var(--wash); }
+  .sx-pick-row.off { cursor:default; color:var(--muted-2); }
+  .sx-pick-row.off:hover { background:transparent; }
+  .sx-pick-row input { margin:0; align-self:center; accent-color:var(--accent); }
+  .sx-pick-name { font-weight:500; }
   .sx-suggestions { display:flex; flex-direction:column; gap:2px; }
   .sx-suggestions:empty { display:none; }
   .sx-suggestion { appearance:none; padding:5px 8px; border:1px solid var(--hair); border-radius:var(--r-2); background:var(--bg); color:var(--ink); font-size:12px; text-align:left; cursor:pointer; }
@@ -10298,7 +10307,7 @@
     const s = sessionsState;
     return { now:Date.now(), fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "", replying:s.replying, wake:s.wake, errors:s.errors,
       armed:s.armed, pending:s.pending, editingBoard:s.editingBoard, boardDraft:s.boardDraft, openDetails:s.openDetails, session:s.session,
-      showAll:s.showAll.has(s.selected), editing:s.editing, inviting:s.inviting, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft };
+      showAll:s.showAll.has(s.selected), editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
   // session in the cloud has no Relay app: it reaches Relay only through the
@@ -10653,41 +10662,46 @@
       return;
     }
     if (hit("data-sx-invite")) {
-      Object.assign(sessionsState, { inviting:true, armed:null });
-      sessionsState.drafts.invite = "";
+      Object.assign(sessionsState, { inviting:true, armed:null, inviteFilter:"", invitePicked:new Map(), inviteContacts:null });
       delete sessionsState.errors.invite;
       delete sessionsState.notices.invite;
       renderSessions({ force:true });
       sessionsBodyEl.querySelector("[data-sx-invite-input]")?.focus();
+      let contacts = [];
+      try { contacts = (await window.relay.contacts()) || []; } catch {}
+      if (!sessionsState.inviting) return;
+      sessionsState.inviteContacts = Array.isArray(contacts) ? contacts : [];
+      sessionsInvitePaint();
       return;
     }
-    if (hit("data-sx-invite-cancel")) { sessionsState.inviting = false; renderSessions({ force:true }); return; }
-    if ((el = hit("data-sx-invite-pick")) || hit("data-sx-invite-send")) {
+    if (hit("data-sx-invite-cancel")) { Object.assign(sessionsState, { inviting:false, invitePicked:new Map(), inviteFilter:"" }); renderSessions({ force:true }); return; }
+    if (hit("data-sx-invite-send")) {
       const board = sessionsState.board?.board;
-      if (!board) return;
-      let recipient;
-      let who;
-      if (el && el.hasAttribute("data-sx-invite-pick")) {
-        recipient = { contactId:el.getAttribute("data-sx-invite-pick") };
-        who = el.getAttribute("data-sx-invite-label") || "";
-      } else {
-        const typed = String(sessionsBodyEl.querySelector("[data-sx-invite-input]")?.value || "").trim();
-        sessionsState.drafts.invite = typed;
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) {
-          sessionsState.errors.invite = "Pick a contact from the list, or type their email address.";
-          renderSessions({ force:true });
-          return;
-        }
-        recipient = { email:typed };
-        who = typed;
+      const picked = [...(sessionsState.invitePicked || new Map())];
+      if (!board || !picked.length || sessionsState.pending.has("invite")) return;
+      sessionsState.pending.add("invite");
+      delete sessionsState.errors.invite;
+      sessionsInvitePaint();
+      // One invitation each, in turn; whoever fails stays picked to try again.
+      const invited = [];
+      const failed = [];
+      for (const [key, entry] of picked) {
+        const recipient = key.startsWith("e:") ? { email:key.slice(2) } : { contactId:key.slice(2) };
+        const { result, error } = await sessionsCall(window.relay.sessionsBoardAction, board.boardId, "invites", { recipient });
+        if (error) failed.push({ key, entry, error });
+        else { invited.push(result?.invited?.name || entry.label); sessionsState.invitePicked.delete(key); }
       }
-      const result = await sessionsWrite("invite", window.relay.sessionsBoardAction, board.boardId, "invites", { recipient });
-      if (!result) return;
-      Object.assign(sessionsState, { inviting:false });
-      sessionsState.drafts.invite = "";
-      sessionsState.notices.invite = `Invited ${result.invited?.name || who}. They join when they accept.`;
-      await loadSessionBoard();
-      loadSessions();
+      sessionsState.pending.delete("invite");
+      const names = (items) => items.length <= 2 ? items.join(" and ") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+      if (invited.length) sessionsState.notices.invite = `Invited ${names(invited)}. ${invited.length === 1 ? "They join" : "Each joins"} when they accept.`;
+      if (failed.length) {
+        sessionsState.errors.invite = failed.map((item) => `${item.entry.label}: ${item.error}`).join(" · ");
+      } else {
+        Object.assign(sessionsState, { inviting:false, inviteFilter:"" });
+      }
+      if (invited.length) await loadSessionBoard();
+      renderSessions({ force:true });
+      if (invited.length) loadSessions();
       return;
     }
     if ((el = hit("data-sx-leave"))) {
@@ -10727,39 +10741,36 @@
       }
     }
   }
-  // Contacts matching what the person typed, written straight into the list
-  // under the field so the field itself is never repainted while in use.
-  let sessionsInviteTimer = null;
-  let sessionsInviteQuery = "";
-  function sessionsInviteLookup(value) {
-    clearTimeout(sessionsInviteTimer);
-    const q = String(value || "").trim();
-    sessionsInviteQuery = q;
-    const host = sessionsBodyEl.querySelector("[data-sx-invite-suggestions]");
-    if (!host) return;
-    if (q.length < 2 || typeof window.relay.contactsSearch !== "function") { host.innerHTML = ""; return; }
-    sessionsInviteTimer = setTimeout(async () => {
-      let res = null;
-      try { res = await window.relay.contactsSearch(q); } catch {}
-      if (sessionsInviteQuery !== q) return;
-      const target = sessionsBodyEl.querySelector("[data-sx-invite-suggestions]");
-      if (!target) return;
-      const onBoard = new Set((sessionsState.board?.board?.people || []).map((person) => person.relayUserId).filter(Boolean));
-      const matches = ((res && res.ok ? res.result?.matches : null) || [])
-        .filter((match) => match.contactId && !(match.relayUserId && onBoard.has(match.relayUserId))).slice(0, 5);
-      target.innerHTML = matches.length
-        ? matches.map((match) => {
-          const label = match.name || match.email || "";
-          return `<button type="button" class="sx-suggestion" data-sx-invite-pick="${esc(match.contactId)}" data-sx-invite-label="${esc(label)}">${esc(label)}${match.email && match.name ? `<span class="sx-meta"> · ${esc(match.email)}</span>` : ""}</button>`;
-        }).join("")
-        : (/@/.test(q) ? "" : `<p class="sx-meta">No contact matches. You can type their email address instead.</p>`);
-    }, 220);
+  // The invite picker's list and button are repainted in place, so the search
+  // field is never rebuilt while the person types in it.
+  function sessionsInvitePaint() {
+    const board = sessionsState.board?.board;
+    const ctx = sessionsCtx();
+    const listHost = sessionsBodyEl.querySelector("[data-sx-invite-list]");
+    if (listHost && board) {
+      const scrollTop = listHost.querySelector(".sx-pick-list")?.scrollTop || 0;
+      listHost.innerHTML = SessionsView.inviteListHtml(board, ctx);
+      const list = listHost.querySelector(".sx-pick-list");
+      if (list) list.scrollTop = scrollTop;
+    }
+    const actions = sessionsBodyEl.querySelector("[data-sx-invite-actions]");
+    if (actions) actions.innerHTML = SessionsView.inviteActionsHtml(ctx);
   }
+  sessionsViewEl.addEventListener("change", (event) => {
+    const box = event.target;
+    const key = box?.getAttribute?.("data-sx-invite-toggle");
+    if (!key || !sessionsState.inviting) return;
+    if (!(sessionsState.invitePicked instanceof Map)) sessionsState.invitePicked = new Map();
+    if (box.checked) sessionsState.invitePicked.set(key, { label:box.getAttribute("data-sx-invite-label") || key.slice(2) });
+    else sessionsState.invitePicked.delete(key);
+    delete sessionsState.errors.invite;
+    sessionsInvitePaint();
+  });
   sessionsViewEl.addEventListener("click", (event) => { onSessionsClick(event); });
   // A form's own buttons keep the focus in its field, so leaving the field
   // never repaints the button out from under the click.
   sessionsViewEl.addEventListener("mousedown", (event) => {
-    if (event.target.closest("[data-sx-invite-pick], [data-sx-invite-send], [data-sx-edit-save], [data-sx-create-save]")) event.preventDefault();
+    if (event.target.closest("[data-sx-invite-send], [data-sx-edit-save], [data-sx-create-save]")) event.preventDefault();
   });
   // The top row drags and folds the card; its refresh button must do neither.
   sessionsFreshEl?.addEventListener("mousedown", (event) => { if (event.target.closest("button")) event.stopPropagation(); });
@@ -10789,8 +10800,8 @@
       if (count) count.textContent = length < 20 ? `At least 20 characters (${length} so far).` : "Your agents read this before they post here.";
     }
     if (field?.matches?.("[data-sx-invite-input]")) {
-      sessionsState.drafts.invite = field.value;
-      sessionsInviteLookup(field.value);
+      sessionsState.inviteFilter = field.value;
+      sessionsInvitePaint();
     }
     if (sessionsState.editingBoard && field?.matches?.("[data-sx-board-name], [data-sx-board-endeavour]")) {
       sessionsState.boardDraft = {

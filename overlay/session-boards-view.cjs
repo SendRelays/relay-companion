@@ -731,7 +731,57 @@
     return `<li class="sx-person-row${person.state === "invited" ? " invited" : ""}"><span class="sx-strong">${esc(person.you ? "You" : person.name)}</span>${notes.length ? ` <span class="sx-meta">· ${esc(notes.join(" · "))}</span>` : ""}</li>`;
   }
 
-  /** Who is on the board, inviting a contact, and leaving. Nobody removes anybody. */
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  /**
+   * The invite picker's list: every contact, filtered by what was typed, each
+   * with a checkbox, so several people are invited at once. People already on
+   * the board, and contacts not on Relay yet, show but can't be picked. A typed
+   * email address that is no contact's becomes a row of its own.
+   */
+  function inviteListHtml(board, ctx) {
+    const contacts = ctx?.inviteContacts;
+    if (!Array.isArray(contacts)) return '<p class="sx-meta">Loading your contacts…</p>';
+    const picked = ctx?.invitePicked instanceof Map ? ctx.invitePicked : new Map();
+    const q = String(ctx?.inviteFilter || "").trim().toLowerCase();
+    const onBoard = new Set(list(board?.people).map((person) => person.relayUserId).filter(Boolean));
+    const emailsOf = (contact) => (Array.isArray(contact.emails) && contact.emails.length ? contact.emails : [contact.email]).filter(Boolean).map((e) => String(e).toLowerCase());
+    const rows = [];
+    const row = (key, label, meta, { checked = false, disabled = false } = {}) =>
+      `<label class="sx-pick-row${disabled ? " off" : ""}"><input type="checkbox" data-sx-invite-toggle="${esc(key)}" data-sx-invite-label="${esc(label)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""} /><span class="sx-pick-name">${esc(label)}</span>${meta ? `<span class="sx-meta">${esc(meta)}</span>` : ""}</label>`;
+    // Typed addresses already picked stay listed whatever the filter says.
+    for (const [key, entry] of picked) if (key.startsWith("e:")) rows.push(row(key, entry.label, "by email address", { checked: true }));
+    const shown = contacts
+      .filter((contact) => contact.id && contact.source !== "granular")
+      .filter((contact) => !q || String(contact.name || "").toLowerCase().includes(q) || emailsOf(contact).some((e) => e.includes(q)))
+      .map((contact) => {
+        const here = contact.relayUserId && onBoard.has(contact.relayUserId);
+        const reachable = Boolean(contact.onRelay || contact.relayUserId);
+        return { contact, here, reachable, rank: here ? 2 : reachable ? 0 : 1 };
+      })
+      .sort((a, b) => a.rank - b.rank || String(a.contact.name).localeCompare(String(b.contact.name)));
+    for (const { contact, here, reachable } of shown) {
+      const key = `c:${contact.id}`;
+      const label = contact.name || contact.email || "";
+      const email = contact.email && contact.email !== label ? contact.email : "";
+      const meta = here ? "on the board" : !reachable ? "not on Relay yet" : email;
+      rows.push(row(key, label, meta, { checked: picked.has(key), disabled: here || !reachable }));
+    }
+    if (EMAIL.test(q) && !picked.has(`e:${q}`) && !contacts.some((contact) => emailsOf(contact).includes(q))) {
+      rows.unshift(row(`e:${q}`, q, "invite by email address"));
+    }
+    if (!rows.length) return `<p class="sx-meta">${contacts.length ? "No contact matches. You can type their email address instead." : "No contacts yet. Type an email address to invite someone."}</p>`;
+    return `<div class="sx-pick-list" role="group" aria-label="Contacts">${rows.join("")}</div>`;
+  }
+
+  /** Invite, naming who, and Cancel. */
+  function inviteActionsHtml(ctx) {
+    const picked = ctx?.invitePicked instanceof Map ? [...ctx.invitePicked.values()] : [];
+    const pending = ctx?.pending?.has?.("invite");
+    const label = pending ? "Inviting…" : picked.length === 0 ? "Invite" : picked.length === 1 ? `Invite ${picked[0].label}` : `Invite ${picked.length} people`;
+    return `<button type="button" class="sx-btn primary" data-sx-invite-send${picked.length && !pending ? "" : " disabled"}>${esc(label)}</button><button type="button" class="sx-btn quiet" data-sx-invite-cancel>Cancel</button>${errorLine(ctx, "invite")}`;
+  }
+
+  /** Who is on the board, inviting people, and leaving. Nobody removes anybody. */
   function peopleHtml(board, ctx) {
     const people = list(board.people);
     const others = people.filter((person) => !person.you);
@@ -743,11 +793,11 @@
       invite = `<p class="sx-meta">A board for a folder with no git repository can't be shared yet: its name alone is too weak to match on.</p>`;
     } else if (ctx?.inviting) {
       invite = `<div class="sx-invite-form">
-        <label class="sx-label" for="sx-invite-input">Invite a contact</label>
-        <input class="cv-input" id="sx-invite-input" data-sx-invite-input autocomplete="off" spellcheck="false" placeholder="A contact's name or email address" value="${esc(ctx.drafts?.invite || "")}" />
-        <div class="sx-suggestions" data-sx-invite-suggestions></div>
+        <label class="sx-label" for="sx-invite-input">Invite people</label>
+        <input class="cv-input" id="sx-invite-input" data-sx-invite-input autocomplete="off" spellcheck="false" placeholder="Search your contacts, or type an email address" value="${esc(ctx.inviteFilter || "")}" />
+        <div class="sx-invite-list" data-sx-invite-list>${inviteListHtml(board, ctx)}</div>
         <p class="sx-meta">They see the whole board, past posts included, and everything their sessions do here is shared with you the same way. Everyone on the board is told.</p>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-invite-send${busy(ctx, "invite")}>${ctx?.pending?.has?.("invite") ? "Inviting…" : "Invite"}</button><button type="button" class="sx-btn quiet" data-sx-invite-cancel>Cancel</button>${errorLine(ctx, "invite")}</div>
+        <div class="sx-actions" data-sx-invite-actions>${inviteActionsHtml(ctx)}</div>
       </div>`;
     }
     const notice = ctx?.notices?.invite ? `<p class="sx-meta sx-notice">${esc(ctx.notices.invite)}</p>` : "";
@@ -869,6 +919,6 @@
     proofLinks, overviewCounts, relativeTime, clockTime, dirtySummary,
     postLabel, threadStatus, boardFeed, defaultBoardId, isSignificant,
     railHtml, headerHtml, freshHtml, emptyHtml, boardHtml, sessionDetailHtml, postHtml, messageHtml,
-    sourcesHtml, invitesHtml, newBoardHtml,
+    sourcesHtml, invitesHtml, newBoardHtml, inviteListHtml, inviteActionsHtml,
   };
 });

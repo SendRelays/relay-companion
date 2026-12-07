@@ -75,7 +75,7 @@ function fixtureScript() {
     const api = {
       isTestOverlay:true,
       refresh:async()=>structuredClone(window.fixturePayload),
-      refreshSent:async()=>({items:[]}), contacts:async()=>[], groups:async()=>({ok:true,result:[]}),
+      refreshSent:async()=>({items:[]}), contacts:async()=>[{ id:'c_kiara', name:'Kiara Moodley', email:'kiara@example.test', relayUserId:'usr_kiara', onRelay:true }, { id:'c_ana', name:'Ana Pillay', email:'ana@example.test', relayUserId:'usr_ana', onRelay:true }, { id:'c_sven', name:'Sven Wellmann', email:'sven@example.test', relayUserId:'usr_sven', onRelay:true }, { id:'c_gran', name:'Gran Offline', email:'gran@example.test', onRelay:false }], groups:async()=>({ok:true,result:[]}),
       accountInfo:async()=>structuredClone(window.fixturePayload.account), agentSurfaces:async()=>({}),
       openUrl:(url)=>{ window.opened.push(url); },
       sessionsOverview:async(tz)=>{ record('overview', tz); return {ok:true,result:structuredClone(window.fixture.overview)}; },
@@ -89,7 +89,7 @@ function fixtureScript() {
         if (action === 'accept-terms') { delete board.termsPending; delete window.fixture.overview.boards[0].termsPending; return {ok:true,result:{boardId:id,acceptedTermsVersion:input.termsVersion}}; }
         if (action === 'mandate') { board.mandate = input.mandate; return {ok:true,result:{boardId:id,mandate:input.mandate,termsVersion:4}}; }
         if (action === 'note') { board.yourNote = input.note; return {ok:true,result:{boardId:id,note:input.note}}; }
-        if (action === 'invites') return {ok:true,result:{boardId:id,invited:{relayUserId:'usr_x',name:input.recipient.contactId === 'c_kiara' ? 'Kiara Moodley' : input.recipient.email}}};
+        if (action === 'invites') return {ok:true,result:{boardId:id,invited:{relayUserId:'usr_x',name:input.recipient.contactId === 'c_kiara' ? 'Kiara Moodley' : input.recipient.contactId === 'c_ana' ? 'Ana Pillay' : input.recipient.email}}};
         if (action === 'answer') { window.fixture.overview.invites = [];
           if (input.accept) { window.extraBoards[id] = mandateBoard(id, 'Design', 'Product thinking about onboarding, pricing and how we explain the product.');
             window.fixture.overview.boards.push({ ...window.extraBoards[id].board, live:0, sessions:0, updatedAt:ago(0) }); }
@@ -271,22 +271,29 @@ try {
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c[0] === 'action' && ['mandate', 'note'].includes(c[2])).map(c => c.slice(2))),
     [['mandate', { mandate:'Only the release pipeline and deploys.' }], ['note', { note:"Don't post about mobile here." }]]);
 
-  // Invite a contact: picked from the contact book, or by email address.
+  // Invite: pick several from the contact book, plus a typed email address.
   await page.locator('[data-sx-invite]').click();
-  await page.locator('[data-sx-invite-input]').fill('Ki');
-  await page.locator('[data-sx-invite-pick="c_kiara"]').waitFor();
-  assert.equal(await page.locator('[data-sx-invite-pick="c_sven"]').count(), 0, 'people already on the board are not offered');
-  await page.locator('[data-sx-invite-pick="c_kiara"]').click();
-  await page.waitForFunction(() => document.body.innerText.includes('Invited Kiara Moodley'));
-  await page.locator('[data-sx-invite]').click();
-  await page.locator('[data-sx-invite-input]').fill('nobody');
-  await page.locator('[data-sx-invite-send]').click();
-  await page.waitForFunction(() => document.body.innerText.includes('Pick a contact from the list, or type their email address.'));
+  await page.locator('[data-sx-invite-toggle="c:c_kiara"]').waitFor();
+  assert.equal(await page.locator('[data-sx-invite-toggle="c:c_sven"]').isDisabled(), true, 'people already on the board are listed but cannot be picked');
+  assert.equal(await page.locator('[data-sx-invite-toggle="c:c_gran"]').isDisabled(), true, 'a contact not on Relay cannot be picked');
+  assert.equal(await page.locator('[data-sx-invite-send]').isDisabled(), true, 'nothing picked, nothing to send');
+  await page.locator('[data-sx-invite-toggle="c:c_kiara"]').check();
+  await page.locator('[data-sx-invite-toggle="c:c_ana"]').check();
+  assert.equal((await page.locator('[data-sx-invite-send]').innerText()).trim(), 'Invite 2 people');
+  await page.locator('[data-sx-invite-input]').fill('kia');
+  assert.equal(await page.locator('[data-sx-invite-toggle="c:c_ana"]').count(), 0, 'the search narrows the list');
+  assert.equal(await page.locator('[data-sx-invite-toggle="c:c_kiara"]').isChecked(), true, 'a pick survives the search');
   await page.locator('[data-sx-invite-input]').fill('new@example.test');
+  await page.locator('[data-sx-invite-toggle="e:new@example.test"]').check();
+  await page.locator('[data-sx-invite-input]').fill('');
+  assert.equal(await page.locator('[data-sx-invite-toggle="e:new@example.test"]').isChecked(), true, 'a typed address stays picked');
+  assert.equal((await page.locator('[data-sx-invite-send]').innerText()).trim(), 'Invite 3 people');
+  if (process.env.RELAY_SCREENSHOT_DIR) await page.screenshot({ path:`${process.env.RELAY_SCREENSHOT_DIR}/agents-invite-picker.png` });
   await page.locator('[data-sx-invite-send]').click();
-  await page.waitForFunction(() => document.body.innerText.includes('Invited new@example.test'));
+  await page.waitForFunction(() => document.body.innerText.includes('Invited Kiara Moodley, Ana Pillay and new@example.test'));
+  assert.equal(await page.locator('[data-sx-invite-list]').count(), 0, 'the picker closes once everyone is invited');
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c[0] === 'action' && c[2] === 'invites').map(c => c[3])),
-    [{ recipient:{ contactId:'c_kiara' } }, { recipient:{ email:'new@example.test' } }]);
+    [{ recipient:{ contactId:'c_kiara' } }, { recipient:{ contactId:'c_ana' } }, { recipient:{ email:'new@example.test' } }]);
   assert.equal(await page.locator('[data-sx-remove], [data-sx-delete-post]').count(), 0, 'nobody removes a member or a post');
 
   // Leave asks first, and says the posts stay.

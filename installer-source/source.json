@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "ad45ceef858efe21edf22d5a03f729faf6b9ade7",
+  "sourceSha": "099ff395a5fafb82edb5534457f39b31d16466a3",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -66,7 +66,7 @@
     "packages/companion/overlay/fonts/newsreader-var.woff2": "8cd8effc477a72510cf1e0f8099a425dc87213cd",
     "packages/companion/overlay/fonts/plexmono-400.woff2": "52b6c7595dd5e2106676e7c52fcff18539607879",
     "packages/companion/overlay/fonts/plexmono-500.woff2": "3308bce2432c298817ed344eeac33007c83cecd0",
-    "packages/companion/overlay/inbox.html": "240720358a7b98d8cccf36254e526dddc15d59e5",
+    "packages/companion/overlay/inbox.html": "7a9a2c509bb71947b8b456f024465c811f4e5bf0",
     "packages/companion/overlay/relay-anyone-tip.cjs": "ab5e5b2879a7e23f026df6867a01854610c3a8d4",
     "packages/companion/package.json": "6f038ec2b54770a384ef80fc341b9c1578b76958",
     "packages/companion/scripts/prepare-linux-electron-sandbox.mjs": "3034031ebe105a8e5e101fbf30b83a123c97630c",

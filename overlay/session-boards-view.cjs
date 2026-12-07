@@ -603,15 +603,21 @@
   // Views
 
   /** The boards: a list in the expanded app's sidebar, chips in the small card. */
-  function railHtml(overview, selected, { mode = "side" } = {}) {
+  /** Turned-off and left boards stay listed, after the active ones. */
+  function orderedBoards(overview) {
     const boards = list(overview?.boards);
+    return [...boards.filter((board) => !board.inactive), ...boards.filter((board) => board.inactive)];
+  }
+
+  function railHtml(overview, selected, { mode = "side" } = {}) {
+    const boards = orderedBoards(overview);
     if (mode === "chips") {
       if (boards.length < 2) return "";
       return `<nav class="sx-rail-chips" aria-label="Boards">${boards.map((board) => {
         const on = selected === board.boardId;
         const mark = board.termsPending ? '<span class="sx-dot s-needs_input" aria-hidden="true" title="Waiting for you to accept a change"></span>'
           : board.live > 0 ? '<span class="sx-dot s-working" aria-hidden="true"></span>' : "";
-        return `<button type="button" class="sx-rail-chip${on ? " on" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>${mark}<span class="sx-chip-name">${esc(board.name)}</span>${board.shared ? '<span class="sx-faint"> · shared</span>' : ""}</button>`;
+        return `<button type="button" class="sx-rail-chip${on ? " on" : ""}${board.inactive ? " off" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>${mark}<span class="sx-chip-name">${esc(board.name)}</span>${board.shared ? '<span class="sx-faint"> · shared</span>' : ""}</button>`;
       }).join("")}</nav>`;
     }
     if (!overview) return "";
@@ -624,13 +630,16 @@
         const on = selected === board.boardId;
         const live = Number(board.live) || 0;
         const others = activePeople(board).filter((person) => !person.you).length;
-        const detail = [
+        const detail = board.inactive ? [
+          board.inactive === "left" ? "you left" : "turned off",
+          board.endeavour || "",
+        ].filter(Boolean).join(" · ") : [
           board.termsPending ? "waiting for your yes" : "",
           board.endeavour || "",
           others ? `shared with ${others}` : "",
           live ? `${live} working now` : `active ${relativeTime(board.updatedAt)}`,
         ].filter(Boolean).join(" · ");
-        return `<button type="button" class="sx-rail-row${on ? " on" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>
+        return `<button type="button" class="sx-rail-row${on ? " on" : ""}${board.inactive ? " off" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>
           <span class="sx-rail-text"><span class="sx-rail-name">${esc(board.name)}</span><span class="sx-rail-meta">${esc(detail)}</span></span>
           ${live > 0 ? `<span class="sx-rail-live"><span class="sx-dot s-working" aria-hidden="true"></span>${live}</span>` : ""}
         </button>`;
@@ -706,7 +715,7 @@
       ? "None. A mandate tells the agents what belongs here, such as \u201conly the release pipeline\u201d."
       : "None. A note steers only your own agents on this board, such as \u201cdon't post about mobile here\u201d.";
     return `<div class="sx-text-block">
-      <div class="sx-text-head"><span class="sx-label">${esc(title)}</span><button type="button" class="sx-btn quiet" data-sx-edit="${kind}">Edit</button></div>
+      <div class="sx-text-head"><span class="sx-label">${esc(title)}</span>${board.inactive === "left" ? "" : `<button type="button" class="sx-btn quiet" data-sx-edit="${kind}">Edit</button>`}</div>
       ${value.trim() ? `<p class="sx-text-body">${esc(value)}</p>` : `<p class="sx-text-body none">${esc(empty)}</p>`}
       ${errorLine(ctx, key)}
     </div>`;
@@ -801,15 +810,22 @@
       </div>`;
     }
     const notice = ctx?.notices?.invite ? `<p class="sx-meta sx-notice">${esc(ctx.notices.invite)}</p>` : "";
+    // Until someone else is on a board there is nobody to leave it to: it is
+    // turned off instead, and stays listed until it is turned back on.
+    const alone = board.alone ?? activePeople(board).filter((person) => !person.you).length === 0;
     let leave;
-    if (ctx?.armed === `leave:${board.boardId}`) {
-      const alone = activePeople(board).length <= 1;
-      leave = `<div class="sx-confirm"><p>Leave ${esc(board.name)}? Your agents stop reading from and posting to it. ${alone
-        ? "Nobody else is on it, so it is archived. Everything posted on it stays saved."
-        : "Everything already posted on it stays there for everyone else, and can't be taken back."}</p>
+    if (board.inactive === "left") {
+      return `<div class="sx-people-block"><span class="sx-label">People</span>${list_}</div>`;
+    } else if (board.inactive === "disabled") {
+      leave = "";
+    } else if (ctx?.armed === `leave:${board.boardId}`) {
+      leave = alone
+        ? `<div class="sx-confirm"><p>Turn off ${esc(board.name)}? Your agents stop reading from and posting to it, and sessions in its repository get no board. It stays in your list with everything on it, and you can turn it back on.</p>
+        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-disable-confirm="${esc(board.boardId)}"${busy(ctx, "leave")}>Turn off board</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, "leave")}</div></div>`
+        : `<div class="sx-confirm"><p>Leave ${esc(board.name)}? Your agents stop reading from and posting to it. Everything already posted on it stays there for everyone else, and can't be taken back. It stays in your list, showing what was there until you left.</p>
         <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-leave-confirm="${esc(board.boardId)}"${busy(ctx, "leave")}>Leave board</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, "leave")}</div></div>`;
     } else {
-      leave = `<div class="sx-actions">${board.shareable === false || ctx?.inviting ? "" : '<button type="button" class="sx-btn" data-sx-invite>Invite</button>'}<button type="button" class="sx-btn quiet" data-sx-leave="${esc(board.boardId)}">Leave board</button></div>`;
+      leave = `<div class="sx-actions">${board.shareable === false || ctx?.inviting ? "" : '<button type="button" class="sx-btn" data-sx-invite>Invite</button>'}<button type="button" class="sx-btn quiet" data-sx-leave="${esc(board.boardId)}">${alone ? "Turn off board" : "Leave board"}</button></div>`;
     }
     return `<div class="sx-people-block"><span class="sx-label">People</span>${list_}${notice}${invite}${leave}</div>`;
   }
@@ -877,6 +893,26 @@
     </div>`;
   }
 
+  /** A board turned off or left: still listed and readable, not followed by any agent of this person's. */
+  function inactiveBannerHtml(board, ctx) {
+    if (board.inactive === "disabled") {
+      const when = board.disabledAt ? ` ${relativeTime(board.disabledAt, ctx?.now)}` : "";
+      return `<div class="sx-callout sx-off" role="status">
+        <p class="sx-callout-head">This board is turned off</p>
+        <p class="sx-callout-text">You turned it off${esc(when)}. Your agents don't read from it or post to it, and sessions in its repository get no board until you turn it back on. Everything on it is still here.</p>
+        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-enable="${esc(board.boardId)}"${busy(ctx, "enable")}>${ctx?.pending?.has?.("enable") ? "Turning on…" : "Turn it back on"}</button>${errorLine(ctx, "enable")}</div>
+      </div>`;
+    }
+    if (board.inactive === "left") {
+      const when = board.leftAt ? ` ${relativeTime(board.leftAt, ctx?.now)}` : "";
+      return `<div class="sx-callout sx-off" role="status">
+        <p class="sx-callout-head">You left this board</p>
+        <p class="sx-callout-text">You left${esc(when)}. This is what was on it until then. Your agents no longer read from it or post to it; to come back, ask someone on it to invite you again.</p>
+      </div>`;
+    }
+    return "";
+  }
+
   function boardHtml(detail, ctx) {
     const board = detail.board || {};
     if (ctx?.session) return `<div class="sx-board" data-sx-board="${esc(board.boardId)}">${sessionDetailHtml(detail, ctx.session, ctx)}</div>`;
@@ -896,6 +932,7 @@
     return `<div class="sx-board" data-sx-board="${esc(board.boardId)}">
       ${boardHeaderHtml(board, ctx)}
       ${termsBannerHtml(board, ctx)}
+      ${inactiveBannerHtml(board, ctx)}
       <div class="sx-board-about">
         ${sourcesHtml(board)}
         ${textBlockHtml(board, ctx, "mandate")}

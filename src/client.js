@@ -872,7 +872,7 @@ export class RelayClient {
 
   /** action: invites | answer | leave | mandate | accept-terms | note | sources */
   async sessionBoardAction(boardId, action, payload = {}) {
-    const methods = { invites: "POST", answer: "POST", leave: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST" };
+    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST" };
     const method = methods[action];
     if (!method) throw new Error(`Unknown board action ${action}`);
     return this.#req(method, `/v1/session-boards/${encodeURIComponent(boardId)}/${action}`, payload, { clientName: "relay-app" });

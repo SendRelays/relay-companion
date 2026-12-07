@@ -10440,6 +10440,8 @@ const sessionBoardActionPayload = (action, input) => {
     case "answer":
       return input?.accept === true ? { accept: true, history: input?.history === "fresh" ? "fresh" : "merge" } : { accept: false };
     case "leave": return {};
+    case "disable": return {};
+    case "enable": return {};
     case "mandate": return { mandate: String(input?.mandate ?? "").trim().slice(0, 4000) };
     case "accept-terms": return { termsVersion: Number(input?.termsVersion) };
     case "note": return { note: String(input?.note ?? "").trim().slice(0, 4000) };

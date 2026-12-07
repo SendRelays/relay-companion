@@ -3120,6 +3120,9 @@
   .sx-rail-row { appearance:none; display:flex; align-items:center; gap:8px; width:100%; padding:9px 16px; border:0; border-bottom:1px solid var(--hair); background:transparent; text-align:left; cursor:pointer; }
   .sx-rail-row:hover { background:var(--wash); }
   .sx-rail-row.on { background:var(--wash-2); }
+  .sx-rail-row.off .sx-rail-name, .sx-rail-chip.off .sx-chip-name { color:var(--muted); }
+  .sx-rail-row.off + .sx-rail-row:not(.off) { border-top:0; }
+  .sx-callout.sx-off { border-color:var(--hair); background:var(--wash); }
   .sx-rail-row:focus-visible { outline:none; box-shadow:inset var(--focus-ring); }
   .sx-rail-text { display:flex; flex-direction:column; flex:1 1 auto; min-width:0; }
   .sx-rail-name { overflow:hidden; color:var(--ink); font:500 14.5px/1.32 var(--serif); text-overflow:ellipsis; white-space:nowrap; }
@@ -10710,11 +10713,23 @@
       renderSessions({ force:true });
       return;
     }
-    if ((el = hit("data-sx-leave-confirm"))) {
-      const boardId = el.getAttribute("data-sx-leave-confirm");
-      if (await sessionsWrite("leave", window.relay.sessionsBoardAction, boardId, "leave", {})) {
-        // The board is no longer one of this person's: the overview picks the next.
-        Object.assign(sessionsState, { armed:null, selected:null, board:null, boardId:null, boardError:"" });
+    if ((el = hit("data-sx-leave-confirm")) || (el = hit("data-sx-disable-confirm"))) {
+      const leaving = el.hasAttribute("data-sx-leave-confirm");
+      const boardId = el.getAttribute(leaving ? "data-sx-leave-confirm" : "data-sx-disable-confirm");
+      if (await sessionsWrite("leave", window.relay.sessionsBoardAction, boardId, leaving ? "leave" : "disable", {})) {
+        // It stays listed, inactive, below the active boards: keep it open.
+        sessionsState.armed = null;
+        await loadSessionBoard();
+        renderSessions({ force:true });
+        loadSessions();
+      }
+      return;
+    }
+    if ((el = hit("data-sx-enable"))) {
+      const boardId = el.getAttribute("data-sx-enable");
+      if (await sessionsWrite("enable", window.relay.sessionsBoardAction, boardId, "enable", {})) {
+        await loadSessionBoard();
+        renderSessions({ force:true });
         loadSessions();
       }
       return;

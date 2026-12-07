@@ -94,6 +94,10 @@ function fixtureScript() {
           if (input.accept) { window.extraBoards[id] = mandateBoard(id, 'Design', 'Product thinking about onboarding, pricing and how we explain the product.');
             window.fixture.overview.boards.push({ ...window.extraBoards[id].board, live:0, sessions:0, updatedAt:ago(0) }); }
           return {ok:true,result:{boardId:id,state:input.accept ? 'active' : 'declined'}}; }
+        if (action === 'disable' || action === 'enable') {
+          const entry = window.fixture.overview.boards.find(b => b.boardId === id);
+          for (const target of [board, entry]) { if (action === 'disable') { target.inactive = 'disabled'; target.disabledAt = ago(0); } else { delete target.inactive; delete target.disabledAt; } }
+          return {ok:true,result:{boardId:id,state:action === 'disable' ? 'disabled' : 'active'}}; }
         if (action === 'leave') { window.fixture.overview.boards = window.fixture.overview.boards.filter(b => b.boardId !== id); delete window.extraBoards[id]; return {ok:true,result:{boardId:id,state:'left'}}; }
         return {ok:false,error:'unexpected'}; },
       sessionsPersonNote:async(input)=>{ record('note', input); return {ok:true,result:{note:{noteId:'nt_new',receipt:{wake:'Woken through the Relay app on this computer.'}}}}; },
@@ -332,10 +336,25 @@ try {
   assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'answer').slice(1)), ['brd_design', 'answer', { accept:true, history:'fresh' }]);
   assert.equal(await page.locator('[data-sx-invite-card]').count(), 0, 'the answered invitation is gone');
   assert.match(await page.locator('.sx-board').innerText(), /Covers\s*Anything that matches its mandate/);
-  // Leaving a board nobody else is on archives it.
+  // A board nobody else is on is turned off, not left: it stays listed,
+  // inactive, after the active boards, and can be turned back on.
+  assert.equal(await page.locator('[data-sx-leave="brd_design"]').innerText(), 'Turn off board');
   await page.locator('[data-sx-leave="brd_design"]').click();
-  assert.match(await page.locator('.sx-people-block .sx-confirm').innerText(), /Nobody else is on it, so it is archived/);
-  await page.locator('[data-sx-leave-confirm="brd_design"]').click();
+  assert.match(await page.locator('.sx-people-block .sx-confirm').innerText(), /stays in your list/);
+  await page.locator('[data-sx-disable-confirm="brd_design"]').click();
+  await page.waitForFunction(() => document.body.innerText.includes('This board is turned off'));
+  assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'disable').slice(1)), ['brd_design', 'disable', {}]);
+  assert.equal(await page.locator('.sx-board[data-sx-board="brd_design"] [data-sx-leave]').count(), 0, 'a turned-off board offers no leave');
+  if (await page.locator('.sx-rail-row').count()) {
+    assert.equal(await page.locator('.sx-rail-row').last().getAttribute('data-sx-open'), 'brd_design', 'a turned-off board falls to the bottom of the list');
+    assert.match(await page.locator('.sx-rail-row.off').innerText(), /turned off/);
+  } else {
+    assert.equal(await page.locator('.sx-rail-chip').last().getAttribute('data-sx-open'), 'brd_design', 'a turned-off board falls to the end of the chips');
+  }
+  await page.locator('[data-sx-enable="brd_design"]').click();
+  await page.waitForFunction(() => !document.body.innerText.includes('This board is turned off'));
+  assert.ok(await page.evaluate(() => window.calls.some(c => c[0] === 'action' && c[2] === 'enable')), 'turned back on');
+  await page.locator('.sx-rail-chip[data-sx-open="brd_relay"], .sx-rail-row[data-sx-open="brd_relay"]').first().click();
   await page.locator('.sx-board[data-sx-board="brd_relay"]').waitFor();
 
   // New board: a name and a mandate of at least 20 characters.
@@ -361,7 +380,7 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.locator('#wideSide #sessionsSide').isVisible(), true, 'the boards are the sidebar');
   assert.equal(await page.locator('#sessionsBody .sx-rail-chips').count(), 0, 'no chips beside the rail');
-  assert.equal(await page.locator('#sessionsSide [data-sx-open]').count(), 3, 'one row per board, and nothing else');
+  assert.equal(await page.locator('#sessionsSide [data-sx-open]').count(), 4, 'one row per board, and nothing else');
   await page.locator('#sessionsSide [data-sx-open="brd_relay"]').click();
   await page.locator('.sx-board[data-sx-board="brd_relay"]').waitFor();
   assert.match(await page.evaluate(() => wideLitSelector), /sessionsSide/, 'the open board is lit in the rail');

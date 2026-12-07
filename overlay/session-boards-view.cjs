@@ -614,7 +614,11 @@
         return `<button type="button" class="sx-rail-chip${on ? " on" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>${mark}<span class="sx-chip-name">${esc(board.name)}</span>${board.shared ? '<span class="sx-faint"> · shared</span>' : ""}</button>`;
       }).join("")}</nav>`;
     }
-    if (!boards.length) return "";
+    if (!overview) return "";
+    // New board sits under the last board and pins to the bottom of the
+    // sidebar once the list is long enough to scroll beneath it.
+    const add = `<div class="sx-rail-foot"><button type="button" class="sx-rail-new" data-sx-new-board><span class="sx-rail-plus" aria-hidden="true">+</span>New board</button></div>`;
+    if (!boards.length) return `<nav class="sx-rail" aria-label="Boards">${add}</nav>`;
     return `<nav class="sx-rail" aria-label="Boards"><p class="sx-rail-label">Boards</p>
       ${boards.map((board) => {
         const on = selected === board.boardId;
@@ -631,6 +635,7 @@
           ${live > 0 ? `<span class="sx-rail-live"><span class="sx-dot s-working" aria-hidden="true"></span>${live}</span>` : ""}
         </button>`;
       }).join("")}
+      ${add}
     </nav>`;
   }
 

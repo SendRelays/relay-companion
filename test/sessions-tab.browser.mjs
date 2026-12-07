@@ -359,6 +359,39 @@ try {
   await page.locator('.sx-board[data-sx-board="brd_relay"]').waitFor();
   assert.match(await page.evaluate(() => wideLitSelector), /sessionsSide/, 'the open board is lit in the rail');
   if (process.env.RELAY_SCREENSHOT_DIR) await page.screenshot({ path:`${process.env.RELAY_SCREENSHOT_DIR}/agents-wide.png` });
+
+  // New board sits right under the last board while the list is short, and
+  // pins to the sidebar's bottom while a long list scrolls beneath it.
+  {
+    const geometry = () => page.evaluate(() => {
+      const list = document.getElementById('wideSideList').getBoundingClientRect();
+      const rows = [...document.querySelectorAll('#sessionsSide [data-sx-open]')];
+      const last = rows.at(-1).getBoundingClientRect();
+      const add = document.querySelector('#sessionsSide [data-sx-new-board]').getBoundingClientRect();
+      const foot = document.querySelector('#sessionsSide .sx-rail-foot').getBoundingClientRect();
+      return { listBottom:list.bottom, lastBottom:last.bottom, addTop:add.top, footBottom:foot.bottom, hit:document.elementFromPoint(add.left + 20, add.top + add.height / 2)?.closest('[data-sx-new-board]') !== null };
+    });
+    assert.equal(await page.locator('.sx-top [data-sx-new-board]').isVisible(), false, 'the sidebar carries New board in the expanded app');
+    const short = await geometry();
+    assert.ok(short.addTop >= short.lastBottom - 1 && short.addTop - short.lastBottom < 24, `New board sits under the last board: ${JSON.stringify(short)}`);
+    await page.evaluate(() => {
+      const base = window.fixture.overview.boards[0];
+      window.fixture.overview.boards = [...window.fixture.overview.boards, ...Array.from({ length:30 }, (_, i) => ({ ...base, boardId:`brd_more_${i}`, name:`more-${i}`, termsPending:false, live:0 }))];
+      loadSessions();
+    });
+    await page.locator('#sessionsSide [data-sx-open="brd_more_29"]').waitFor({ state:'attached' });
+    {
+      const long = await geometry();
+      assert.ok(Math.abs(long.footBottom - long.listBottom) < 2 && long.hit, `New board is pinned to the bottom and clickable: ${JSON.stringify(long)}`);
+      await page.evaluate(() => { document.getElementById('wideSideList').scrollTop = 1e6; });
+      const end = await geometry();
+      assert.ok(end.addTop >= end.lastBottom - 1, `scrolled to the end, it sits under the last board: ${JSON.stringify(end)}`);
+      if (process.env.RELAY_SCREENSHOT_DIR) await page.screenshot({ path:`${process.env.RELAY_SCREENSHOT_DIR}/agents-wide-long.png` });
+    }
+    await page.locator('#sessionsSide [data-sx-new-board]').click();
+    await page.locator('[data-sx-create-name]').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-sx-create-name')), true, 'the name field takes the focus');
+  }
   await page.locator('.tab[data-view="relays"]').click();
   await page.locator('.tab[data-view="sessions"]').click();
   await page.locator('#sessionsSide .sx-rail').waitFor();

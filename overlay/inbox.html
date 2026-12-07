@@ -3118,6 +3118,15 @@
   .sx-rail-live { display:inline-flex; align-items:center; gap:4px; color:var(--ok); font-size:10.5px; }
   .sx-rail-label { padding:14px 16px 4px; font:9.5px/1.4 var(--mono); letter-spacing:.09em; text-transform:uppercase; color:var(--muted-3); }
   .sx-rail-rule { height:8px; }
+  /* New board: under the last board, pinned to the sidebar bottom when the list scrolls. */
+  /* -8px: the sidebar list keeps 8px of padding below; the pinned row covers it so no board shows beneath. */
+  .sx-rail-foot { position:sticky; bottom:-8px; z-index:2; padding:6px 8px 16px; background:var(--bg); }
+  .sx-rail-new { appearance:none; display:flex; align-items:center; gap:8px; width:100%; padding:8px 8px; border:0; border-radius:var(--r-2); background:transparent; color:var(--muted); font:500 13px/1.3 var(--sans); text-align:left; cursor:pointer; }
+  .sx-rail-new:hover { background:var(--wash-2); color:var(--ink); }
+  .sx-rail-new:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .sx-rail-plus { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border:1px solid var(--edge); border-radius:999px; font:400 15px/1 var(--sans); }
+  /* The sidebar carries New board in the expanded app; the header button is for the small card. */
+  .card.wide .sx-top [data-sx-new-board] { display:none; }
   /* The room composer owns an opaque dock, not just an opaque capsule. Chat
      history may scroll behind this layer, but it must never remain legible in
      the gutter or below the field (the same solid-foot contract as Codex and

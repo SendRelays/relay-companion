@@ -847,6 +847,147 @@
     return `<span class="sx-src-cards">${cards.join("")}</span>`;
   }
 
+  // ---------------------------------------------------------------------------
+  // Arbitration (docs/AGENTS_BOARDS_DESIGN.md): when Relay cannot tell which of
+  // the joiner's boards covers the same work, the joiner picks what syncs and
+  // the people on the board confirm it. Each side sees exactly what the other
+  // commits before anything syncs.
+
+  /** Source cards, inline, for one list of sources. */
+  function sourceChips(sources) {
+    return list(sources)
+      .map((source) => {
+        const { label, text } = sourceText(source);
+        return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${source.kind === "folder" ? ICON_FOLDER : ICON_REPO}<span class="sx-src-name">${esc(text)}</span></span>`;
+      })
+      .join("");
+  }
+
+  /**
+   * The joiner's draft: which of their boards sync, and which of each board's
+   * repositories. Starts from the boards that share a repository with the
+   * shared board, with only those repositories picked.
+   */
+  function mappingDraftFor(invite, ctx) {
+    const drafts = ctx?.mappingDrafts instanceof Map ? ctx.mappingDrafts : new Map();
+    const existing = drafts.get(invite.boardId);
+    if (existing) return existing;
+    const arbitration = invite.arbitration || {};
+    const shared = new Set(list(invite.sources).map((source) => source.key));
+    const picks = new Map();
+    const proposed = list(arbitration.picks);
+    if (proposed.length) {
+      for (const pick of proposed) picks.set(pick.boardId, new Set(list(pick.sources).map((source) => source.key)));
+    } else {
+      for (const candidate of list(arbitration.candidates)) {
+        if (!candidate.overlaps) continue;
+        picks.set(candidate.boardId, new Set(list(candidate.sources).filter((source) => shared.has(source.key)).map((source) => source.key)));
+      }
+    }
+    const draft = { picks, history: arbitration.history === "fresh" ? "fresh" : "merge", note: arbitration.note || "", editing: arbitration.status !== "proposed" };
+    drafts.set(invite.boardId, draft);
+    return draft;
+  }
+
+  function othersOn(invite) {
+    const names = list(invite.people).filter((person) => !person.you && person.state === "active").map((person) => person.name || "Someone");
+    if (!names.length) return "the people on it";
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  }
+
+  /** What the joiner proposed, as the people on the board will see it. */
+  function proposalSummaryHtml(picks, history, viewer) {
+    if (!list(picks).length) return `<p class="sx-invite-text">${viewer === "joiner" ? "None of your boards" : "None of their boards"}: nothing from before is brought across.</p>`;
+    return `<ul class="sx-map-summary">${list(picks)
+      .map((pick) => {
+        const keeps = list(pick.keeps).filter((source) => source.kind === "repo");
+        const whole = !keeps.length;
+        return `<li><span class="sx-strong">${esc(pick.name)}</span>${whole ? ` <span class="sx-meta">· the whole board${history === "fresh" ? ", without its posts" : ", with its posts"}</span>` : ` <span class="sx-meta">· split: only part of it</span>`}
+          <div class="sx-map-line"><span class="sx-label">Syncs</span>${sourceChips(list(pick.sources).filter((source) => source.kind === "repo")) || '<span class="sx-meta">its mandate</span>'}</div>
+          ${whole ? "" : `<div class="sx-map-line"><span class="sx-label">Stays private</span>${sourceChips(keeps)}</div>`}</li>`;
+      })
+      .join("")}</ul>`;
+  }
+
+  /** On an invite the joiner accepted: choose what syncs, or wait for the board to confirm. */
+  function arbitrationInviteHtml(invite, ctx) {
+    const arbitration = invite.arbitration || {};
+    const id = invite.boardId;
+    const key = `mapping:${id}`;
+    const draft = mappingDraftFor(invite, ctx);
+    const who = othersOn(invite);
+    const sentBack = arbitration.reason
+      ? `<div class="sx-callout warn"><p class="sx-callout-head">${esc(arbitration.answeredBy || "Someone on the board")} sent it back</p><p class="sx-callout-text">${esc(arbitration.reason)}</p></div>`
+      : "";
+    if (arbitration.status === "proposed" && !draft.editing) {
+      return `<div class="sx-map" data-sx-map="${esc(id)}">
+        <p class="sx-callout-head">Waiting for ${esc(who)} to confirm</p>
+        <p class="sx-invite-text">They see exactly this, and nothing syncs until one of them confirms it.</p>
+        ${proposalSummaryHtml(arbitration.picks, arbitration.history, "joiner")}
+        ${arbitration.note ? `<p class="sx-meta">Your note: ${esc(arbitration.note)}</p>` : ""}
+        <div class="sx-actions"><button type="button" class="sx-btn" data-sx-map-change="${esc(id)}">Change it</button>
+        <button type="button" class="sx-btn quiet" data-sx-answer="decline" data-sx-answer-board="${esc(id)}"${busy(ctx, `answer:${id}`)}>Decline</button>${errorLine(ctx, key)}</div>
+      </div>`;
+    }
+    const shared = new Set(list(invite.sources).map((source) => source.key));
+    const candidates = list(arbitration.candidates);
+    const rows = candidates
+      .map((candidate) => {
+        const picked = draft.picks.get(candidate.boardId);
+        const sources = list(candidate.sources);
+        const repos = sources.filter((source) => source.kind === "repo");
+        const sourceRows = picked && repos.length > 1
+          ? `<div class="sx-map-sources">${repos
+              .map((source) => `<label class="sx-pick-row"><input type="checkbox" data-sx-map-source="${esc(source.key)}" data-sx-map-board="${esc(candidate.boardId)}" data-sx-map-invite="${esc(id)}"${picked.has(source.key) ? " checked" : ""} /><span class="sx-pick-name">${esc(sourceText(source).text)}</span>${shared.has(source.key) ? '<span class="sx-meta">also on this board</span>' : '<span class="sx-meta">not on this board yet: syncing it adds it</span>'}</label>`)
+              .join("")}</div>`
+          : "";
+        return `<li class="sx-map-candidate${picked ? " on" : ""}">
+          <label class="sx-pick-row"><input type="checkbox" data-sx-map-pick="${esc(candidate.boardId)}" data-sx-map-invite="${esc(id)}"${picked ? " checked" : ""} /><span class="sx-pick-name">${esc(candidate.name)}</span>${candidate.overlaps ? '<span class="sx-meta">shares a repository with it</span>' : ""}</label>
+          <div class="sx-map-line">${sourceChips(sources) || `<span class="sx-meta">${esc(candidate.mandate ? `Mandate: ${clipText(candidate.mandate, 120)}` : "No repository")}</span>`}</div>
+          ${sourceRows}
+        </li>`;
+      })
+      .join("");
+    const pickedCount = [...draft.picks.values()].length;
+    const label = ctx?.pending?.has?.(key) ? "Sending…" : pickedCount ? `Propose to ${who}` : "Join without any of my boards";
+    return `<div class="sx-map" data-sx-map="${esc(id)}">
+      ${sentBack}
+      <p class="sx-callout-head">Choose what syncs</p>
+      <p class="sx-invite-text">Relay couldn't tell on its own which of your boards covers the same work as this one, which covers ${sourceChips(list(invite.sources).filter((source) => source.kind === "repo")) || "what its mandate says"}. Pick each of your boards that does. A board that also covers other work can be split: only the repositories you pick sync, the rest stay private to you. ${esc(who)} will see exactly what you pick and confirm it before anything syncs.</p>
+      <ul class="sx-map-candidates">${rows || '<li class="sx-meta">You have no boards of your own to bring.</li>'}</ul>
+      ${pickedCount ? `<label class="sx-pick-row"><input type="checkbox" data-sx-map-history="${esc(id)}"${draft.history === "merge" ? " checked" : ""} /><span class="sx-pick-name">Bring the posts of boards I sync whole</span><span class="sx-meta">a split board keeps its posts</span></label>` : ""}
+      <label class="sx-field">Note for ${esc(who)} (optional)<input class="cv-input" data-sx-map-note="${esc(id)}" maxlength="1000" value="${esc(draft.note)}" placeholder="For example: my folder holds both the app and the API" /></label>
+      <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-map-propose="${esc(id)}"${busy(ctx, key)}>${esc(label)}</button>
+      <button type="button" class="sx-btn quiet" data-sx-answer="decline" data-sx-answer-board="${esc(id)}"${busy(ctx, `answer:${id}`)}>Decline</button>${errorLine(ctx, key)}</div>
+    </div>`;
+  }
+
+  /** On a board: someone joining proposed what they sync, or is still choosing. */
+  function arbitrationReviewHtml(board, ctx) {
+    const items = list(board.arbitrations);
+    if (!items.length) return "";
+    return items
+      .map((item) => {
+        const key = `review:${item.userId}`;
+        if (item.status !== "proposed") {
+          return `<div class="sx-callout sx-map-review" role="status"><p class="sx-callout-head">${esc(item.name)} accepted and is choosing what syncs</p>
+            <p class="sx-callout-text">Relay couldn't match their boards to this one on its own, so they pick which of theirs covers the same work. You'll see exactly what they pick and confirm it here.${item.reason ? ` ${esc(item.answeredBy || "Someone")} sent their last proposal back: "${esc(item.reason)}"` : ""}</p></div>`;
+        }
+        const rejecting = ctx?.rejecting === item.userId;
+        return `<div class="sx-callout warn sx-map-review" role="status" data-sx-review="${esc(item.userId)}">
+          <p class="sx-callout-head">${esc(item.name)} wants to join and sync this</p>
+          <p class="sx-callout-text">Check it is the same work. Confirming syncs it both ways: you see their sessions' posts, uncommitted files and notes on what syncs, and they see this board's.</p>
+          ${proposalSummaryHtml(item.picks, item.history, "board")}
+          ${item.note ? `<p class="sx-meta">Their note: ${esc(item.note)}</p>` : ""}
+          ${rejecting
+            ? `<label class="sx-field">What should they change?<input class="cv-input" data-sx-review-reason="${esc(item.userId)}" maxlength="1000" placeholder="For example: only the API repository, not the web app" /></label>
+              <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-review-reject-send="${esc(item.userId)}" data-sx-review-board="${esc(board.boardId)}"${busy(ctx, key)}>Send it back</button><button type="button" class="sx-btn quiet" data-sx-review-reject-cancel>Cancel</button>${errorLine(ctx, key)}</div>`
+            : `<div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-review-confirm="${esc(item.userId)}" data-sx-review-board="${esc(board.boardId)}"${busy(ctx, key)}>${ctx?.pending?.has?.(key) ? "Confirming…" : "Confirm"}</button><button type="button" class="sx-btn" data-sx-review-reject="${esc(item.userId)}">Send it back</button>${errorLine(ctx, key)}</div>`}
+        </div>`;
+      })
+      .join("");
+  }
+
   /** An invitation: everything joining shares, said before the person answers. */
   function inviteCardHtml(invite, ctx) {
     const id = invite.boardId;
@@ -856,7 +997,7 @@
     const sources = sourcesHtml({ ...invite, key: "" });
     const mergeText = merges.length
       ? `<p class="sx-invite-text">Your ${merges.length === 1 ? "board" : "boards"} ${merges.map((board) => `<span class="sx-strong">${esc(board.name)}</span>`).join(", ")} ${merges.length === 1 ? "covers" : "cover"} the same work. Accepting merges ${merges.length === 1 ? "it" : "them"} into this board: everything already posted there becomes visible to everyone on it. Start fresh joins without bringing ${merges.length === 1 ? "it" : "them"} across: ${merges.length === 1 ? "its" : "their"} posts stay private to you.</p>`
-      : `<p class="sx-invite-text">None of your boards cover the same work, so nothing of yours from before is brought across.</p>`;
+      : `<p class="sx-invite-text">None of your boards obviously covers the same work. If you accept and have boards of your own, you choose which of them (if any) sync with it, and ${esc(othersOn(invite))} confirm what you pick.</p>`;
     return `<li class="sx-invite" data-sx-invite-card="${esc(id)}">
       <p class="sx-invite-head"><span class="sx-strong">${esc(invite.invitedBy || "Someone")}</span> invited you to <span class="sx-strong">${esc(invite.name)}</span>${invite.invitedAt ? ` <span class="sx-meta">· ${esc(relativeTime(invite.invitedAt, ctx?.now))}</span>` : ""}</p>
       ${sources}
@@ -864,13 +1005,13 @@
       ${people.length ? `<p class="sx-meta">On it: ${esc(people.map((person) => (person.state === "invited" ? `${person.name} (invited)` : person.name)).join(", "))}</p>` : ""}
       <div class="sx-callout warn"><p class="sx-callout-head">Joining shares everything, both ways</p>
         <p class="sx-callout-text">A shared board is fully synced between everyone on it. They see what your sessions post here, the files your sessions have changed and not committed, your folder paths and branch names, your session titles, and every note between sessions. You see the same of theirs. Nothing shared can be taken back: leaving only stops what comes after.</p></div>
-      ${mergeText}
+      ${invite.arbitration ? arbitrationInviteHtml(invite, ctx) : `${mergeText}
       <div class="sx-actions">
         <button type="button" class="sx-btn primary" data-sx-answer="accept" data-sx-answer-board="${esc(id)}"${busy(ctx, key)}>Accept</button>
         ${merges.length ? `<button type="button" class="sx-btn" data-sx-answer="fresh" data-sx-answer-board="${esc(id)}"${busy(ctx, key)}>Start fresh</button>` : ""}
         <button type="button" class="sx-btn quiet" data-sx-answer="decline" data-sx-answer-board="${esc(id)}"${busy(ctx, key)}>Decline</button>
         ${errorLine(ctx, key)}
-      </div>
+      </div>`}
     </li>`;
   }
 
@@ -964,6 +1105,7 @@
     return `<div class="sx-board" data-sx-board="${esc(board.boardId)}">
       ${boardHeaderHtml(board, ctx)}
       ${termsBannerHtml(board, ctx)}
+      ${arbitrationReviewHtml(board, ctx)}
       ${inactiveBannerHtml(board, ctx)}
       ${aboutOpen(ctx) ? `<div class="sx-board-about">
         ${board.inactive === "left" ? "" : `<div class="sx-text-head"><span class="sx-label">Name</span><button type="button" class="sx-btn quiet" data-sx-board-edit>Rename</button></div>`}
@@ -987,6 +1129,6 @@
     proofLinks, overviewCounts, relativeTime, clockTime, dirtySummary,
     postLabel, threadStatus, boardFeed, defaultBoardId, isSignificant,
     railHtml, headerHtml, freshHtml, emptyHtml, boardHtml, sessionDetailHtml, postHtml, messageHtml,
-    sourcesHtml, invitesHtml, newBoardHtml, inviteListHtml, inviteActionsHtml,
+    sourcesHtml, invitesHtml, newBoardHtml, inviteListHtml, inviteActionsHtml, arbitrationReviewHtml,
   };
 });

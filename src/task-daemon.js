@@ -527,10 +527,10 @@ export function startAutoUpdateLoop({
 // directory failure must never stop ordinary Relay delivery or a developer's
 // Task runtime while a new API release rolls through.
 export async function sessionControllerTick({ client, log, features, run = runSessionDirectoryOnce } = {}) {
-  // AI sessions are developer-only on Dev. A Task run asked for from another
-  // device needs only the Execute tier, so those accounts still answer Task
-  // operations everywhere, without the session scan.
-  const tasksOnly = Boolean(features && features.aiSessions === false);
+  // AI sessions are part of Agents, for developer accounts on any build. A
+  // Task run asked for from another device needs only the Execute tier, so
+  // those accounts still answer Task operations everywhere, without the scan.
+  const tasksOnly = Boolean(features && features.sessionBoards === false);
   if (tasksOnly && features.taskExecution !== true) return { ran: false };
   try {
     await run({ client, log, ...(tasksOnly ? { tasksOnly: true } : {}) });
@@ -562,7 +562,7 @@ function daemonProductFeatures(log, user) {
   // The gate covers a developer-only extra. Say what stays on: a reader who
   // meets this line while debugging an agent must not read it as "your Relay
   // tools were removed" — ordinary MCP tools and delivery are untouched.
-  if (!features.aiSessions) log("remote session operations off (developer-only feature); ordinary Relay tools and delivery unaffected");
+  if (!features.sessionBoards) log("remote session operations off (developer-only feature); ordinary Relay tools and delivery unaffected");
   return features;
 }
 

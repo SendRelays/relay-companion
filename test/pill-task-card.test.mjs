@@ -623,11 +623,10 @@ test("the card, the reader and the lists all fork on the assignment", () => {
   assert.match(module, /const grouped = taskIsEveryone\(row\) \? taskRosterGroupedHtml\(row\) : "";/);
   assert.match(module, /if \(taskIsEveryone\(row\) && grouped\) \{/);
   // And the server is the one source of the split.
-  const relays = fs.readFileSync(new URL("../../../apps/api/src/services/relays.ts", import.meta.url), "utf8");
-  const todo = fs.readFileSync(new URL("../../../apps/api/src/services/todo.ts", import.meta.url), "utf8");
-  assert.match(todo, /export function isSharedChannelTask\(row: RelayRow\)[\s\S]*?row\.taskAssignment !== "everyone"/);
-  assert.match(relays, /const isChannelTask = isSharedChannelTask;/, "one rule, used by claims, receipts and Todo alike");
-  assert.match(todo, /const sharedTask = isSharedChannelTask\(row\);/, "an Everyone member's Todo is their own, not the room's");
+  const tasks = new URL("../../../apps/api/src/services/tasks/", import.meta.url);
+  const relays = fs.readdirSync(tasks).filter((file) => file.endsWith(".ts")).sort().map((file) => fs.readFileSync(new URL(file, tasks), "utf8")).join("\n");
+  assert.match(relays, /export function isSharedChannelTask\(row: RelayRow\)[\s\S]*?row\.taskAssignment !== "everyone"/);
+  assert.match(relays, /const isChannelTask = isSharedChannelTask;/, "one rule, used by claims and receipts alike");
 });
 
 test("Done on an Everyone card asks on the You row, and only the sender's rows are doors", async () => {

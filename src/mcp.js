@@ -1512,6 +1512,8 @@ async function boardSessionIdentity(sessionContext = DEFAULT_MCP_SESSION_CONTEXT
     placement,
     nativeSessionId,
     ...(workspace.repo ? { repo: workspace.repo } : {}),
+    // A project folder that is not a checkout itself but holds several.
+    ...(!workspace.repo && Array.isArray(workspace.repos) && workspace.repos.length ? { repos: workspace.repos } : {}),
     ...(workspace.folder ? { folder: workspace.folder } : {}),
     // The full path, so Relay gives a throwaway folder (temp, app data, the
     // home folder) no board. The board's name is still only the folder name.
@@ -1789,7 +1791,6 @@ function sentListLimit(value) {
 
 function toolsForFeatures(tools, {
   requests = true,
-  aiSessions = true,
   agentMentions,
   messageMutations = true,
   topics = true,
@@ -1799,7 +1800,7 @@ function toolsForFeatures(tools, {
   let listed = tools;
   if (!sessionBoards) listed = listed.filter((tool) => !BOARD_TOOL_NAMES.has(tool.name));
   if (milestoneRelays === false) listed = listed.map(withoutMilestoneRelays);
-  if (!aiSessions) listed = listed.filter((tool) => !AI_SESSION_TOOL_NAMES.has(tool.name));
+  if (!sessionBoards) listed = listed.filter((tool) => !AI_SESSION_TOOL_NAMES.has(tool.name));
   // The legacy owned @Claude/@Codex run reporters ride agent mentions, not
   // Tasks: their routes stay behind the developer gate on the server, so an
   // account whose policy says agent mentions are off must not be offered them.
@@ -2332,7 +2333,7 @@ async function handleAdmittedCall(client, name, args, {
   ) {
     throw new Error(`Tool ${name} is available only to Relay developer accounts on dev`);
   }
-  if (features.aiSessions === false && (AI_SESSION_TOOL_NAMES.has(name) || LEGACY_AI_SESSION_TOOL_NAMES.has(name))) {
+  if (features.sessionBoards === false && (AI_SESSION_TOOL_NAMES.has(name) || LEGACY_AI_SESSION_TOOL_NAMES.has(name))) {
     throw new Error(`Tool ${name} is unavailable in this Relay release`);
   }
   if (features.agentMentions === false && AGENT_RUN_TOOL_NAMES.has(name)) {

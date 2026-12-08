@@ -280,3 +280,50 @@ test("a registered Claude run without a reachable pipe is live while its transcr
   assert.equal(sessions.find((row) => row.title === "Working run").capabilities.send, false, "it still cannot be messaged");
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+// 2026-12-08: Claude Desktop's local_*.json files carry ~150 KB of MCP config
+// and prompt snapshot each; with 807 of them on one laptop the sweep held every
+// parsed file at once and crashed the daemon's 128 MB heap on every start. The
+// sweep must fit in far less than that, so run it in a child capped at 48 MB.
+test("the Claude sweep keeps only the metadata fields it uses, so hundreds of heavy Desktop files fit a small heap", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const root = fixture();
+  const configDir = path.join(root, "claude");
+  const desktopDir = path.join(root, "desktop", "account", "org");
+  fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
+  fs.mkdirSync(desktopDir, { recursive: true });
+  const now = Date.now();
+  const heavy = {
+    remoteMcpServersConfig: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`server-${i}`, { url: `https://mcp.example/${i}`, headers: { note: "x".repeat(200) }, tools: ["a", "b", "c"] }])),
+    promptAppendSnapshot: { text: "y".repeat(25_000) },
+  };
+  const count = 800;
+  for (let i = 0; i < count; i += 1) {
+    const nativeId = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    fs.writeFileSync(path.join(desktopDir, `local_${nativeId}.json`), JSON.stringify({
+      cliSessionId: nativeId,
+      sessionId: `local_${nativeId}`,
+      cwd: "/work/relay",
+      title: `Session ${i}`,
+      lastActivityAt: now - i * 1000,
+      ...heavy,
+    }));
+  }
+  const script = `
+    const { discoverClaudeSessionsAsync } = await import(${JSON.stringify(pathToFileURL(path.resolve("src/session-directory.js")).href)});
+    const rows = await discoverClaudeSessionsAsync({ configDir: ${JSON.stringify(configDir)}, desktopDir: ${JSON.stringify(path.join(root, "desktop"))} });
+    console.log(JSON.stringify({ rows: rows.length, first: rows[0].title, desktopSessionId: rows[0].nativeRef.desktopSessionId }));
+  `;
+  const result = spawnSync(process.execPath, ["--max-old-space-size=48", "--input-type=module", "-e", script], {
+    env: { ...process.env, RELAY_HOME: path.join(root, "relay-home"), RELAY_CLAUDE_SESSION_REGISTRY_DIR: path.join(configDir, "sessions") },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  fs.rmSync(root, { recursive: true, force: true });
+  assert.equal(result.status, 0, `sweep failed under a 48 MB heap:\n${String(result.stderr).slice(-2000)}`);
+  const summary = JSON.parse(result.stdout.trim().split("\n").pop());
+  assert.equal(summary.rows, 250, "the directory still caps at 250 rows");
+  assert.equal(summary.first, "Session 0", "the newest session still sorts first");
+  assert.match(summary.desktopSessionId, /^local_/);
+});

@@ -107,7 +107,8 @@ test("a prompt names people by first name, never by address", () => {
 
 test("every way is a prompt a person would type, with its own id the API accepts", () => {
   assert.equal(new Set(ids(WAYS)).size, WAYS.length);
-  const route = fs.readFileSync(new URL("../../../apps/api/src/routes/v1.ts", import.meta.url), "utf8");
+  const routes = new URL("../../../apps/api/src/routes/v1/", import.meta.url);
+  const route = fs.readdirSync(routes).filter((file) => file.endsWith(".ts")).sort().map((file) => fs.readFileSync(new URL(file, routes), "utf8")).join("\n");
   const people = { recent: ["Ann", "Ben"], lastSender: "Cal" };
   const usage = { receivedWithAttachments: true, examples: { unopenedFrom: "Dee", unopenedFilesFrom: "Eve" } };
   for (const way of [...WAYS, ...WAYS.map((way) => (way.personal ? { ...way, ...way.personal({ ...usage, waiting: "Dee", waitingFiles: "Eve", lastSender: "Cal", next: () => "Ann" }) } : way))]) {

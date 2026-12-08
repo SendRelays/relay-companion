@@ -138,7 +138,7 @@ test("daemon delegates ordinary mail to its worker for every account role", asyn
       return target[key];
     },
   });
-  for (const features of [{ requests: true }, { requests: true, developer: true, developerAccount: true, topics: true, aiSessions: true }]) {
+  for (const features of [{ requests: true }, { requests: true, developer: true, developerAccount: true, topics: true, sessionBoards: true }]) {
     let cycles = 0;
     await runReceiverLoop({ client, me: { user: { id: "test" } },
       getFeatures: () => features, followAccount: async () => null, makeClient: () => client,

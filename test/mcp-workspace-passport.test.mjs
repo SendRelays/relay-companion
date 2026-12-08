@@ -113,7 +113,7 @@ test("relay_chat_reply without a repo argument stays unanchored", async () => {
 
 test("both send tools expose the repo argument to agents", async () => {
   const { toolsForAccount } = await import("../src/mcp.js");
-  const tools = toolsForAccount({ requests: true, aiSessions: true });
+  const tools = toolsForAccount({ requests: true, sessionBoards: true });
   for (const name of ["relay_send", "relay_chat_send"]) {
     const tool = tools.find((t) => t.name === name);
     assert.ok(tool, `${name} exists`);

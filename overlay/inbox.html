@@ -3066,6 +3066,19 @@
   .sx-src-cards { display:inline-flex; flex-wrap:wrap; gap:5px; min-width:0; }
   .sx-src-card { display:inline-flex; align-items:center; gap:5px; max-width:260px; padding:2px 8px; border:1px solid var(--hair); border-radius:var(--r-1); background:var(--wash); color:var(--ink-2); font-size:11.5px; line-height:18px; }
   .sx-src-card .sx-src-icon { flex:none; color:var(--muted); }
+  /* Arbitration: what a joiner syncs, chosen by them and confirmed by the board. */
+  .sx-map { display:flex; flex-direction:column; gap:8px; padding-top:4px; border-top:1px solid var(--hair); }
+  .sx-map-candidates, .sx-map-summary { display:flex; flex-direction:column; gap:6px; list-style:none; margin:0; padding:0; }
+  .sx-map-candidate { border:1px solid var(--hair); border-radius:var(--r-2); background:var(--surface, transparent); }
+  .sx-map-candidate.on { border-color:var(--edge-accent); }
+  .sx-map-candidate > .sx-pick-row { border-bottom:none; }
+  .sx-map-line { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:0 10px 8px; }
+  .sx-map-summary .sx-map-line { padding:4px 0 0; }
+  .sx-map-line .sx-label { margin-right:2px; }
+  .sx-map-sources { border-top:1px solid var(--hair); }
+  .sx-map-sources .sx-pick-row { padding-left:28px; }
+  .sx-map-sources .sx-pick-row:last-child { border-bottom:none; }
+  .sx-map-review .sx-map-summary { margin:6px 0; }
   .sx-src-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono, ui-monospace, monospace); }
   .sx-head-actions { display:inline-flex; align-items:center; gap:6px; margin-left:auto; }
   .sx-rail-chips { display:flex; flex-wrap:wrap; gap:5px; }
@@ -10232,6 +10245,9 @@
     editing:null, inviting:false, drafts:{}, notices:{},
     // The New board form, and its draft { name, mandate }.
     creating:false, createDraft:null,
+    // Arbitration: the joiner's draft per invited board { picks: Map(boardId → Set(source key)), history, note, editing },
+    // and the joiner whose proposal is being sent back (its reason field is open).
+    mappingDrafts:new Map(), rejecting:null,
   };
   function sessionsEnabled() {
     return payload.features?.sessionBoards === true && Boolean(SessionsView) && typeof window.relay.sessionsOverview === "function";
@@ -10317,7 +10333,8 @@
     const s = sessionsState;
     return { now:Date.now(), fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "", replying:s.replying, wake:s.wake, errors:s.errors,
       armed:s.armed, pending:s.pending, editingBoard:s.editingBoard, boardDraft:s.boardDraft, openDetails:s.openDetails, session:s.session,
-      showAll:s.showAll.has(s.selected), aboutOpen:s.aboutOpen, editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft };
+      showAll:s.showAll.has(s.selected), aboutOpen:s.aboutOpen, editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft,
+      mappingDrafts:s.mappingDrafts, rejecting:s.rejecting };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
   // session in the cloud has no Relay app: it reaches Relay only through the
@@ -10626,8 +10643,43 @@
       const input = answer === "decline" ? { accept:false } : { accept:true, history:answer === "fresh" ? "fresh" : "merge" };
       const result = await sessionsWrite(`answer:${boardId}`, window.relay.sessionsBoardAction, boardId, "answer", input);
       if (!result) return;
+      sessionsState.mappingDrafts.delete(boardId);
       await loadSessions();
-      if (input.accept) selectSessions(boardId);
+      // Arbitration: Relay could not match their boards, so they choose on the invite card.
+      if (input.accept && result.state === "active") selectSessions(boardId);
+      return;
+    }
+    if ((el = hit("data-sx-map-change"))) {
+      const draft = sessionsState.mappingDrafts.get(el.getAttribute("data-sx-map-change"));
+      if (draft) draft.editing = true;
+      renderSessions({ force:true });
+      return;
+    }
+    if ((el = hit("data-sx-map-propose"))) {
+      const boardId = el.getAttribute("data-sx-map-propose");
+      const draft = sessionsState.mappingDrafts.get(boardId);
+      if (!draft) return;
+      const picks = [...draft.picks].map(([id, keys]) => ({ boardId:id, sources:[...keys] }));
+      const result = await sessionsWrite(`mapping:${boardId}`, window.relay.sessionsBoardAction, boardId, "mapping", { picks, history:draft.history, note:draft.note });
+      if (!result) return;
+      sessionsState.mappingDrafts.delete(boardId);
+      await loadSessions();
+      if (result.state === "active") selectSessions(boardId);
+      return;
+    }
+    if ((el = hit("data-sx-review-reject"))) { sessionsState.rejecting = el.getAttribute("data-sx-review-reject"); renderSessions({ force:true }); sessionsBodyEl.querySelector("[data-sx-review-reason]")?.focus(); return; }
+    if (hit("data-sx-review-reject-cancel")) { sessionsState.rejecting = null; renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-review-confirm")) || (el = hit("data-sx-review-reject-send"))) {
+      const sending = el.hasAttribute("data-sx-review-reject-send");
+      const userId = el.getAttribute(sending ? "data-sx-review-reject-send" : "data-sx-review-confirm");
+      const boardId = el.getAttribute("data-sx-review-board");
+      const reason = sending ? String(sessionsBodyEl.querySelector(`[data-sx-review-reason="${CSS.escape(userId)}"]`)?.value || "").trim() : "";
+      if (sending && !reason) { sessionsState.errors[`review:${userId}`] = "Say what they should change."; renderSessions({ force:true }); return; }
+      const result = await sessionsWrite(`review:${userId}`, window.relay.sessionsBoardAction, boardId, sending ? "mapping-reject" : "mapping-confirm", { userId, reason });
+      if (!result) return;
+      sessionsState.rejecting = null;
+      await loadSessionBoard();
+      loadSessions();
       return;
     }
     if ((el = hit("data-sx-accept-terms"))) {
@@ -10786,6 +10838,28 @@
   }
   sessionsViewEl.addEventListener("change", (event) => {
     const box = event.target;
+    const mapInvite = box?.getAttribute?.("data-sx-map-invite") || box?.getAttribute?.("data-sx-map-history");
+    if (mapInvite) {
+      const draft = sessionsState.mappingDrafts.get(mapInvite);
+      if (!draft) return;
+      const invite = (sessionsState.overview?.invites || []).find((item) => item.boardId === mapInvite);
+      const candidate = (invite?.arbitration?.candidates || []).find((item) => item.boardId === box.getAttribute("data-sx-map-pick") || item.boardId === box.getAttribute("data-sx-map-board"));
+      if (box.hasAttribute("data-sx-map-history")) draft.history = box.checked ? "merge" : "fresh";
+      else if (box.hasAttribute("data-sx-map-pick") && candidate) {
+        // Picking a board picks what it shares with this one, else all of it.
+        const shared = new Set((invite.sources || []).map((source) => source.key));
+        const sources = candidate.sources || [];
+        const overlap = sources.filter((source) => shared.has(source.key)).map((source) => source.key);
+        if (box.checked) draft.picks.set(candidate.boardId, new Set(overlap.length ? overlap : sources.map((source) => source.key)));
+        else draft.picks.delete(candidate.boardId);
+      } else if (box.hasAttribute("data-sx-map-source")) {
+        const keys = draft.picks.get(box.getAttribute("data-sx-map-board"));
+        if (keys) { if (box.checked) keys.add(box.getAttribute("data-sx-map-source")); else keys.delete(box.getAttribute("data-sx-map-source")); }
+      }
+      delete sessionsState.errors[`mapping:${mapInvite}`];
+      renderSessions({ force:true });
+      return;
+    }
     const key = box?.getAttribute?.("data-sx-invite-toggle");
     if (!key || !sessionsState.inviting) return;
     if (!(sessionsState.invitePicked instanceof Map)) sessionsState.invitePicked = new Map();
@@ -10827,6 +10901,8 @@
       const length = sessionsState.createDraft.mandate.trim().length;
       if (count) count.textContent = length < 20 ? `At least 20 characters (${length} so far).` : "Your agents read this before they post here.";
     }
+    const noteFor = field?.getAttribute?.("data-sx-map-note");
+    if (noteFor && sessionsState.mappingDrafts.get(noteFor)) sessionsState.mappingDrafts.get(noteFor).note = field.value;
     if (field?.matches?.("[data-sx-invite-input]")) {
       sessionsState.inviteFilter = field.value;
       sessionsInvitePaint();
@@ -23379,6 +23455,12 @@
   // Write/delete tools → Always allow. Relay can't see that setting, so the
   // person says Done. On a laptop the row sits at the bottom of Claude's page,
   // under its "Connected" toast (run 18), so the line says to scroll to it.
+  // BOTH GROUPS (Shane, 2026-12-08). Read-only tools also start on "Needs
+  // approval", and a cloud session's prompt offers only "Allow once", so with
+  // only Write/delete set every read still asked. Both rows are drawn, and a
+  // link opens Claude's list of the person's connectors in case the settings
+  // page is gone. Claude drops the choice for any tool Relay later changes;
+  // the hosted connector then says where to set it again (api mcp/approval-notice.ts).
   let claudeAllowed = false;
   function renderClaudeAllow(agent) {
     const signature = JSON.stringify(["claude-allow", onboardingAgentBusy]);
@@ -23389,13 +23471,17 @@
     const chevron = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5L6 7.5 9 4.5"/></svg>';
     signupBodyEl.innerHTML = `<div class="su-local-prompt su-agent-screen su-claude-connect su-claude-allow"><div class="su-step">Connected</div>
       <h1 class="su-title">Relay is in<br>${onboardingAgentTitleName(agent)}.</h1>
-      <p class="su-copy">One last thing in Claude. Scroll down to this row and pick Always allow:</p>
+      <p class="su-copy">One last thing in Claude. On Relay's Permissions page, set both of these to Always allow:</p>
+      <div class="su-claude-row" role="img" aria-label="In Claude, next to Read-only tools, choose Always allow">
+        <span>${chevron}Read-only tools</span><b>${check}Always allow${chevron}</b>
+      </div>
       <div class="su-claude-row" role="img" aria-label="In Claude, next to Write/delete tools, choose Always allow">
         <span>${chevron}Write/delete tools</span><b>${check}Always allow${chevron}</b>
       </div>
-      <p class="su-allow-why">So Claude sends when you say yes, without stopping to double-check.</p>
+      <p class="su-allow-why">So Claude doesn't stop to ask before every Relay step. <button class="su-link" type="button" data-claude-permissions>Open it in Claude</button>, then choose Relay and Permissions.</p>
       <div class="su-claude-tail"><div class="su-form su-agent-actions"><button class="su-primary" type="button" data-claude-allowed>Done</button></div>
       <div class="su-agent-quiet"><button class="su-link" type="button" data-agent-reset>Use a different AI</button></div></div></div>`;
+    signupBodyEl.querySelector("[data-claude-permissions]")?.addEventListener("click", () => window.relay.openUrl("https://claude.ai/plugins/yours"));
     signupBodyEl.querySelector("[data-claude-allowed]")?.addEventListener("click", () => {
       claudeAllowed = true; signupBodyEl.dataset.firstRelaySignature = ""; renderSignup();
     });

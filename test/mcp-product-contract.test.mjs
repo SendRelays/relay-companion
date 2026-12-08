@@ -6,7 +6,7 @@ import { RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS, STARTUP_INSTRUC
 
 const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 const codexByName = new Map(toolsForAccount(
-  { requests: true, aiSessions: true },
+  { requests: true, sessionBoards: true },
   "codex",
 ).map((tool) => [tool.name, tool]));
 const source = await readFile(new URL("../src/mcp.js", import.meta.url), "utf8");
@@ -272,7 +272,7 @@ test("every human-message writing surface preserves the sender's intended speech
 // 0.61's bundled Claude Code 2.1.156 sent ours as-is and every session died on
 // its first turn (2026-10-09). Every catalog, every surface, stays plain.
 test("no tool schema has a top-level combinator, on any surface", () => {
-  const features = { requests: true, aiSessions: true, agentMentions: true, messageMutations: true, topics: true };
+  const features = { requests: true, sessionBoards: true, agentMentions: true, messageMutations: true, topics: true };
   for (const surface of ["claude_code", "codex", "unknown"]) {
     for (const tool of [...TOOLS, ...toolsForAccount(features, surface)]) {
       for (const key of ["anyOf", "allOf", "oneOf", "if", "then", "else", "not"]) {

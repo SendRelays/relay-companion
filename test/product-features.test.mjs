@@ -13,7 +13,7 @@ const ORDINARY_USER = { id: "usr_test", accountKind: "human", isDeveloper: false
 const DEVELOPER_SURFACES = {
   developerAccount: true, taskExecution: true,
   topics: true, peopleMentions: true, agentMentions: true,
-  relayWork: true, aiSessions: true, sessionBoards: true, messageMutations: true,
+  relayWork: true, sessionBoards: true, messageMutations: true,
 };
 // Editing and deleting one's own sent messages ship to every account on every
 // channel (David, 2026-09-17), so the flag reads true on both rows.
@@ -21,7 +21,7 @@ const DEVELOPER_SURFACES = {
 const ORDINARY_SURFACES = {
   developerAccount: false, taskExecution: false,
   topics: false, peopleMentions: true, agentMentions: false,
-  relayWork: false, aiSessions: false, sessionBoards: false, messageMutations: true,
+  relayWork: false, sessionBoards: false, messageMutations: true,
 };
 // The developer-account tier (Shane and David, 2026-09-21): on staging and
 // production a developer keeps the ordinary product surface except for the
@@ -119,7 +119,7 @@ test("developer status brings the complete Task substrate on dev but never Cowor
       topics: features.topics, peopleMentions: features.peopleMentions, agentMentions: features.agentMentions,
       developerAccount: features.developerAccount, taskExecution: features.taskExecution,
       relayWork: features.relayWork,
-      aiSessions: features.aiSessions, sessionBoards: features.sessionBoards, messageMutations: features.messageMutations,
+      sessionBoards: features.sessionBoards, messageMutations: features.messageMutations,
     },
     DEVELOPER_SURFACES,
   );
@@ -136,7 +136,7 @@ test("an explicit production environment wins over a local API URL, so the clone
       topics: clone.topics, peopleMentions: clone.peopleMentions, agentMentions: clone.agentMentions,
       developerAccount: clone.developerAccount, taskExecution: clone.taskExecution,
       relayWork: clone.relayWork,
-      aiSessions: clone.aiSessions, sessionBoards: clone.sessionBoards, messageMutations: clone.messageMutations,
+      sessionBoards: clone.sessionBoards, messageMutations: clone.messageMutations,
     },
     ORDINARY_SURFACES,
   );
@@ -147,7 +147,7 @@ test("localhost is local even without NODE_ENV", () => {
 });
 
 test("disabled Tasks disappear from the model schema and are rejected before transport", async () => {
-  const ordinary = { requests: false, aiSessions: false };
+  const ordinary = { requests: false, sessionBoards: false };
   const send = toolsForAccount(ordinary).find((tool) => tool.name === "relay_send");
   assert.deepEqual(send.inputSchema.properties.kind.enum, ["message"]);
   assert.equal(send.inputSchema.properties.targetSurfaces, undefined);
@@ -188,12 +188,13 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
     // First-run onboarding, for every new account (2026-10-10).
     "relay_onboarding_current", "relay_onboarding_recent_work", "relay_onboarding_ideas", "relay_onboarding_wait_pick",
   ]);
-  // A developer on production gets the ordinary catalog plus session boards,
-  // the developer-account tier (2026-12-01); Topics was retired 2026-12-07.
+  // A developer on production gets the ordinary catalog plus Agents (session
+  // boards and their AI sessions, one switch since 2026-12-08), the
+  // developer-account tier; Topics was retired 2026-12-07.
   const productionDeveloper = productFeatures({ env: {}, user: DEVELOPER });
   const accountTier = toolsForAccount(productionDeveloper).map((tool) => tool.name).filter((name) => !ordinary.includes(name));
   assert.deepEqual(accountTier.sort(), [
-    "relay_board", "relay_board_post",
+    "relay_ai_session", "relay_ai_sessions", "relay_board", "relay_board_post",
   ]);
   assert.ok(ordinary.every((name) => toolsForAccount(productionDeveloper).some((tool) => tool.name === name)));
   // The complete catalog requires the role and the dev channel together.
@@ -366,7 +367,7 @@ test("the daemon's session controller neither uploads nor listens when AI sessio
   // Prod v1 (Sven, 2026-08-17): no native-session reach. The controller tick
   // is the daemon's only path to the session directory upload
   // (POST /v1/sessions/observations — absolute cwd + transcript paths) and to
-  // remote session operations; with aiSessions off it must not touch the
+  // remote session operations; with Agents (sessionBoards) off it must not touch the
   // client at all. Developer accounts run it every tick, and a failing controller
   // still never throws into the delivery loop.
   const { sessionControllerTick } = await import("../src/task-daemon.js");
@@ -387,14 +388,15 @@ test("the daemon's session controller neither uploads nor listens when AI sessio
   assert.equal(result.error, failing);
   assert.deepEqual(logs, ["session directory unavailable: 503 during a rolling deploy"]);
 
-  // A developer on the production build has Execute but not AI sessions: the
-  // tick answers Task runs asked for from another device, without the scan.
+  // A developer on the production build has Agents too (Shane, 2026-12-08):
+  // one switch, any build, so the scan runs and its sessions report their
+  // repository to the boards.
   const productionDeveloper = productFeatures({ env: { RELAY_UPDATE_CHANNEL: "stable" }, user: DEVELOPER });
-  assert.equal(productionDeveloper.aiSessions, false);
+  assert.equal(productionDeveloper.sessionBoards, true);
   assert.equal(productionDeveloper.taskExecution, true);
   let options = null;
   assert.deepEqual(await sessionControllerTick({ client: untouchable, log, features: productionDeveloper, run: async (opts) => { options = opts; } }), { ran: true });
-  assert.equal(options.tasksOnly, true);
+  assert.equal(options.tasksOnly, undefined);
 });
 
 test("a developer account receives through the same ordinary inbox poll as every account", async () => {

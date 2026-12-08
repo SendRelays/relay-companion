@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { createAgentToolSurface } from '../src/agent-tool-surface.js';
 import { TOOLS, toolsForAccount } from '../src/mcp.js';
 
-const features = { orgAdmin: true, requests: true, topics: true, aiSessions: true, messageMutations: true };
+const features = { orgAdmin: true, requests: true, topics: true, sessionBoards: true, messageMutations: true };
 const caller = { host: 'codex', nativeId: 'thread_test', cwd: os.tmpdir() };
 const key = 'stable-test-key';
 const message = { title: 'A useful test message', forHuman: 'Here is the update.', forAgent: 'The complete context.', idempotencyKey: key };
@@ -98,7 +98,7 @@ test('catalog and calls obey live product restrictions', async () => {
   const api = surface({ deleteMessage: async () => { writes++; } }, {
     featuresReader: async () => current,
   });
-  current = { requests: false, aiSessions: false, messageMutations: false };
+  current = { requests: false, sessionBoards: false, messageMutations: false };
   assert.deepEqual((await api.list(caller)).tools, toolsForAccount(current, 'codex'));
   assert.equal((await api.call('relay_message_delete', cases.relay_message_delete[0], caller)).isError, true);
   assert.equal((await api.call('relay_connector_call_tool', {}, caller)).isError, true);

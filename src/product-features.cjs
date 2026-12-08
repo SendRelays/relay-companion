@@ -93,12 +93,14 @@ function productFeatures(options = {}) {
     // Work face: a private local run of your own agent — the requests layer
     // wearing a composer.
     relayWork: developer,
-    // relay_ai_sessions / relay_ai_session and the daemon's session controller
-    // (the observations upload + remote session operations they run on).
-    aiSessions: developer,
-    // Session boards and the direct lane between a person's own sessions
-    // (docs/CLOUD_SESSION_RELAY_PLAN.md): developers first (Shane, 2026-11-29),
-    // on the developer-account tier since 2026-12-01, like Topics.
+    // Agents: session boards, the direct lane between a person's own
+    // sessions, relay_ai_sessions / relay_ai_session and the daemon's session
+    // controller (the observations upload that tells boards which repository
+    // each session works in, and remote session operations). One feature with
+    // one switch (Shane, 2026-12-08): a developer account on any build. Until
+    // then the session controller ran on local/dev only, so a developer on a
+    // production build got boards whose sessions never reported their
+    // repository, and a shared repository board could not find theirs.
     sessionBoards: developerAccount,
     // Editing or deleting a message you sent is ordinary messaging, on every
     // channel and for every account, the same as sending it (David,

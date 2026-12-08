@@ -10439,6 +10439,16 @@ const sessionBoardActionPayload = (action, input) => {
     }
     case "answer":
       return input?.accept === true ? { accept: true, history: input?.history === "fresh" ? "fresh" : "merge" } : { accept: false };
+    // Arbitration: the joiner's proposal, and the board's answer to it.
+    case "mapping": {
+      const picks = (Array.isArray(input?.picks) ? input.picks : []).slice(0, 20).map((pick) => ({
+        boardId: String(pick?.boardId || "").slice(0, 100),
+        sources: (Array.isArray(pick?.sources) ? pick.sources : []).slice(0, 20).map((key) => String(key || "").slice(0, 600)),
+      }));
+      return { picks, history: input?.history === "fresh" ? "fresh" : "merge", note: String(input?.note || "").trim().slice(0, 1000) };
+    }
+    case "mapping-confirm": return { userId: String(input?.userId || "").slice(0, 100) };
+    case "mapping-reject": return { userId: String(input?.userId || "").slice(0, 100), reason: String(input?.reason || "").trim().slice(0, 1000) };
     case "leave": return {};
     case "disable": return {};
     case "enable": return {};

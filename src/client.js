@@ -870,12 +870,18 @@ export class RelayClient {
     return this.#req("GET", "/v1/session-boards/invites");
   }
 
-  /** action: invites | answer | leave | mandate | accept-terms | note | sources */
+  /** action: invites | answer | leave | disable | enable | mandate | accept-terms | note | sources | mapping | mapping-confirm | mapping-reject */
   async sessionBoardAction(boardId, action, payload = {}) {
-    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST" };
+    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST", mapping: "POST", "mapping-confirm": "POST", "mapping-reject": "POST" };
     const method = methods[action];
     if (!method) throw new Error(`Unknown board action ${action}`);
-    return this.#req(method, `/v1/session-boards/${encodeURIComponent(boardId)}/${action}`, payload, { clientName: "relay-app" });
+    const board = `/v1/session-boards/${encodeURIComponent(boardId)}`;
+    // The board's answer to someone's proposal names them: mapping/<userId>/confirm or /reject.
+    if (action === "mapping-confirm" || action === "mapping-reject") {
+      const { userId, ...body } = payload || {};
+      return this.#req(method, `${board}/mapping/${encodeURIComponent(String(userId || ""))}/${action.slice("mapping-".length)}`, body, { clientName: "relay-app" });
+    }
+    return this.#req(method, `${board}/${action}`, payload, { clientName: "relay-app" });
   }
 
   async updateTopicPost(topicId, postId, payload, provenance = {}) {

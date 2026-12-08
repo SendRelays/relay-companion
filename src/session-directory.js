@@ -95,6 +95,7 @@ export function claudeTranscriptPath(configDir, cwd, sessionId) {
 export function resetSessionDirectoryCaches() {
   transcriptLookups.clear();
   transcriptActivityCache.clear();
+  desktopMetadataCache.clear();
   resetRolloutSliceCache();
 }
 
@@ -388,6 +389,46 @@ function liveClaudeState(registration, transcriptActivity, recoverable, nativeId
   return transcriptActivity.state === "active" ? "active" : registryState;
 }
 
+// Claude Desktop's local_*.json metadata carries the session's whole MCP server
+// config and prompt snapshot: about 150 KB a file, 54 MB over the 807 sessions
+// on one laptop (2026-12-08). Parsed and held for a whole sweep, that is well
+// over the daemon's 128 MB heap, which crashed it seconds after every start.
+// Keep only the fields the sweep reads, and reuse them while the file is
+// unchanged, so a sweep holds a few hundred bytes per session and parses only
+// the files that moved.
+const DESKTOP_METADATA_CACHE_MAX = 5000;
+const desktopMetadataCache = new Map();
+
+function projectDesktopMetadata(row) {
+  if (!row || typeof row !== "object") return null;
+  return {
+    cliSessionId: row.cliSessionId,
+    sessionId: row.sessionId,
+    title: row.title,
+    cwd: row.cwd,
+    isArchived: row.isArchived,
+    transcriptUnavailable: row.transcriptUnavailable,
+    lastActivityAt: row.lastActivityAt,
+    lastFocusedAt: row.lastFocusedAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function readDesktopMetadata(filePath) {
+  let stat;
+  try { stat = fs.statSync(filePath); } catch { return null; }
+  const stamp = `${stat.size}:${stat.mtimeMs}`;
+  const cached = desktopMetadataCache.get(filePath);
+  if (cached?.stamp === stamp) return cached.value;
+  const value = projectDesktopMetadata(readJson(filePath));
+  desktopMetadataCache.delete(filePath);
+  desktopMetadataCache.set(filePath, { stamp, value });
+  if (desktopMetadataCache.size > DESKTOP_METADATA_CACHE_MAX) {
+    desktopMetadataCache.delete(desktopMetadataCache.keys().next().value);
+  }
+  return value;
+}
+
 // Everything about a Claude session that can be known without reading its
 // transcript. The transcript read is the only expensive step, so the sync and
 // async sweeps share this list and differ only in how they read the tail.
@@ -398,7 +439,7 @@ function claudeCandidates({ configDir, desktopDir, nowMs }) {
   const candidates = [];
   const metadataFiles = collectFiles(desktopDir, (name) => /^local_.*\.json$/.test(name));
   for (const filePath of metadataFiles) {
-    const row = readJson(filePath);
+    const row = readDesktopMetadata(filePath);
     const nativeId = String(row?.cliSessionId || "").trim();
     if (!nativeId || anonymous.has(`claude:${nativeId}`) || row.isArchived || row.transcriptUnavailable || seen.has(nativeId)) continue;
     const lastActiveAt = Number(row.lastActivityAt || row.lastFocusedAt || row.createdAt || 0);

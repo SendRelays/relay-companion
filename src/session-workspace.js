@@ -8,6 +8,7 @@
 // what a Relay is about (see the note above relaySource in mcp.js).
 
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { normalizeOriginKey } from "./repo-identity.js";
 
@@ -74,20 +75,104 @@ function cached(map, key, ttlMs, load, now) {
 }
 
 /**
+ * The checkout a folder is in, read from the files of its git directory: the
+ * folder or the nearest one above it holding `.git` (a directory, or a file
+ * pointing at one, as a linked worktree or submodule has). Used when the git
+ * program cannot answer: it is not on the PATH of the process that started
+ * this one, or it refuses the folder as "dubious ownership" (a checkout made
+ * by another Windows user or copied from another disk). A developer whose git
+ * refused his folder this way on 2026-12-08 got a folder board instead of the
+ * repository board his colleague had shared with him.
+ */
+export async function readCheckoutFiles(cwd) {
+  let dir = path.resolve(String(cwd));
+  for (let depth = 0; depth < 40; depth += 1) {
+    const dotGit = path.join(dir, ".git");
+    const stat = await fs.stat(dotGit).catch(() => null);
+    if (stat) {
+      let gitDir = dotGit;
+      if (stat.isFile()) {
+        const pointer = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(dotGit, "utf8").catch(() => ""));
+        if (!pointer) return null;
+        gitDir = path.resolve(dir, pointer[1].trim());
+      }
+      // A linked worktree keeps its config in the main repository's git directory.
+      const common = (await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(() => "")).trim();
+      const configDir = common ? path.resolve(gitDir, common) : gitDir;
+      const [config, head] = await Promise.all([
+        fs.readFile(path.join(configDir, "config"), "utf8").catch(() => ""),
+        fs.readFile(path.join(gitDir, "HEAD"), "utf8").catch(() => ""),
+      ]);
+      const repo = normalizeOriginKey(originFromConfig(config));
+      const branch = /^ref:\s*refs\/heads\/(.+)$/m.exec(head)?.[1]?.trim() || "";
+      return { ...(repo ? { repo } : {}), folder: path.basename(dir), ...(branch ? { branch } : {}), worktree: dir };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+/** The url of the `origin` remote in a git config file's text; "" when it has none. */
+export function originFromConfig(text) {
+  let inOrigin = false;
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("[")) {
+      inOrigin = /^\[remote\s+"origin"\]$/i.test(line);
+      continue;
+    }
+    if (!inOrigin) continue;
+    const url = /^url\s*=\s*(.+)$/i.exec(line);
+    if (url) return url[1].trim().replace(/^"(.*)"$/, "$1");
+  }
+  return "";
+}
+
+const CHILD_REPO_LIMIT = 5;
+const CHILD_SCAN_LIMIT = 200;
+
+/**
+ * The repositories checked out directly inside a folder that is not itself in
+ * one: a project folder holding several repositories, where a session works
+ * across them. At most five, from the first 200 entries, sorted by name.
+ */
+export async function childRepos(cwd) {
+  const entries = await fs.readdir(path.resolve(String(cwd)), { withFileTypes: true }).catch(() => []);
+  const repos = [];
+  for (const entry of entries.filter((item) => item.isDirectory() && !item.name.startsWith(".")).slice(0, CHILD_SCAN_LIMIT).sort((a, b) => a.name.localeCompare(b.name))) {
+    const child = path.join(path.resolve(String(cwd)), entry.name);
+    if (!(await fs.stat(path.join(child, ".git")).catch(() => null))) continue;
+    const checkout = await readCheckoutFiles(child);
+    if (checkout?.repo && !repos.includes(checkout.repo)) repos.push(checkout.repo);
+    if (repos.length >= CHILD_REPO_LIMIT) break;
+  }
+  return repos;
+}
+
+/**
  * Repo, branch and top-level folder. Cheap enough for the session-directory heartbeat. Never throws.
  * `ttlMs` lets a caller that only needs the repository of a quiet folder reuse an older reading.
+ * When git cannot answer, the checkout is read from its files; a folder that
+ * is in no checkout reports the repositories directly inside it as `repos`.
  */
 export async function sessionCheckout(cwd, { now = Date.now(), ttlMs = CHECKOUT_CACHE_MS } = {}) {
   if (!cwd) return {};
   const key = path.resolve(String(cwd));
   const value = await cached(checkouts, key, ttlMs, async () => {
     const top = (await git(["rev-parse", "--show-toplevel"], key)).trim();
-    if (!top) return { folder: path.basename(key) };
+    if (!top) {
+      const fromFiles = await readCheckoutFiles(key);
+      if (fromFiles) return fromFiles;
+      const repos = await childRepos(key);
+      return { folder: path.basename(key), ...(repos.length ? { repos } : {}) };
+    }
     const [origin, branch] = await Promise.all([
       git(["remote", "get-url", "origin"], top),
       git(["rev-parse", "--abbrev-ref", "HEAD"], top),
     ]);
-    const repo = normalizeOriginKey(origin.trim());
+    const repo = normalizeOriginKey(origin.trim()) || (await readCheckoutFiles(top))?.repo || "";
     return {
       ...(repo ? { repo } : {}),
       folder: path.basename(top),

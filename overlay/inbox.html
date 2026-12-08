@@ -3014,7 +3014,7 @@
   .sx-post-title { margin-top:5px !important; font:500 14px/1.35 var(--serif); color:var(--ink); overflow-wrap:anywhere; }
   .sx-post-body { margin-top:4px !important; font-size:12.5px; line-height:1.55; color:var(--ink-2); white-space:pre-wrap; overflow-wrap:anywhere; }
   .sx-post .sx-proofs, .sx-post .sx-details { margin-top:6px; }
-  .sx-board-head { display:flex; flex-direction:column; gap:4px; padding-top:4px; }
+  .sx-board-head { display:flex; flex-direction:column; gap:4px; padding-top:4px; margin-bottom:10px; }
   .sx-board-head .sx-actions { margin-top:6px; }
   .sx-board-edit { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--hair); border-radius:var(--r-3); background:var(--wash); }
   .sx-board-edit label { display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:var(--muted); }
@@ -3060,7 +3060,14 @@
   .sx-session-folds > .sx-details.warn > summary { color:var(--warn); }
   .sx-session-folds > .sx-details > :not(summary) { margin-top:8px; }
   .sx-session-posts li { margin-top:5px; font-size:12.5px; line-height:1.45; overflow-wrap:anywhere; }
-  .sx-board-title-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+  .sx-board-title-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+  .sx-board-title-row .sx-view-title { margin:0; }
+  /* What the board covers: one small card per repository or folder. */
+  .sx-src-cards { display:inline-flex; flex-wrap:wrap; gap:5px; min-width:0; }
+  .sx-src-card { display:inline-flex; align-items:center; gap:5px; max-width:260px; padding:2px 8px; border:1px solid var(--hair); border-radius:var(--r-1); background:var(--wash); color:var(--ink-2); font-size:11.5px; line-height:18px; }
+  .sx-src-card .sx-src-icon { flex:none; color:var(--muted); }
+  .sx-src-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono, ui-monospace, monospace); }
+  .sx-head-actions { display:inline-flex; align-items:center; gap:6px; margin-left:auto; }
   .sx-rail-chips { display:flex; flex-wrap:wrap; gap:5px; }
   .sx-rail-chip { appearance:none; display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:3px 9px; border:1px solid var(--hair); border-radius:var(--r-1); background:transparent; color:var(--ink-2); font-size:11.5px; cursor:pointer; }
   .sx-rail-chip:hover { background:var(--wash-2); }
@@ -10295,7 +10302,7 @@
     const id = sessionsSelectedBoard();
     if (!id) return;
     const generation = ++sessionsState.boardGeneration;
-    if (sessionsState.boardId !== id) Object.assign(sessionsState, { board:null, boardId:id, boardError:"" });
+    if (sessionsState.boardId !== id) Object.assign(sessionsState, { board:null, boardId:id, boardError:"", aboutOpen:false });
     const { result, error, status } = await sessionsCall(window.relay.sessionsBoard, id);
     if (generation !== sessionsState.boardGeneration || sessionsState.selected !== id) return;
     if (error) {
@@ -10310,7 +10317,7 @@
     const s = sessionsState;
     return { now:Date.now(), fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "", replying:s.replying, wake:s.wake, errors:s.errors,
       armed:s.armed, pending:s.pending, editingBoard:s.editingBoard, boardDraft:s.boardDraft, openDetails:s.openDetails, session:s.session,
-      showAll:s.showAll.has(s.selected), editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft };
+      showAll:s.showAll.has(s.selected), aboutOpen:s.aboutOpen, editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
   // session in the cloud has no Relay app: it reaches Relay only through the
@@ -10732,6 +10739,12 @@
         renderSessions({ force:true });
         loadSessions();
       }
+      return;
+    }
+    if (hit("data-sx-about-toggle")) {
+      const open = Boolean(sessionsState.aboutOpen || sessionsState.editing);
+      Object.assign(sessionsState, { aboutOpen:!open, editing:open ? null : sessionsState.editing, editingBoard:open ? false : sessionsState.editingBoard });
+      renderSessions({ force:true });
       return;
     }
     if (hit("data-sx-board-edit")) {

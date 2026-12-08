@@ -656,7 +656,7 @@
   /** When the overview was fetched and the refresh button: shown in the window's top row beside the logo. */
   function freshHtml(ctx) {
     const updated = `Updated ${ctx?.fetchedAt ? clockTime(new Date(ctx.fetchedAt).toISOString()) : "…"}`;
-    return `<span class="sx-fresh-time">${esc(updated)}</span><span class="sx-faint"> · refreshes every few seconds while this tab is open</span>
+    return `<span class="sx-fresh-time">${esc(updated)}</span>
       <button type="button" class="sx-btn quiet" data-sx-refresh title="${esc(updated)}">Refresh now</button>${ctx?.staleError ? `<span class="sx-error">Last refresh failed: ${esc(ctx.staleError)}</span>` : ""}`;
   }
 
@@ -791,16 +791,21 @@
   }
 
   /** Who is on the board, inviting people, and leaving. Nobody removes anybody. */
-  function peopleHtml(board, ctx) {
+  /** Who is on the board, in full: shown in the Edit panel. */
+  function peopleHtml(board) {
     const people = list(board.people);
     const others = people.filter((person) => !person.you);
     const list_ = others.length
       ? `<ul class="sx-people">${[...people].sort((a, b) => Number(b.you) - Number(a.you)).map(personLineHtml).join("")}</ul>`
-      : `<p class="sx-meta">Only you. Invite a contact to keep their agents in sync with yours here.</p>`;
+      : `<p class="sx-meta">Only you.</p>`;
+    const folder = board.shareable === false ? `<p class="sx-meta">A board for a folder with no git repository can't be shared yet: its name alone is too weak to match on.</p>` : "";
+    return `<div class="sx-people-block"><span class="sx-label">People</span>${list_}${folder}</div>`;
+  }
+
+  /** Invite, and turning off or leaving: buttons in the title row, with their forms and confirmations below it. */
+  function boardControls(board, ctx) {
     let invite = "";
-    if (board.shareable === false) {
-      invite = `<p class="sx-meta">A board for a folder with no git repository can't be shared yet: its name alone is too weak to match on.</p>`;
-    } else if (ctx?.inviting) {
+    if (board.shareable !== false && !board.inactive && ctx?.inviting) {
       invite = `<div class="sx-invite-form">
         <label class="sx-label" for="sx-invite-input">Invite people</label>
         <input class="cv-input" id="sx-invite-input" data-sx-invite-input autocomplete="off" spellcheck="false" placeholder="Search your contacts, or type an email address" value="${esc(ctx.inviteFilter || "")}" />
@@ -810,24 +815,36 @@
       </div>`;
     }
     const notice = ctx?.notices?.invite ? `<p class="sx-meta sx-notice">${esc(ctx.notices.invite)}</p>` : "";
+    if (board.inactive) return { buttons: "", below: notice };
     // Until someone else is on a board there is nobody to leave it to: it is
     // turned off instead, and stays listed until it is turned back on.
     const alone = board.alone ?? activePeople(board).filter((person) => !person.you).length === 0;
-    let leave;
-    if (board.inactive === "left") {
-      return `<div class="sx-people-block"><span class="sx-label">People</span>${list_}</div>`;
-    } else if (board.inactive === "disabled") {
-      leave = "";
-    } else if (ctx?.armed === `leave:${board.boardId}`) {
-      leave = alone
+    let confirm = "";
+    if (ctx?.armed === `leave:${board.boardId}`) {
+      confirm = alone
         ? `<div class="sx-confirm"><p>Turn off ${esc(board.name)}? Your agents stop reading from and posting to it, and sessions in its repository get no board. It stays in your list with everything on it, and you can turn it back on.</p>
         <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-disable-confirm="${esc(board.boardId)}"${busy(ctx, "leave")}>Turn off board</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, "leave")}</div></div>`
         : `<div class="sx-confirm"><p>Leave ${esc(board.name)}? Your agents stop reading from and posting to it. Everything already posted on it stays there for everyone else, and can't be taken back. It stays in your list, showing what was there until you left.</p>
         <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-leave-confirm="${esc(board.boardId)}"${busy(ctx, "leave")}>Leave board</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, "leave")}</div></div>`;
-    } else {
-      leave = `<div class="sx-actions">${board.shareable === false || ctx?.inviting ? "" : '<button type="button" class="sx-btn" data-sx-invite>Invite</button>'}<button type="button" class="sx-btn quiet" data-sx-leave="${esc(board.boardId)}">${alone ? "Turn off board" : "Leave board"}</button></div>`;
     }
-    return `<div class="sx-people-block"><span class="sx-label">People</span>${list_}${notice}${invite}${leave}</div>`;
+    const buttons = `${board.shareable === false || ctx?.inviting ? "" : '<button type="button" class="sx-btn" data-sx-invite>Invite</button>'}<button type="button" class="sx-btn quiet" data-sx-leave="${esc(board.boardId)}">${alone ? "Turn off" : "Leave"}</button>`;
+    return { buttons, below: `${notice}${invite}${confirm}` };
+  }
+
+  const ICON_REPO = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2.2 3-5.6 3.9"/></svg>';
+  const ICON_FOLDER = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></svg>';
+  const ICON_MANDATE = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 2.5h9v11h-9zM5.8 6h4.4M5.8 8.5h4.4M5.8 11h2.6"/></svg>';
+
+  /** What the board covers, as small cards: one per repository or folder. */
+  function sourceCardsHtml(board) {
+    let sources = list(board?.sources);
+    if (!sources.length && /^(repo|folder):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: board.kind === "folder" ? "folder" : "repo", name: board.name }];
+    const cards = sources.map((source) => {
+      const { label, text } = sourceText(source);
+      return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${source.kind === "folder" ? ICON_FOLDER : ICON_REPO}<span class="sx-src-name">${esc(text)}</span></span>`;
+    });
+    if (board?.kind === "mandate" || !sources.length) cards.push(`<span class="sx-src-card" title="Anything that matches its mandate">${ICON_MANDATE}<span class="sx-src-name">Mandate</span></span>`);
+    return `<span class="sx-src-cards">${cards.join("")}</span>`;
   }
 
   /** An invitation: everything joining shares, said before the person answers. */
@@ -886,11 +903,26 @@
         <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-board-save="${esc(board.boardId)}"${busy(ctx, "board")}>${ctx?.pending?.has?.("board") ? "Saving…" : "Save"}</button><button type="button" class="sx-btn quiet" data-sx-board-cancel>Cancel</button>${errorLine(ctx, "board")}</div>
       </div>`;
     }
+    const open = aboutOpen(ctx);
+    const controls = boardControls(board, ctx);
+    const others = activePeople(board).filter((person) => !person.you).map((person) => person.name || "Someone");
+    const withLine = others.length ? `With ${others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others.at(-1)}` : others[0]}` : "";
+    const meta = [board.endeavour || "", withLine].filter(Boolean).join(" · ");
     return `<div class="sx-board-head">
-      <div class="sx-board-title-row"><h2 class="sx-view-title">${esc(board.name)}</h2><button type="button" class="sx-btn quiet" data-sx-board-edit>Rename</button></div>
-      ${board.endeavour ? `<p class="sx-meta">${esc(board.endeavour)}</p>` : ""}
+      <div class="sx-board-title-row">
+        <h2 class="sx-view-title">${esc(board.name)}</h2>
+        ${sourceCardsHtml(board)}
+        <span class="sx-head-actions"><button type="button" class="sx-btn quiet${open ? " on" : ""}" data-sx-about-toggle aria-expanded="${open}">${open ? "Done" : "Edit"}</button>${controls.buttons}</span>
+      </div>
+      ${meta ? `<p class="sx-meta">${esc(meta)}</p>` : ""}
       ${errorLine(ctx, "board")}
+      ${controls.below}
     </div>`;
+  }
+
+  /** The Edit panel is open while the person asked for it or is editing something in it. */
+  function aboutOpen(ctx) {
+    return Boolean(ctx?.aboutOpen || ctx?.editing);
   }
 
   /** A board turned off or left: still listed and readable, not followed by any agent of this person's. */
@@ -928,18 +960,17 @@
     let feed;
     if (items.length) feed = `<ol class="sx-feed">${items.map((item) => (item.kind === "thread" ? threadCardHtml(item, ctx, board.key) : postCardHtml(item, ctx, board.key))).join("")}</ol>`;
     else if (posts.length) feed = `<p class="sx-none">Nothing to flag yet: no decisions, findings, questions or finished work among the latest posts.</p>`;
-    else feed = `<p class="sx-none">No session has posted on this board yet. Sessions post when they start a piece of work, reach a milestone or finish.</p>`;
+    else feed = "";
     return `<div class="sx-board" data-sx-board="${esc(board.boardId)}">
       ${boardHeaderHtml(board, ctx)}
       ${termsBannerHtml(board, ctx)}
       ${inactiveBannerHtml(board, ctx)}
-      <div class="sx-board-about">
-        ${sourcesHtml(board)}
+      ${aboutOpen(ctx) ? `<div class="sx-board-about">
+        ${board.inactive === "left" ? "" : `<div class="sx-text-head"><span class="sx-label">Name</span><button type="button" class="sx-btn quiet" data-sx-board-edit>Rename</button></div>`}
         ${textBlockHtml(board, ctx, "mandate")}
         ${textBlockHtml(board, ctx, "note")}
-        ${peopleHtml(board, ctx)}
-      </div>
-      <p class="sx-note-text sx-feed-lead">What the sessions on this board are working on, latest first. Open a card to see its posts, and tap a session's name to see what it's doing.</p>
+        ${peopleHtml(board)}
+      </div>` : ""}
       ${filter}
       ${feed}
     </div>`;

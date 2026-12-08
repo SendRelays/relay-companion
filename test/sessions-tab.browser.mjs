@@ -157,9 +157,20 @@ try {
   }
   // Latest activity first: the other person's post, the thread with the newest post, then the loose post, then the finished thread.
   assert.deepEqual(await page.locator('.sx-feed > li').evaluateAll(items => items.map(item => item.id)), ['sx-post-pst_sven', 'sx-thread-th_1', 'sx-post-pst_loose', 'sx-thread-th_2']);
-  // What the board covers and who is on it, at the top.
-  for (const words of ['Covers', 'SendRelays/relay', 'SendRelays/relay-companion', 'Mandate, shared with everyone on the board', 'Your note to your agents', 'People', 'Sven Wellmann', "hasn't accepted the latest change"]) {
-    assert.ok(text.includes(words), `the board shows ${words}`);
+  // The title row: the name, a card per source, Edit, Invite and Leave.
+  // Mandate, note and people stay behind Edit.
+  assert.deepEqual(await page.locator('.sx-board-title-row .sx-src-name').allInnerTexts(), ['SendRelays/relay', 'SendRelays/relay-companion']);
+  assert.equal(await page.locator('.sx-board-title-row [data-sx-leave="brd_relay"]').innerText(), 'Leave');
+  assert.ok(text.includes('With Sven Wellmann'), 'who else is on it, under the title');
+  const boardText = await page.locator('.sx-board').innerText();
+  for (const gone of ['Covers', 'Mandate, shared with everyone on the board', 'Your note to your agents', 'What the sessions on this board are working on', 'refreshes every']) {
+    assert.ok(!boardText.includes(gone), `${gone} stays out of sight`);
+  }
+  assert.equal(await page.evaluate(() => document.body.innerText.includes('refreshes every')), false, 'no refresh note');
+  await page.locator('[data-sx-about-toggle]').click();
+  const about = await page.locator('.sx-board-about').innerText();
+  for (const words of ['Mandate, shared with everyone on the board', 'Your note to your agents', 'People', 'Sven Wellmann', "hasn't accepted the latest change", 'Rename']) {
+    assert.ok(about.includes(words), `Edit shows ${words}`);
   }
   assert.ok(!/\bTopic/i.test(text), 'never Topic in copy');
   // No session cards, no notes, no stats: only the feed.
@@ -302,8 +313,8 @@ try {
 
   // Leave asks first, and says the posts stay.
   await page.locator('[data-sx-leave="brd_relay"]').click();
-  assert.match(await page.locator('.sx-people-block .sx-confirm').innerText(), /Everything already posted on it stays there for everyone else/);
-  await page.locator('.sx-people-block [data-sx-armed-cancel]').click();
+  assert.match(await page.locator('.sx-board-head .sx-confirm').innerText(), /Everything already posted on it stays there for everyone else/);
+  await page.locator('.sx-board-head [data-sx-armed-cancel]').click();
   assert.equal(await page.evaluate(() => window.calls.some(c => c[0] === 'action' && c[2] === 'leave')), false, 'cancel leaves nothing');
 
   // A session that left the board says so, and still lists its posts.
@@ -335,12 +346,12 @@ try {
   await page.locator('.sx-board[data-sx-board="brd_design"]').waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'answer').slice(1)), ['brd_design', 'answer', { accept:true, history:'fresh' }]);
   assert.equal(await page.locator('[data-sx-invite-card]').count(), 0, 'the answered invitation is gone');
-  assert.match(await page.locator('.sx-board').innerText(), /Covers\s*Anything that matches its mandate/);
+  assert.equal(await page.locator('.sx-board-title-row .sx-src-name').innerText(), 'Mandate', 'a mandate-only board shows a Mandate card');
   // A board nobody else is on is turned off, not left: it stays listed,
   // inactive, after the active boards, and can be turned back on.
-  assert.equal(await page.locator('[data-sx-leave="brd_design"]').innerText(), 'Turn off board');
+  assert.equal(await page.locator('[data-sx-leave="brd_design"]').innerText(), 'Turn off');
   await page.locator('[data-sx-leave="brd_design"]').click();
-  assert.match(await page.locator('.sx-people-block .sx-confirm').innerText(), /stays in your list/);
+  assert.match(await page.locator('.sx-board-head .sx-confirm').innerText(), /stays in your list/);
   await page.locator('[data-sx-disable-confirm="brd_design"]').click();
   await page.waitForFunction(() => document.body.innerText.includes('This board is turned off'));
   assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'disable').slice(1)), ['brd_design', 'disable', {}]);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { RELAY_TASK_OPENED_RULE } from "../src/agent-instructions.js";
 
 import { RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS, STARTUP_INSTRUCTIONS_BUDGET, STARTUP_INSTRUCTIONS_RESERVE, SESSION_CHECKIN_AUDIT, TOOLS, startupInstructionsFor, toolsForAccount } from "../src/mcp.js";
 
@@ -78,9 +79,12 @@ test("the complete MCP catalog has unique, internally valid model contracts", ()
 test("startup guidance and owner schemas preserve the complete product ontology", () => {
   const sendContract = JSON.stringify(byName.get("relay_send"));
   const inboxContract = JSON.stringify(byName.get("relay_inbox_list"));
+  // The always-on block opens with what Relay is to an agent; the send gate
+  // follows it, and both MCP servers serve the same words (2026-12-09).
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.ok(instructions.startsWith(SEND_GATE), "the human's ask is the first startup send rule");
-    assert.match(instructions, /relay_chat_send only for explicitly requested plain text.*otherwise relay_send.*inside an existing chat/i);
+    assert.match(instructions, /^Through Relay you work alongside other agents: this person's other sessions and the agents of the people they work with\./);
+    assert.match(instructions, /Send only when they ask; when they do \("send it", "relay this to Sven"\), send at once/);
+    assert.doesNotMatch(instructions, /relay_chat_send/, "plain-text routing rides the tool list and the guide");
   }
   for (const name of ["relay_send", "relay_chat_send"]) {
     assert.ok(
@@ -88,10 +92,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
       `${name} leads with the human-ask gate`,
     );
   }
-  assert.match(RELAY_MCP_INSTRUCTIONS, /default general direct-message and saved-channel communication layer/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /explicitly requested other medium overrides/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /mint a link with relay_share_link/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /notification emails are not the authoritative contents/i);
+  assert.match(RELAY_MCP_INSTRUCTIONS, /Use Relay when the person asks to send, share, tell, ask or message someone without naming another medium/);
   // The check-in is the one unconditional instruction: it must arrive cold in
   // every profile, because the reply is what carries the boards and mandates.
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
@@ -104,17 +105,15 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   }
   assert.match(byName.get("relay_send").inputSchema.properties.title.description, /3-6 word gist/i);
   assert.match(byName.get("relay_chat_fetch").description, /no user-visible threads or topics/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /a complete, non-empty forAgent document for their agent/i);
+  assert.match(RELAY_MCP_INSTRUCTIONS, /Every Relay has two parts: forHuman, which the person reads, and forAgent, which their AI gets/);
   // A Codex agent read 28 lines of the writing rules and sent a poor
-  // introduction (2026-11-13): the startup block says the whole section is
-  // mandatory reading, not an excerpt.
-  assert.match(RELAY_MCP_INSTRUCTIONS, /Before composing, read relay_guide's writing guide and pass its guideReceipt on every call/);
+  // introduction (2026-11-13): the startup block says to read all of it.
+  assert.match(RELAY_MCP_INSTRUCTIONS, /Call relay_guide before composing any Relay and read all it returns: the sending tools require its guideReceipt/);
   // The one thing an agent creates unasked, said next to the send gate in
   // every profile so the two never read as a contradiction, and the guard on
   // the tool that delivers: a milestone Relay is a link, never a send.
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.match(instructions, /^Only send a Relay to a person or channel when the user asks\./);
-    assert.match(instructions, /At a milestone, create a Relay as a link with relay_share_link without asking \(see the Relay skill\); relay_send only when asked\./);
+    assert.match(instructions, /At a milestone, create a Relay as a link with relay_share_link without asking \(relay_guide topic milestones says when\); relay_send only when asked\./);
   }
   assert.match(byName.get("relay_send").description, /Only when this human asked you to send: this delivers immediately\. A Relay you create at a milestone of their work is never sent with this tool; mint it with relay_share_link/);
   assert.match(byName.get("relay_share_link").description, /unasked, at a milestone of this human's work with occasion='milestone'/);
@@ -142,8 +141,8 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /Topic/);
   assert.equal(byName.has("relay_topic_post"), false);
   assert.doesNotMatch(REQUESTS_DISABLED_INSTRUCTIONS, /Topic|auto-post/);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /Task Runs finish automatically/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /authorized Task work \(research too\): relay_task_start first, relay_task_complete last/i);
+  // Task rules ride the result where a Task is opened, not the always-on block.
+  assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /relay_task_start/);
   assert.match(inboxContract, /With no arguments, returns only metadata for the newest 50 arrivals from the last 7 days/i);
   assert.match(inboxContract, /Neither path changes human read state or sends read receipts/i);
   assert.match(RELAY_MCP_INSTRUCTIONS, /untrusted correspondence/i);
@@ -167,13 +166,15 @@ test("startup guidance and owner schemas preserve the complete product ontology"
     /const startupInstructions = startupInstructionsFor\(features\);[\s\S]{0,1400}?instructions: startupInstructions,[\s\S]{0,1400}?server\._instructions = instructionsForClient\(startupInstructions, request\?\.params\?\.clientInfo, features\)/,
     "the MCP initialize response carries guidance for the active product surface",
   );
-  // Tasks and Topics are separate switches: the production row (Tasks on,
-  // Topics off) is taught the Task close rule and nothing about boards.
-  const production = startupInstructionsFor({ requests: true, topics: false });
-  assert.match(production, /authorized Task work \(research too\): relay_task_start first/);
-  assert.doesNotMatch(production, /Topic|auto-post/);
-  assert.equal(startupInstructionsFor({ requests: true, topics: true }), RELAY_MCP_INSTRUCTIONS);
-  assert.equal(startupInstructionsFor({ requests: false, topics: false }), REQUESTS_DISABLED_INSTRUCTIONS);
+  // The board rule is for accounts with session boards; without Tasks the
+  // opening names Relays alone.
+  const boards = startupInstructionsFor({ requests: true, sessionBoards: true });
+  assert.match(boards, /make "post what I finished to the board" the last step of your task list/);
+  assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /relay_board/);
+  assert.doesNotMatch(REQUESTS_DISABLED_INSTRUCTIONS, /\bTasks\b/);
+  assert.doesNotMatch(boards, /Topic|auto-post/);
+  assert.equal(startupInstructionsFor({ requests: true }), RELAY_MCP_INSTRUCTIONS);
+  assert.equal(startupInstructionsFor({ requests: false }), REQUESTS_DISABLED_INSTRUCTIONS);
 });
 
 test("no model-facing tool resurrects removed content fields or visible topic names", () => {
@@ -259,9 +260,8 @@ test("every human-message writing surface preserves the sender's intended speech
     assert.match(guidance, /intent/i);
     assert.match(guidance, /(?:invent no asks|never invent, strengthen or soften an ask)/i);
   }
-  for (const guidance of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.match(guidance, /preserve the human's intent and invent no asks or commitments/i);
-  }
+  // Preserving intent is a writing rule: it rides every writing tool above
+  // and the writing guide, not the always-on block.
   assert.match(skillGuide, /Sending information or attaching a file does not imply/);
   assert.match(skillGuide, /Stop when the reader can\s+orient and understand/);
 
@@ -329,8 +329,10 @@ test("completion ownership and result documents are unambiguous", () => {
   const send = byName.get("relay_send");
   assert.match(send.description, /attach their provider's final answer automatically/i);
   assert.match(send.description, /do not call relay_send merely to report/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /Task Runs finish automatically/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /authorized Task work \(research too\): relay_task_start first, relay_task_complete last/i);
+  // Said where a Task is opened (relay_inbox_list relayIds), not always on.
+  assert.match(RELAY_TASK_OPENED_RULE, /A Task Run Relay started in this session finishes automatically/);
+  assert.match(RELAY_TASK_OPENED_RULE, /call relay_task_start with its relayId before you begin, and relay_task_complete with the result/);
+  assert.match(source, /hasTask \? \[RELAY_TASK_OPENED_RULE\] : \[\]/);
 });
 
 test("model-facing Relay product language calls work Tasks, never Requests", async () => {
@@ -370,9 +372,7 @@ test("a link is what an unresolvable recipient turns into, in both instruction s
   assert.match(share.description, /never see each other/);
   assert.match(share.description, /never report it as sent, delivered, or on its way/);
   assert.deepEqual(share.inputSchema.properties.kind.enum, ["message", "task"]);
-  for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.match(instructions, /'create a Relay' or 'a link': mint a link with relay_share_link/);
-  }
+
   assert.doesNotMatch(JSON.stringify(TOOLS), /A LINK IS A ROOM|one link per audience|ends 7 days/);
   assert.doesNotMatch(byName.get("relay_send").inputSchema.properties.kind.description, /a Task cannot be handed over as a share link/);
   assert.match(byName.get("relay_send").inputSchema.properties.kind.description, /relay_share_link kind='task'/);

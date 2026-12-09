@@ -676,13 +676,24 @@
   function sourceText(source) {
     const key = String(source?.key || "");
     if (source?.kind === "folder") return { label: "Folder", text: source.name || key.replace(/^folder:/, "") };
+    if (source?.kind === "org" || key.startsWith("org:")) return { label: "Every repository in", text: key.replace(/^org:(github\.com\/)?/, "") || source?.name || "" };
     return { label: "Repository", text: key.replace(/^repo:(github\.com\/)?/, "") || source?.name || "" };
+  }
+
+  /** What a board's own key covers: a repository, a folder or a whole organisation. */
+  function ownKind(board) {
+    if (String(board?.key || "").startsWith("org:")) return "org";
+    return board?.kind === "folder" ? "folder" : "repo";
+  }
+
+  function sourceIcon(source) {
+    return source.kind === "folder" ? ICON_FOLDER : source.kind === "org" ? ICON_ORG : ICON_REPO;
   }
 
   /** The board's sources, said plainly, so it is clear why work lands here. */
   function sourcesHtml(board) {
     let sources = list(board?.sources);
-    if (!sources.length && /^(repo|folder):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: board.kind === "folder" ? "folder" : "repo", name: board.name }];
+    if (!sources.length && /^(repo|folder|org):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: ownKind(board), name: board.name }];
     const parts = sources.map((source) => {
       const { label, text } = sourceText(source);
       return `<span class="sx-source"><span class="sx-label">${esc(label)}</span> <code>${esc(text)}</code></span>`;
@@ -833,15 +844,16 @@
 
   const ICON_REPO = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2.2 3-5.6 3.9"/></svg>';
   const ICON_FOLDER = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></svg>';
+  const ICON_ORG = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.8" y="2.5" width="5" height="5" rx="1"/><rect x="9.2" y="2.5" width="5" height="5" rx="1"/><rect x="1.8" y="9.5" width="5" height="5" rx="1"/><rect x="9.2" y="9.5" width="5" height="5" rx="1"/></svg>';
   const ICON_MANDATE = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 2.5h9v11h-9zM5.8 6h4.4M5.8 8.5h4.4M5.8 11h2.6"/></svg>';
 
   /** What the board covers, as small cards: one per repository or folder. */
   function sourceCardsHtml(board) {
     let sources = list(board?.sources);
-    if (!sources.length && /^(repo|folder):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: board.kind === "folder" ? "folder" : "repo", name: board.name }];
+    if (!sources.length && /^(repo|folder|org):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: ownKind(board), name: board.name }];
     const cards = sources.map((source) => {
       const { label, text } = sourceText(source);
-      return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${source.kind === "folder" ? ICON_FOLDER : ICON_REPO}<span class="sx-src-name">${esc(text)}</span></span>`;
+      return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${sourceIcon(source)}<span class="sx-src-name">${esc(text)}</span></span>`;
     });
     if (board?.kind === "mandate" || !sources.length) cards.push(`<span class="sx-src-card" title="Anything that matches its mandate">${ICON_MANDATE}<span class="sx-src-name">Mandate</span></span>`);
     return `<span class="sx-src-cards">${cards.join("")}</span>`;
@@ -858,7 +870,7 @@
     return list(sources)
       .map((source) => {
         const { label, text } = sourceText(source);
-        return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${source.kind === "folder" ? ICON_FOLDER : ICON_REPO}<span class="sx-src-name">${esc(text)}</span></span>`;
+        return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${sourceIcon(source)}<span class="sx-src-name">${esc(text)}</span></span>`;
       })
       .join("");
   }
@@ -900,10 +912,10 @@
     if (!list(picks).length) return `<p class="sx-invite-text">${viewer === "joiner" ? "None of your boards" : "None of their boards"}: nothing from before is brought across.</p>`;
     return `<ul class="sx-map-summary">${list(picks)
       .map((pick) => {
-        const keeps = list(pick.keeps).filter((source) => source.kind === "repo");
+        const keeps = list(pick.keeps).filter((source) => source.kind !== "folder");
         const whole = !keeps.length;
         return `<li><span class="sx-strong">${esc(pick.name)}</span>${whole ? ` <span class="sx-meta">· the whole board${history === "fresh" ? ", without its posts" : ", with its posts"}</span>` : ` <span class="sx-meta">· split: only part of it</span>`}
-          <div class="sx-map-line"><span class="sx-label">Syncs</span>${sourceChips(list(pick.sources).filter((source) => source.kind === "repo")) || '<span class="sx-meta">its mandate</span>'}</div>
+          <div class="sx-map-line"><span class="sx-label">Syncs</span>${sourceChips(list(pick.sources).filter((source) => source.kind !== "folder")) || '<span class="sx-meta">its mandate</span>'}</div>
           ${whole ? "" : `<div class="sx-map-line"><span class="sx-label">Stays private</span>${sourceChips(keeps)}</div>`}</li>`;
       })
       .join("")}</ul>`;
@@ -935,7 +947,7 @@
       .map((candidate) => {
         const picked = draft.picks.get(candidate.boardId);
         const sources = list(candidate.sources);
-        const repos = sources.filter((source) => source.kind === "repo");
+        const repos = sources.filter((source) => source.kind !== "folder");
         const sourceRows = picked && repos.length > 1
           ? `<div class="sx-map-sources">${repos
               .map((source) => `<label class="sx-pick-row"><input type="checkbox" data-sx-map-source="${esc(source.key)}" data-sx-map-board="${esc(candidate.boardId)}" data-sx-map-invite="${esc(id)}"${picked.has(source.key) ? " checked" : ""} /><span class="sx-pick-name">${esc(sourceText(source).text)}</span>${shared.has(source.key) ? '<span class="sx-meta">also on this board</span>' : '<span class="sx-meta">not on this board yet: syncing it adds it</span>'}</label>`)
@@ -953,7 +965,7 @@
     return `<div class="sx-map" data-sx-map="${esc(id)}">
       ${sentBack}
       <p class="sx-callout-head">Choose what syncs</p>
-      <p class="sx-invite-text">Relay couldn't tell on its own which of your boards covers the same work as this one, which covers ${sourceChips(list(invite.sources).filter((source) => source.kind === "repo")) || "what its mandate says"}. Pick each of your boards that does. A board that also covers other work can be split: only the repositories you pick sync, the rest stay private to you. ${esc(who)} will see exactly what you pick and confirm it before anything syncs.</p>
+      <p class="sx-invite-text">Relay couldn't tell on its own which of your boards covers the same work as this one, which covers ${sourceChips(list(invite.sources).filter((source) => source.kind !== "folder")) || "what its mandate says"}. Pick each of your boards that does. A board that also covers other work can be split: only the repositories you pick sync, the rest stay private to you. ${esc(who)} will see exactly what you pick and confirm it before anything syncs.</p>
       <ul class="sx-map-candidates">${rows || '<li class="sx-meta">You have no boards of your own to bring.</li>'}</ul>
       ${pickedCount ? `<label class="sx-pick-row"><input type="checkbox" data-sx-map-history="${esc(id)}"${draft.history === "merge" ? " checked" : ""} /><span class="sx-pick-name">Bring the posts of boards I sync whole</span><span class="sx-meta">a split board keeps its posts</span></label>` : ""}
       <label class="sx-field">Note for ${esc(who)} (optional)<input class="cv-input" data-sx-map-note="${esc(id)}" maxlength="1000" value="${esc(draft.note)}" placeholder="For example: my folder holds both the app and the API" /></label>
@@ -1021,16 +1033,24 @@
     return `<section class="sx-invites" aria-label="Invitations"><p class="sx-rail-label">${items.length === 1 ? "An invitation" : `${items.length} invitations`}</p><ul>${items.map((invite) => inviteCardHtml(invite, ctx)).join("")}</ul></section>`;
   }
 
-  /** New board: a name and a mandate saying what belongs on it. */
+  /** New board: for a whole organisation, or a name and a mandate saying what belongs on it. */
   function newBoardHtml(ctx) {
     const draft = ctx?.createDraft || {};
+    const org = draft.mode === "org";
     const length = String(draft.mandate || "").trim().length;
+    const modes = `<div class="sx-actions" role="radiogroup" aria-label="What the board covers"><button type="button" role="radio" aria-checked="${org}" class="sx-btn${org ? " primary" : " quiet"}" data-sx-create-mode="org">A whole organisation</button><button type="button" role="radio" aria-checked="${!org}" class="sx-btn${org ? " quiet" : " primary"}" data-sx-create-mode="mandate">A mandate</button></div>`;
+    const fields = org
+      ? `<label class="sx-field">Organisation<input class="cv-input" data-sx-create-org maxlength="300" placeholder="For example: sendrelays or github.com/sendrelays" value="${esc(draft.org || "")}" /></label>
+      <p class="sx-meta">Every repository under it that you work in lands here, including ones you clone later. Your boards for its repositories become this one; a board that also covers work outside it stays as it is, and so does a board that names one of its repositories.</p>
+      <label class="sx-field">Name (optional)<input class="cv-input" data-sx-create-name maxlength="120" placeholder="The organisation's name" value="${esc(draft.name || "")}" /></label>`
+      : `<label class="sx-field">Name<input class="cv-input" data-sx-create-name maxlength="120" placeholder="For example: Product thinking" value="${esc(draft.name || "")}" /></label>
+      <label class="sx-field">Mandate<textarea class="cv-input" data-sx-create-mandate rows="5" maxlength="4000" placeholder="For example: ideas and decisions about onboarding, pricing and how we explain the product. Not code changes.">${esc(draft.mandate || "")}</textarea></label>
+      <p class="sx-meta" data-sx-create-count>${length < 20 ? `At least 20 characters (${length} so far).` : "Your agents read this before they post here."}</p>`;
     return `<section class="sx-new-board">
       <h2 class="sx-view-title">New board</h2>
-      <p class="sx-note-text">A board for work that isn't tied to one repository. Its mandate says what belongs on it, and your agents post matching work here from any project. You can share it with your contacts once it exists.</p>
-      <label class="sx-field">Name<input class="cv-input" data-sx-create-name maxlength="120" placeholder="For example: Product thinking" value="${esc(draft.name || "")}" /></label>
-      <label class="sx-field">Mandate<textarea class="cv-input" data-sx-create-mandate rows="5" maxlength="4000" placeholder="For example: ideas and decisions about onboarding, pricing and how we explain the product. Not code changes.">${esc(draft.mandate || "")}</textarea></label>
-      <p class="sx-meta" data-sx-create-count>${length < 20 ? `At least 20 characters (${length} so far).` : "Your agents read this before they post here."}</p>
+      <p class="sx-note-text">Your repositories get a board each by themselves. Make one here for a whole organisation, so all of its repositories share one board, or for work that isn't tied to a repository: its mandate says what belongs on it, and your agents post matching work here from any project. You can share it with your contacts once it exists.</p>
+      ${modes}
+      ${fields}
       <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-create-save${busy(ctx, "create")}>${ctx?.pending?.has?.("create") ? "Creating…" : "Create board"}</button><button type="button" class="sx-btn quiet" data-sx-create-cancel>Cancel</button>${errorLine(ctx, "create")}</div>
     </section>`;
   }

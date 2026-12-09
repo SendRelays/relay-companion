@@ -98,14 +98,14 @@ test("the board renders a count-only result line while it is not quiet, without 
   recordAgentRelayIndex(home, scope, { items: [relay(2, nowMs, { sender: { name: "Sven" } }), relay(1, nowMs)] }, { nowMs: nowMs + 5000 });
   recordAgentTopicIndex(home, scope, { topics: [topic("tpc_dev", { postCount: 4, latestPostAt: "2026-09-11T09:05:00.000Z" })] });
   const notice = board.notice();
-  assert.equal(notice, "NEW since this session last checked: Relays: 2. Topic updates: 1. Call relay_session_updates for the records.");
+  assert.equal(notice, "NEW since this session last checked: Relays: 2. Topic updates: 1. Call relay_session_updates for the records; mention one to the person only when it bears on the current work.");
   assert.doesNotMatch(notice, /Sven|Title|tpc_dev/);
   // Reading the line is not an announcement: the watcher still sees the change once.
   assert.equal(board.refresh().changed, true);
   assert.equal(board.notice(), notice, "reading the line consumes nothing");
   assert.equal(board.notice(), notice);
   // Off the developer row the line counts Relays only.
-  assert.equal(noticeForResult({ newRelays: [{}], topicChanges: [{}] }, { topicsEnabled: false }), "NEW since this session last checked: Relays: 1. Call relay_session_updates for the records.");
+  assert.equal(noticeForResult({ newRelays: [{}], topicChanges: [{}] }, { topicsEnabled: false }), "NEW since this session last checked: Relays: 1. Call relay_session_updates for the records; mention one to the person only when it bears on the current work.");
   assert.equal(noticeForResult({ newRelays: [], topicChanges: [{}] }, { topicsEnabled: false }), "");
   // Taking the board clears the line.
   board.take();
@@ -244,4 +244,35 @@ test("a session is never told about its own topic posts, whether the snapshot la
   const { digest } = board.refresh();
   assert.equal(digest.topicChanges.length, 1);
   assert.equal(digest.topicChanges[0].newPosts, 1);
+});
+
+// A session told once, at startup, to keep its board in step mostly never
+// posted (2026-12-09). Until it has read its board and posted a plan, the
+// line rides every Relay result; posting clears it, finishing ends the round,
+// and a fresh read at the start of new work begins another.
+test("the notice carries a board line until the session has read its board and posted a plan", () => {
+  const home = tempHome();
+  const scope = "dev_token";
+  const nowMs = Date.parse("2026-12-09T09:00:00.000Z");
+  recordAgentRelayIndex(home, scope, { items: [] }, { nowMs });
+  const off = createSessionDigest({ homeDir: home, accountScope: scope, sessionKey: "ses_no_boards", nowMs });
+  assert.equal(off.notice(), "", "an account without boards hears nothing about them");
+
+  const board = createSessionDigest({ homeDir: home, accountScope: scope, sessionKey: "ses_board", boardsEnabled: () => true, nowMs });
+  assert.match(board.notice(), /^Session board: not read in this session\. Read it with relay_board action read/);
+  board.recordBoardRead({ boards: [{ name: "sendrelays/relay", you: { intents: [] } }] }, { fresh: true });
+  assert.match(board.notice(), /this session has no plan on "sendrelays\/relay"\. Post it with relay_board_post/);
+  assert.match(board.refresh().description, /no plan on "sendrelays\/relay"/, "the description says it too");
+  board.recordBoardPost("started");
+  assert.equal(board.notice(), "");
+  board.recordBoardPost("done");
+  assert.equal(board.notice(), "", "a finished round is quiet, even through the closing check-in");
+  board.recordBoardRead({ boards: [{ name: "sendrelays/relay", you: { intents: [] } }] });
+  assert.equal(board.notice(), "", "the check-in's read does not start a new round");
+  board.recordBoardRead({ boards: [{ name: "sendrelays/relay", you: { intents: [] } }] }, { fresh: true });
+  assert.match(board.notice(), /no plan on/, "reading the board for new work does");
+  // A board read only as a visitor is not this session's board.
+  const visitor = createSessionDigest({ homeDir: home, accountScope: scope, sessionKey: "ses_visit", boardsEnabled: () => true, nowMs });
+  visitor.recordBoardRead({ boards: [{ name: "other", visiting: true, you: { intents: [] } }] }, { fresh: true });
+  assert.match(visitor.notice(), /not read in this session/);
 });

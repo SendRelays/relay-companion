@@ -81,8 +81,8 @@ async function inspectMcp({ developer = false, staff = false, updateChannel = "s
 test("MCP initialize returns complete startup teachings before tools are selected", async () => {
   const messages = await inspectMcp({ developer: false });
   assert.equal(messages.instructions, PRODUCTION_INSTRUCTIONS);
-  assert.match(messages.instructions, /relay_task_start/);
-  assert.doesNotMatch(messages.instructions, /Topic/);
+  assert.match(messages.instructions, /^Through Relay you work alongside other agents/);
+  assert.doesNotMatch(messages.instructions, /Topic|relay_board/);
   assert.deepEqual(
     new Set(messages.tools.map((tool) => tool.name)),
     PRODUCTION_ORDINARY_RELAY_TOOL_NAMES,
@@ -116,7 +116,7 @@ test("MCP initialize returns complete startup teachings before tools are selecte
   const full = await inspectMcp({ developer: true, staff: true, updateChannel: "dev" });
   // A saved developer bit without a verified device profile grants no
   // developer tools, even when the configured channel is Dev.
-  assert.equal(startupInstructionsFor({ requests: true, topics: true }), RELAY_MCP_INSTRUCTIONS);
+  assert.equal(startupInstructionsFor({ requests: true }), RELAY_MCP_INSTRUCTIONS);
   assert.equal(full.instructions, PRODUCTION_INSTRUCTIONS);
   assert.deepEqual(new Set(full.tools.map((tool) => tool.name)), PRODUCTION_ORDINARY_RELAY_TOOL_NAMES);
   assert.doesNotMatch(full.instructions, /relay_todo_|todoStatuses/);

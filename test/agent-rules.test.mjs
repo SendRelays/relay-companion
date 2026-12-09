@@ -16,7 +16,7 @@ function tempHome(t, label) {
   return homeDir;
 }
 
-test("the Claude Code rules file carries the milestone doctrine and is Relay-owned", async (t) => {
+test("the Claude Code rules file carries the milestone and board doctrine and is Relay-owned", async (t) => {
   const homeDir = tempHome(t, "install");
   const options = { homeDir, env: {} };
   const file = rules.claudeRulesPath(options);
@@ -26,7 +26,10 @@ test("the Claude Code rules file carries the milestone doctrine and is Relay-own
   assert.equal(installed.status, "installed");
   const text = fs.readFileSync(file, "utf8");
   assert.match(text, /^<!-- Relay rules \(skill 1\.2\.3\)\./, "the first line says whose file this is and what happens to edits");
-  assert.ok(text.endsWith(content.milestoneGuide), "the doctrine is the file");
+  assert.ok(text.includes(content.milestoneGuide), "the milestone doctrine is in the file");
+  assert.ok(text.endsWith(content.boardGuide), "the board doctrine closes it");
+  assert.match(text, /## Keeping Relay's session board in step/);
+  assert.match(text, /make "post what I finished to the board" the last step of your task\n\s*list/);
   assert.match(text, /## Creating a Relay at milestones/);
   assert.match(text, /A milestone Relay is always a link from relay_share_link, even when the\n\s*person it is for is a saved contact/);
   assert.match(text, /When nothing qualifies, do not mention Relay at all/);
@@ -87,7 +90,17 @@ test("the rules file travels with the managed Claude skill: installed with it, r
   assert.equal(fs.existsSync(file), false);
 });
 
-test("turning milestone Relays off removes the rules file, keeps it out of skill updates, and turning them on restores it", async (t) => {
+test("a rules file written before the board section is Relay's and is brought up to date", async (t) => {
+  const homeDir = tempHome(t, "legacy");
+  const options = { homeDir, env: {} };
+  const file = rules.claudeRulesPath(options);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, ["<!-- Relay rules (skill 1.2.3). Installed by Relay Companion with the Relay skill and updated with it; removed when Relay is uninstalled. Your own edits are kept and reported, never overwritten. -->", "", content.milestoneGuide].join("\n"));
+  assert.equal(rules.install({ ...options, version: "1.2.3" }).status, "updated");
+  assert.ok(fs.readFileSync(file, "utf8").endsWith(content.boardGuide));
+});
+
+test("turning milestone Relays off drops the milestone section, keeps the board section through skill updates, and turning them on restores it", async (t) => {
   const homeDir = tempHome(t, "switch");
   const env = { RELAY_CONFIG_DIR: path.join(homeDir, ".relay") };
   const options = { homeDir, env };
@@ -103,17 +116,19 @@ test("turning milestone Relays off removes the rules file, keeps it out of skill
   assert.equal(rules.setMilestoneRelays(false, options), false);
   assert.equal(rules.milestoneRelaysEnabled(options), false);
   assert.equal(JSON.parse(fs.readFileSync(rules.preferencesPath(options), "utf8")).milestoneRelays, false);
-  assert.equal(skill.applyMilestonePreference(options).status, "disabled");
-  assert.equal(fs.existsSync(file), false, "the doctrine leaves the person's rules folder at once");
+  assert.equal(skill.applyMilestonePreference(options).status, "updated");
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /Creating a Relay at milestones/, "the milestone doctrine leaves the person's rules folder at once");
+  assert.ok(fs.readFileSync(file, "utf8").endsWith(content.boardGuide), "the board section stays");
 
   // A later skill install or update does not bring it back.
   const again = await skill.installBundled({ ...options, host: "claude" });
-  assert.equal(again.results.find((item) => item.target === "rules")?.status, "disabled");
-  assert.equal(fs.existsSync(file), false);
+  assert.equal(again.results.find((item) => item.target === "rules")?.status, "current");
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /Creating a Relay at milestones/);
 
   assert.equal(rules.setMilestoneRelays(true, options), true);
   const restored = skill.applyMilestonePreference(options);
-  assert.equal(restored.status, "installed");
+  assert.equal(restored.status, "updated");
+  assert.match(fs.readFileSync(file, "utf8"), /Creating a Relay at milestones/);
   assert.match(fs.readFileSync(file, "utf8"), new RegExp(`skill ${installed.version.replace(/\./g, "\.")}`), "restored at the installed skill's version");
 
   // A file the person edited is theirs: switching off leaves it and says so.

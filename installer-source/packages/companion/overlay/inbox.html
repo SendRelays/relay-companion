@@ -10624,13 +10624,23 @@
       return;
     }
     if (hit("data-sx-create-cancel")) { Object.assign(sessionsState, { creating:false, createDraft:null }); renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-create-mode"))) {
+      sessionsState.createDraft = { ...(sessionsState.createDraft || {}), mode:el.getAttribute("data-sx-create-mode") === "org" ? "org" : "mandate" };
+      delete sessionsState.errors.create;
+      renderSessions({ force:true });
+      sessionsBodyEl.querySelector(sessionsState.createDraft.mode === "org" ? "[data-sx-create-org]" : "[data-sx-create-name]")?.focus();
+      return;
+    }
     if (hit("data-sx-create-save")) {
+      const mode = sessionsState.createDraft?.mode === "org" ? "org" : "mandate";
       const name = String(sessionsBodyEl.querySelector("[data-sx-create-name]")?.value || "").trim();
       const mandate = String(sessionsBodyEl.querySelector("[data-sx-create-mandate]")?.value || "").trim();
-      sessionsState.createDraft = { name, mandate };
-      if (!name) { sessionsState.errors.create = "A board needs a name."; renderSessions({ force:true }); return; }
-      if (mandate.length < 20) { sessionsState.errors.create = "Write at least 20 characters saying what belongs on this board."; renderSessions({ force:true }); return; }
-      const result = await sessionsWrite("create", window.relay.sessionsBoardCreate, { name, mandate });
+      const org = String(sessionsBodyEl.querySelector("[data-sx-create-org]")?.value || "").trim();
+      sessionsState.createDraft = { ...(sessionsState.createDraft || {}), mode, name, ...(mode === "org" ? { org } : { mandate }) };
+      if (mode === "org" && !org) { sessionsState.errors.create = "Name the organisation, for example sendrelays."; renderSessions({ force:true }); return; }
+      if (mode !== "org" && !name) { sessionsState.errors.create = "A board needs a name."; renderSessions({ force:true }); return; }
+      if (mode !== "org" && mandate.length < 20) { sessionsState.errors.create = "Write at least 20 characters saying what belongs on this board."; renderSessions({ force:true }); return; }
+      const result = await sessionsWrite("create", window.relay.sessionsBoardCreate, mode === "org" ? { org, name } : { name, mandate });
       if (!result) return;
       Object.assign(sessionsState, { creating:false, createDraft:null });
       await loadSessions();
@@ -10892,10 +10902,12 @@
     }
     const editKind = field?.getAttribute?.("data-sx-edit-text");
     if (editKind) sessionsState.drafts[editKind] = field.value;
-    if (field?.matches?.("[data-sx-create-name], [data-sx-create-mandate]")) {
+    if (field?.matches?.("[data-sx-create-name], [data-sx-create-mandate], [data-sx-create-org]")) {
       sessionsState.createDraft = {
+        ...(sessionsState.createDraft || {}),
         name:sessionsBodyEl.querySelector("[data-sx-create-name]")?.value || "",
-        mandate:sessionsBodyEl.querySelector("[data-sx-create-mandate]")?.value || "",
+        mandate:sessionsBodyEl.querySelector("[data-sx-create-mandate]")?.value ?? sessionsState.createDraft?.mandate ?? "",
+        org:sessionsBodyEl.querySelector("[data-sx-create-org]")?.value ?? sessionsState.createDraft?.org ?? "",
       };
       const count = sessionsBodyEl.querySelector("[data-sx-create-count]");
       const length = sessionsState.createDraft.mandate.trim().length;

@@ -10427,6 +10427,8 @@ ipcMain.handle("relay:sessionsPersonNote", (_e, input) => sessionBoardCall((c) =
 ipcMain.handle("relay:sessionsBoardCreate", (_e, input) => sessionBoardCall((c) => c.createMandateBoard({
   name: String(input?.name || "").trim().slice(0, 120),
   mandate: String(input?.mandate || "").trim().slice(0, 4000),
+  // A board for a whole organisation: every repository under it lands there.
+  ...(String(input?.org || "").trim() ? { org: String(input.org).trim().slice(0, 300) } : {}),
 })));
 ipcMain.handle("relay:sessionsBoardInvites", () => sessionBoardCall((c) => c.boardInvites()));
 const sessionBoardActionPayload = (action, input) => {
@@ -10455,7 +10457,7 @@ const sessionBoardActionPayload = (action, input) => {
     case "mandate": return { mandate: String(input?.mandate ?? "").trim().slice(0, 4000) };
     case "accept-terms": return { termsVersion: Number(input?.termsVersion) };
     case "note": return { note: String(input?.note ?? "").trim().slice(0, 4000) };
-    case "sources": return { repo: String(input?.repo || "").trim().slice(0, 500) };
+    case "sources": return String(input?.org || "").trim() ? { org: String(input.org).trim().slice(0, 300) } : { repo: String(input?.repo || "").trim().slice(0, 500) };
     default: return null;
   }
 };
@@ -10888,7 +10890,10 @@ try {
 // One setting by its id, as the person (the pill has no agent limits).
 ipcMain.handle("relay:setSetting", async (_event, id, value) => {
   try {
-    const result = await relaySettings.setSetting(settingsContext(), id, value, { actor: "person" });
+    // milestone_relays is held on the account: the pill writes it there too.
+    const context = settingsContext();
+    if (id === "milestone_relays") context.client = await relayClient();
+    const result = await relaySettings.setSetting(context, id, value, { actor: "person" });
     onSettingsFileChanged();
     return { ok: true, ...result, milestoneRelays: milestoneRelaysEnabled(), sendDiagnostics: diagnosticsEnabled() };
   } catch (error) {
@@ -10910,7 +10915,10 @@ ipcMain.handle("relay:savePillSettings", (_event, patch) => {
 ipcMain.handle("relay:answerSettingRequest", async (event, requestId, allow) => {
   if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false };
   try {
-    const result = await relaySettings.answerPendingRequest(settingsContext(), String(requestId || ""), allow === true);
+    // An approved milestone_relays request is written to the account too.
+    const context = settingsContext();
+    if (allow === true) context.client = await relayClient();
+    const result = await relaySettings.answerPendingRequest(context, String(requestId || ""), allow === true);
     onSettingsFileChanged();
     return { ok: true, ...result };
   } catch (error) {

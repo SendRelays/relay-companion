@@ -553,6 +553,16 @@ export class RelayClient {
     return this.#req("PATCH", "/v1/chat-agents/preferences", payload);
   }
 
+  /** The person's agent settings, held on the account: { milestoneRelays: boolean | null }. */
+  agentSettings() {
+    return this.#req("GET", "/v1/me/agent-settings");
+  }
+
+  /** ifUnset writes only while the account has no value, so an older local copy never overwrites a newer choice. */
+  updateAgentSettings(payload) {
+    return this.#req("POST", "/v1/me/agent-settings", payload);
+  }
+
   chatAgentSessionByResponse(relayId) {
     return this.#req("GET", `/v1/chat-agent-sessions/by-response/${encodeURIComponent(relayId)}`);
   }
@@ -1105,7 +1115,7 @@ export class RelayClient {
 
   async chat(chatId, options = {}, provenance = {}) {
     const page = new URLSearchParams();
-    for (const key of ["limit", "beforeCursor", "afterCursor"]) if (options && options[key] !== undefined) page.set(key, String(options[key]));
+    for (const key of ["limit", "beforeCursor", "afterCursor", "reader"]) if (options && options[key] !== undefined) page.set(key, String(options[key]));
     const suffix = page.size ? `&${page}` : "";
     return this.#req("GET", `/v1/chats/${encodeURIComponent(chatId)}?surface=relay${suffix}`, undefined, provenanceOptions(provenance));
   }
@@ -1142,7 +1152,7 @@ export class RelayClient {
   /** The chat around an open message, in one round trip. */
   chatForThread(threadId, options = {}, provenance = {}) {
     const page = new URLSearchParams();
-    for (const key of ["limit", "beforeCursor", "afterCursor"]) if (options[key] !== undefined) page.set(key, String(options[key]));
+    for (const key of ["limit", "beforeCursor", "afterCursor", "reader"]) if (options[key] !== undefined) page.set(key, String(options[key]));
     return this.#req("GET", `/v1/chats/by-thread/${encodeURIComponent(threadId)}${page.size ? `?${page}` : ""}`, undefined, provenanceOptions(provenance));
   }
 

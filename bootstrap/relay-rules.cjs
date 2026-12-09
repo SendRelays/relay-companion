@@ -76,13 +76,30 @@ function setMilestoneRelays(enabled, options = {}) {
   return next.milestoneRelays;
 }
 
-function renderRulesFile(version) {
+// The board section is written for every account and names the tool it needs,
+// so it stays when milestone Relays are off; only the milestone section
+// follows that switch.
+function renderRulesFile(version, { milestoneRelays = true } = {}) {
   const stamp = /^\d+\.\d+\.\d+$/.test(String(version || "")) ? ` (skill ${version})` : "";
   return [
     `<!-- Relay rules${stamp}. Installed by Relay Companion with the Relay skill and updated with it; removed when Relay is uninstalled. Your own edits are kept and reported, never overwritten. -->`,
     "",
+    ...(milestoneRelays === false ? [] : [content.milestoneGuide, ""]),
+    content.boardGuide,
+  ].join("\n");
+}
+
+// Every rendering Relay may have written for this version: with and without
+// the milestone section, and the milestone-only file of releases before the
+// board section.
+function relayRenderings(version) {
+  const stamp = /^\d+\.\d+\.\d+$/.test(String(version || "")) ? ` (skill ${version})` : "";
+  const legacy = [
+    `<!-- Relay rules${stamp}. Installed by Relay Companion with the Relay skill and updated with it; removed when Relay is uninstalled. Your own edits are kept and reported, never overwritten. -->`,
+    "",
     content.milestoneGuide,
   ].join("\n");
+  return [renderRulesFile(version), renderRulesFile(version, { milestoneRelays: false }), legacy];
 }
 
 function readState(options) {
@@ -126,23 +143,25 @@ function writeAtomically(file, bytes) {
  *
  * Statuses: installed, updated, current, kept_local_edit (a file Relay did not
  * write, or one the person changed since; left alone and reported, ok stays
- * true because a person's own rules are theirs), disabled (the person turned
- * milestone Relays off, so Relay's file is removed and not written), failed.
+ * true because a person's own rules are theirs), failed. With milestone
+ * Relays off the file is written without its milestone section.
  */
 function install(options = {}) {
   const file = claudeRulesPath(options);
-  // The file carries only the milestone doctrine. With milestone Relays off
-  // it has nothing to say, so it goes; a file the person edited stays theirs.
-  if (!milestoneRelaysEnabled(options)) {
-    const removed = uninstall(options);
-    return removed.status === "removed" || removed.status === "already_absent" ? { ...removed, status: "disabled" } : removed;
-  }
-  const expected = renderRulesFile(options.version);
+  const expected = renderRulesFile(options.version, { milestoneRelays: milestoneRelaysEnabled(options) });
   const expectedHash = sha256(expected);
   try {
     const state = readState(options);
     const current = fileHash(file);
     const managed = Boolean(state) && state.path === file && current !== null && current === state.sha256;
+    // A file holding exactly one of Relay's renderings is Relay's, even when
+    // the record of writing it was lost.
+    const relayBytes = current !== null && relayRenderings(state?.version || options.version).some((text) => sha256(text) === current);
+    if (current !== null && !managed && relayBytes && current !== expectedHash) {
+      writeAtomically(file, expected);
+      writeState(options, { schemaVersion: 1, path: file, sha256: expectedHash, version: options.version || null, installedAt: new Date().toISOString() });
+      return { ok: true, status: "updated", file };
+    }
     if (current !== null && !managed) {
       if (current === expectedHash) {
         // Relay's own bytes, written by an installer whose record was lost.
@@ -170,7 +189,7 @@ function uninstall(options = {}) {
       if (state) fs.rmSync(statePath(options), { force: true });
       return { ok: true, status: "already_absent", file };
     }
-    const managed = (state && state.path === file && current === state.sha256) || current === sha256(renderRulesFile(state?.version));
+    const managed = (state && state.path === file && current === state.sha256) || relayRenderings(state?.version).some((text) => sha256(text) === current);
     if (!managed) return { ok: true, status: "kept_local_edit", file };
     fs.rmSync(file, { force: true });
     if (state) fs.rmSync(statePath(options), { force: true });

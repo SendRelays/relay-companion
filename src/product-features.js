@@ -19,6 +19,7 @@ export async function resolveAccountProductFeatures({
 } = {}) {
   let resolvedUser = user || null;
   let verified = true;
+  let agentSettings = null;
   if (client?.me && client?.token) {
     let timer;
     try {
@@ -30,6 +31,8 @@ export async function resolveAccountProductFeatures({
         }),
       ]);
       resolvedUser = live?.user?.id && live.user.id === config.user?.id ? live.user : null;
+      // An API before 2026-12-09 has no agentSettings: null, as if unset.
+      agentSettings = resolvedUser && live?.agentSettings && typeof live.agentSettings === "object" ? live.agentSettings : null;
     } catch {
       // Ordinary Relays remain usable offline. A saved role is not authority to
       // expose developer-only tools after the device changes accounts.
@@ -39,7 +42,7 @@ export async function resolveAccountProductFeatures({
       if (timer) clearTimeout(timer);
     }
   }
-  return { features: productFeatures({ env, config, apiUrl, user: resolvedUser }), verified };
+  return { features: productFeatures({ env, config, apiUrl, user: resolvedUser }), verified, agentSettings };
 }
 
 export async function accountProductFeatures(options = {}) {

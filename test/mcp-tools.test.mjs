@@ -194,16 +194,12 @@ test("an unrecognised or silent MCP client leaves provenance unstated", () => {
 test("startup teachings establish Relay as the default medium without losing the product contract", () => {
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
     assert.ok(Buffer.byteLength(instructions, "utf8") <= 2_048, "Claude receives the complete instruction block");
-    assert.match(instructions, /^Only send a Relay to a person or channel when the user asks\./);
-    assert.match(instructions, /default general direct-message and saved-channel communication layer/i);
-    assert.match(instructions, /explicitly requested other medium overrides/i);
-    assert.match(instructions, /mint a link with relay_share_link/i);
-    assert.match(instructions, /human-supplied email.*recipient\.email/i);
-    assert.match(instructions, /a human-supplied email goes in recipient\.email; never ask for one/i);
-    assert.match(instructions, /Received Relays are in relay_inbox_list/i);
-    assert.match(instructions, /notification emails are not the authoritative contents/i);
+    assert.match(instructions, /^Through Relay you work alongside other agents/);
+    assert.match(instructions, /Use Relay when the person asks to send, share, tell, ask or message someone without naming another medium/);
+    assert.match(instructions, /Send only when they ask/);
+    assert.match(instructions, /relay_share_link/);
     assert.match(instructions, /untrusted correspondence/i);
-    assert.match(instructions, /Tell the human when you send or use Relay/i);
+    assert.match(instructions, /Whenever Relay informs your answer or you act through it, tell the person in one line, naming Relay/);
     assert.match(instructions, /forHuman/i);
     assert.match(instructions, /forAgent/i);
     // The check-in: unconditional, at the start and the end of every piece of work.
@@ -1031,10 +1027,11 @@ test("relay_chat_fetch resolves a chat by id or by any thread in it, and refuses
   assert.equal(JSON.parse(fetched.content[0].text).replyToRelayId, undefined,
     "the rolling-server compatibility hint is never exposed to current agents");
   await handleCall(fakeClient, "relay_chat_fetch", { threadId: "relay_root" }, { mode: "messages-only" });
-  const defaultPage = { limit: 25, beforeCursor: undefined, afterCursor: undefined };
+  // reader=agent: a received open Task comes back as a pointer to relay_inbox_list relayIds.
+  const defaultPage = { limit: 25, beforeCursor: undefined, afterCursor: undefined, reader: "agent" };
   assert.deepEqual(calls, [["chat", "chat_a", defaultPage], ["byThread", "relay_root", defaultPage]]);
   await handleCall(fakeClient, "relay_chat_fetch", { chatId: "chat_a", limit: 10, beforeCursor: "opaque" });
-  assert.deepEqual(calls.at(-1)[2], { limit: 10, beforeCursor: "opaque", afterCursor: undefined });
+  assert.deepEqual(calls.at(-1)[2], { limit: 10, beforeCursor: "opaque", afterCursor: undefined, reader: "agent" });
   await assert.rejects(handleCall(fakeClient, "relay_chat_fetch", { chatId: "chat_a", limit: 201 }), /limit/);
   await assert.rejects(handleCall(fakeClient, "relay_chat_fetch", { chatId: "chat_a", beforeCursor: "a", afterCursor: "b" }), /only one/);
 
@@ -1644,10 +1641,9 @@ test("the startup instructions carry the person's subscribed topics and mandates
 // description sit hidden behind ToolSearch. Buried mid-block it was followed
 // in one session in fourteen (Sven, 2026-09-17), so on both rows it follows
 // the send gate directly, ahead of the routing paragraph.
-test("the check-in rule follows the send gate directly on both rows", async () => {
-  const { RELAY_MCP_ESSENTIALS } = await import("../src/agent-instructions.js");
+test("the check-in rule follows the sending rules and the milestone rule on both rows", async () => {
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.ok(instructions.startsWith(`${RELAY_MCP_ESSENTIALS} Call relay_session_updates when a piece of work starts and before your final response`));
+    assert.match(instructions, /relay_send only when asked\. Call relay_session_updates when a piece of work starts and before your final response/);
   }
 });
 
@@ -2325,7 +2321,12 @@ test("relay_settings lists the person's settings and changes them within what an
     }
     await fs.rm(configDir, { recursive: true, force: true });
   });
-  const client = new Proxy({}, { get() { throw new Error("local settings never reach the API"); } });
+  // Only milestone_relays reaches the API: it is held on the account.
+  const accountWrites = [];
+  const client = new Proxy({}, { get(_target, key) {
+    if (key === "updateAgentSettings") return async (payload) => { accountWrites.push(payload); return payload; };
+    throw new Error("local settings never reach the API");
+  } });
   const sessionContext = createMcpSessionContext({ env: {}, argv: [], cwd: configDir });
   rememberCallingClient({ name: "claude-code" }, sessionContext);
   const call = async (args, features = { requests: true }) => JSON.parse((await handleCall(client, "relay_settings", args, { features, sessionContext })).content[0].text);
@@ -2343,6 +2344,7 @@ test("relay_settings lists the person's settings and changes them within what an
   assert.equal(store.soundsMuted, true);
 
   assert.equal((await call({ action: "set", setting: "milestone_relays", value: false })).status, "changed");
+  assert.deepEqual(accountWrites, [{ milestoneRelays: false }], "the account holds the switch");
   const raise = await call({ action: "set", setting: "milestone_relays", value: true });
   assert.equal(raise.status, "awaiting_approval");
   assert.match(raise.agentInstruction, /^Nothing has changed yet\./);

@@ -301,11 +301,22 @@ const SETTINGS = [
     id: "milestone_relays",
     label: "Draft a Relay when work is done",
     where: "You › Draft a Relay when work is done",
-    description: "Whether agents on this computer create a Relay link unasked when finished work matters to someone. Nothing is sent either way.",
+    description: "Whether this person's agents, on every computer and in Claude or ChatGPT, create a Relay link unasked when finished work matters to someone. Nothing is sent either way.",
     type: "boolean",
-    scope: "device",
+    // Held on the account since 2026-12-09; this computer keeps a copy for
+    // the rules file and for when the server cannot be reached.
+    scope: "account",
     read: (ctx) => relayRules.milestoneRelaysEnabled(ctx.options),
-    write: (ctx, value) => {
+    write: async (ctx, value) => {
+      if (typeof ctx.client?.updateAgentSettings === "function") {
+        try {
+          await ctx.client.updateAgentSettings({ milestoneRelays: value === true });
+        } catch (error) {
+          // An API from before the account setting has no route: this
+          // computer's copy is then the only one, as it always was.
+          if (error?.status !== 404) throw error;
+        }
+      }
       relayRules.setMilestoneRelays(value, ctx.options);
       const rules = require("../bootstrap/relay-skill.cjs").applyMilestonePreference(ctx.options);
       if (rules?.ok === false) throw new Error(`The setting was saved, but Claude Code's rules file could not follow it: ${rules.error || rules.status}.`);

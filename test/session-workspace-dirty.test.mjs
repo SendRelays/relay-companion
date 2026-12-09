@@ -95,7 +95,7 @@ test("a failed git status sends no dirty fields rather than an empty list", asyn
   assert.equal("dirtyFiles" in row, false);
 });
 
-test("the pill says the files are the checkout's, how old the reading is, and how many were trimmed", () => {
+test("the pill shows the checkout's uncommitted files, and the reading keeps its checkout and age", () => {
   const view = require("../overlay/session-boards-view.cjs");
   const now = Date.parse("2026-11-30T22:00:00.000Z");
   const session = {
@@ -112,15 +112,11 @@ test("the pill says the files are the checkout's, how old the reading is, and ho
     dirtyCount: 212,
     dirtyCheckedAt: "2026-11-30T15:00:00.000Z",
   };
-  const detail = (row) => view.sessionDetailHtml({ board: { name: "Game" }, sessions: [row], posts: [] }, row.memberId, { now });
-  const html = detail(session);
-  assert.match(html, /212 uncommitted in the shared checkout · checked 7h ago/);
-  assert.match(html, /sx-stale-text/);
-  assert.match(html, /Uncommitted in the shared checkout \(50 of 212\)/);
-  assert.match(html, /\+162 more/);
-
-  const fresh = detail({ ...session, sharesCheckout: false, dirtyFiles: ["a.rs"], dirtyCount: 1, dirtyCheckedAt: "2026-11-30T21:59:00.000Z" });
-  assert.match(fresh, /1 uncommitted in the checkout · checked 1m ago/);
-  assert.doesNotMatch(fresh, /sx-stale-text/);
-  assert.match(fresh, /Uncommitted in the checkout \(1\)/);
+  // The board's session page says it the way the design does; the helper keeps the checkout's wording and the reading's age.
+  const page = view.sessionPageHtml(session, { boardId: "b", name: "Game", people: [] }, null, { now });
+  assert.match(page, /<p class="ag-mono-meta">You · 212 files changed, not committed<\/p>/);
+  assert.match(page, /Files it changed/);
+  assert.deepEqual(view.dirtySummary(session, now), { label: "212 uncommitted in the shared checkout", checked: "checked 7h ago", shownOfTotal: "50 of 212", stale: true });
+  assert.deepEqual(view.dirtySummary({ ...session, sharesCheckout: false, dirtyFiles: ["a.rs"], dirtyCount: 1, dirtyCheckedAt: "2026-11-30T21:59:00.000Z" }, now),
+    { label: "1 uncommitted in the checkout", checked: "checked 1m ago", shownOfTotal: "1", stale: false });
 });

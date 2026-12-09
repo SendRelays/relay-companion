@@ -876,19 +876,24 @@ export class RelayClient {
     return this.#req("POST", "/v1/session-boards", payload, { clientName: "relay-app" });
   }
 
+  /** The repositories sessions on this computer have worked in, newest first. */
+  async sessionLocalRepos() {
+    return this.#req("GET", "/v1/session-boards/local-repos");
+  }
+
   async boardInvites() {
     return this.#req("GET", "/v1/session-boards/invites");
   }
 
-  /** action: invites | answer | leave | disable | enable | mandate | accept-terms | note | sources | mapping | mapping-confirm | mapping-reject | vote | withdraw | changes */
+  /** action: invites | answer | leave | disable | enable | sync | mandate | accept-terms | note | sources | mapping | mapping-confirm | mapping-reject | vote | withdraw | reply | changes */
   async sessionBoardAction(boardId, action, payload = {}) {
-    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST", mapping: "POST", "mapping-confirm": "POST", "mapping-reject": "POST", vote: "POST", withdraw: "POST", changes: "GET" };
+    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST", mapping: "POST", "mapping-confirm": "POST", "mapping-reject": "POST", vote: "POST", withdraw: "POST", reply: "POST", sync: "POST", changes: "GET" };
     const method = methods[action];
     if (!method) throw new Error(`Unknown board action ${action}`);
     const board = `/v1/session-boards/${encodeURIComponent(boardId)}`;
     // A shared board changes by majority vote: its history, and a vote on (or taking back) one open change.
     if (action === "changes") return this.#req("GET", `${board}/changes`, undefined, { clientName: "relay-app" });
-    if (action === "vote" || action === "withdraw") {
+    if (action === "vote" || action === "withdraw" || action === "reply") {
       const { changeId, ...body } = payload || {};
       return this.#req(method, `${board}/changes/${encodeURIComponent(String(changeId || ""))}/${action}`, body, { clientName: "relay-app" });
     }

@@ -84,6 +84,9 @@ test("a shared board's votes, withdrawals and history go to the change routes, a
     await client.sessionBoardAction("brd_1", "withdraw", { changeId: "chg_2" });
     await client.sessionBoardAction("brd_1", "changes", {});
     await client.sessionBoardAction("brd_1", "mandate", { mandate: "Only the server", reason: "Mobile moved" });
+    await client.sessionBoardAction("brd_1", "reply", { changeId: "chg_3", text: "Why mobile?" });
+    await client.sessionBoardAction("brd_1", "sync", { sync: false });
+    await client.sessionLocalRepos();
   } finally {
     server.close();
     await closeRelayConnections();
@@ -93,11 +96,17 @@ test("a shared board's votes, withdrawals and history go to the change routes, a
     ["POST", "/v1/session-boards/brd_1/changes/chg_2/withdraw", "relay-app", {}],
     ["GET", "/v1/session-boards/brd_1/changes", "relay-app", undefined],
     ["PUT", "/v1/session-boards/brd_1/mandate", "relay-app", { mandate: "Only the server", reason: "Mobile moved" }],
+    ["POST", "/v1/session-boards/brd_1/changes/chg_3/reply", "relay-app", { text: "Why mobile?" }],
+    ["POST", "/v1/session-boards/brd_1/sync", "relay-app", { sync: false }],
+    ["GET", "/v1/session-boards/local-repos", "relay-companion", undefined],
   ]);
   for (const line of [
     'case "vote": return { changeId: String(input?.changeId || "").slice(0, 100), vote: input?.vote === "no" ? "no" : "yes", ...withReason(input) };',
     'case "withdraw": return { changeId: String(input?.changeId || "").slice(0, 100) };',
     'case "changes": return {};',
+    'case "reply": return { changeId: String(input?.changeId || "").slice(0, 100), text: String(input?.text || "").trim().slice(0, 1000) };',
+    'case "sync": return { sync: input?.sync === true };',
+    'ipcMain.handle("relay:sessionsLocalRepos", () => sessionBoardCall((c) => c.sessionLocalRepos()));',
   ]) assert.ok(main.includes(line), line);
 });
 
@@ -148,6 +157,7 @@ test("preload bridges every Sessions call", () => {
     'sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {})',
     'sessionsBoardCreate: (input = {}) => ipcRenderer.invoke("relay:sessionsBoardCreate", input || {})',
     'sessionsBoardInvites: () => ipcRenderer.invoke("relay:sessionsBoardInvites")',
+    'sessionsLocalRepos: () => ipcRenderer.invoke("relay:sessionsLocalRepos")',
     'sessionsBoardAction: (boardId, action, input = {}) => ipcRenderer.invoke("relay:sessionsBoardAction", String(boardId || ""), String(action || ""), input || {})',
   ]) {
     assert.ok(preload.includes(bridge), bridge);
@@ -173,35 +183,48 @@ test("the renderer keeps Agents on the developer row and polls only while it is 
 
 test("the view module escapes every server string", () => {
   const evil = '<img src=x onerror="alert(1)">';
-  const session = { memberId: evil, label: evil, provider: evil, placement: evil, state: evil, branch: evil, worktree: evil, overviewLine: evil, pendingQuestion: evil,
-    lastActivityAt: evil, reasons: [evil], boardId: evil, boardName: evil, dirtyFiles: [evil], aiSessionId: evil,
+  const session = { memberId: evil, label: evil, provider: evil, placement: evil, state: "working", branch: evil, worktree: evil, overviewLine: evil, pendingQuestion: evil,
+    pendingAnswers: [evil], lastActivityAt: evil, reasons: ["question"], boardId: "b", boardName: evil, person: evil, dirtyFiles: [evil], editedFiles: [evil], aiSessionId: evil,
     intents: [{ intentId: evil, goal: evil, paths: [evil], interfaces: [evil], blockedOn: evil, state: "active", updatedAt: evil }],
-    overlaps: [{ memberId: evil, label: evil, state: evil, claim: evil, goals: [evil], claimedPaths: [evil], editingNow: [evil], sharedInterfaces: [evil] }] };
-  const note = { noteId: evil, from: evil, to: evil, authority: evil, delivery: "urgent", forHuman: evil, message: evil, paths: [evil], state: evil, response: "agree",
-    responseText: evil, flags: ["directive_not_in_forHuman"], receipt: { accepted: true, targetState: evil, wake: evil, escalated: true }, createdAt: evil };
-  const post = { postId: evil, boardId: evil, by: evil, memberId: evil, threadId: evil, nature: evil, stateChange: evil, overviewLine: evil, title: evil, forHuman: evil, forAgent: evil, proof: { commit: evil, pr: evil, url: evil }, createdAt: evil };
-  const overview = { dayStart: evil, now: { needsMe: [session], alerts: [note], working: [session], done: [session] },
-    today: [{ endeavour: evil, boards: [{ boardId: evil, name: evil, achieved: [post], said: [post], latestLines: [{ memberId: evil, by: evil, overviewLine: evil, postId: evil, state: evil }] }] }],
-    boards: [{ boardId: evil, name: evil, key: evil, endeavour: evil, live: 1, sessions: 1 }], trail: [note],
-    unboarded: [{ aiSessionId: evil, provider: evil, placement: evil, title: evil, projectName: evil, repo: evil, branch: evil, state: evil, lastActiveAt: evil }] };
-  const people = [{ relayUserId: evil, name: evil, state: "active", you: false, termsPending: true }, { relayUserId: evil, name: evil, state: "invited", invitedBy: evil }];
-  const sources = [{ key: evil, kind: "repo", name: evil }, { key: evil, kind: "folder", name: evil }];
-  const invite = { boardId: evil, name: evil, kind: "repo", mandate: evil, sources, people, invitedBy: evil, invitedAt: evil, mergesWith: [{ boardId: evil, name: evil }] };
-  const detail = { board: { boardId: evil, name: evil, key: evil, kind: "repo", endeavour: evil, sources, mandate: evil, yourNote: evil, termsVersion: evil,
-    termsPending: true, termsChangedBy: evil, termsChangedAt: evil, shared: true, shareable: true, people }, sessions: [session, { ...session, state: "ended", endedReason: evil }],
-    threads: [{ threadId: evil, title: evil, summary: evil, status: evil, by: evil, updatedAt: evil }], posts: [post, { ...post, postId: "loose", threadId: undefined }],
-    recentlyClosedIntents: [{ intentId: evil, goal: evil, paths: [evil], interfaces: [evil], state: "closed", closeReason: evil, by: evil, updatedAt: evil }], notes: [note] };
-  const ctx = { now: Date.now(), replying: { memberId: evil, draft: evil }, wake: { [evil]: evil }, errors: { [`member:${evil}`]: evil }, staleError: evil, pending: new Set(), openDetails: new Set() };
-  const markup = [
-    view.headerHtml(), view.railHtml(overview, evil), view.railHtml({ boards: [...overview.boards, ...overview.boards] }, evil, { mode: "chips" }),
-    view.boardHtml(detail, ctx), view.boardHtml(detail, { ...ctx, editingBoard: true }), view.boardHtml({ ...detail, threads: [], posts: [{ ...post, threadId: evil }] }, ctx),
-    view.boardHtml(detail, { ...ctx, session: evil }), view.boardHtml(detail, { ...ctx, session: "nobody" }), view.messageHtml(evil),
-    view.boardHtml(detail, { ...ctx, showAll: true, editing: "mandate", inviting: true, drafts: { mandate: evil, invite: evil }, notices: { invite: evil }, armed: `leave:${evil}` }),
-    view.boardHtml(detail, { ...ctx, editing: "note", drafts: { note: evil } }),
-    view.invitesHtml([invite, { ...invite, mergesWith: [] }], ctx), view.newBoardHtml({ ...ctx, createDraft: { name: evil, mandate: evil }, errors: { create: evil } }),
-  ].join("\n");
-  assert.doesNotMatch(markup, /<img/);
-  assert.ok(markup.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
+    overlaps: [{ memberId: evil, label: evil, state: evil, claim: evil, goals: [evil], claimedPaths: [evil], editingNow: [evil], sharedInterfaces: [evil], person: evil }] };
+  const post = { postId: evil, boardId: "b", by: evil, memberId: evil, threadId: evil, nature: "decision", stateChange: "done", overviewLine: evil, title: evil, forHuman: evil, forAgent: evil,
+    person: evil, fromBoardName: evil, proof: { commit: evil, pr: evil, url: evil }, createdAt: new Date().toISOString() };
+  const people = [{ relayUserId: "u_me", name: evil, state: "active", you: true }, { relayUserId: "u_x", name: evil, state: "active", you: false }, { relayUserId: "u_y", name: evil, state: "invited", invitedBy: evil, invitedAt: evil }];
+  const sources = [{ key: `repo:${evil}`, kind: "repo", name: evil }, { key: `folder:${evil}`, kind: "folder", name: evil }];
+  const change = { changeId: evil, status: "open", proposedBy: evil, addSources: sources, removeSources: sources, description: { from: evil, to: evil }, reason: evil,
+    votes: [{ name: evil, vote: "no", reason: evil }], yes: 1, people: 2, needed: 2, proposedAt: evil, joined: evil, via: evil, merged: { name: evil, posts: 3 }, syncs: [evil], keptBack: [evil] };
+  const org = { boardId: "o", name: evil, key: `org:${evil}`, kind: "repo", sources: [{ key: `org:github.com/${evil}`, kind: "org", name: evil }], people, alone: false, shared: true, mandate: evil, yourNote: evil,
+    subBoards: [{ boardId: "b", name: evil, kind: "repo", synced: true, workingCount: 1, people }] };
+  const board = { boardId: "b", name: evil, key: `repo:${evil}`, kind: "repo", parentBoardId: "o", sources, people, alone: false, shared: true, synced: true, live: 1, mandate: evil, yourNote: evil,
+    parentMandate: { boardName: evil, mandate: evil }, openChanges: [change], lastChange: { ...change, status: "passed", decidedAt: evil },
+    arbitrations: [{ userId: evil, name: evil, status: "proposed", picks: [{ boardId: evil, name: evil, sources, keeps: sources }], history: "fresh", note: evil, notBrought: [evil], proposedAt: evil }] };
+  const invite = { boardId: "i", name: evil, kind: "repo", mandate: evil, sources, people, invitedBy: evil, invitedAt: evil, parentName: evil,
+    mergesWith: [{ boardId: "b", name: evil, sources, posts: 4 }], subBoards: [{ boardId: evil, name: evil, kind: "repo", syncs: true, posts: 2 }, { boardId: evil, name: evil, kind: "repo", syncs: false, keptByInviter: true }],
+    descriptions: [{ boardName: evil, mandate: evil }], needsChoice: { boards: [{ boardId: "b", name: evil, sources, extra: sources }] } };
+  const choosing = { ...invite, boardId: "j", needsChoice: undefined, arbitration: { userId: evil, name: evil, status: "drafting", sharedSources: sources, picks: [], history: "fresh", note: evil, reason: evil, answeredBy: evil,
+    candidates: [{ boardId: "b", name: evil, kind: "repo", mandate: evil, sources, overlaps: true, posts: 5 }, { boardId: "c", name: evil, kind: "mandate", mandate: evil, sources: [], overlaps: false }] } };
+  const overview = { generatedAt: new Date().toISOString(), now: { needsMe: [session], alerts: [], working: [session], done: [{ ...session, state: "ended", endedAt: new Date().toISOString() }] },
+    today: [], boards: [org, board], trail: [], unboarded: [], invites: [invite, choosing] };
+  const detail = { board: { ...board, createdAt: evil }, sessions: [session], threads: [], posts: [post, { ...post, postId: "p2", nature: "plan", stateChange: "started" }], recentlyClosedIntents: [], notes: [] };
+  const repos = [{ key: `repo:${evil}`, name: evil, onThisComputer: true, lastSeenAt: evil }];
+  const contacts = [{ contactId: evil, name: evil, email: evil, onRelay: true }];
+  const history = { boardId: "b", loading: false, createdAt: evil, changes: [change, { ...change, status: "failed" }] };
+  const base = { now: Date.now(), detail, localRepos: repos, contacts, history, errors: { create: evil, invite: evil, edit: evil, [`member:${evil}`]: evil }, pending: new Set(),
+    proposal: { changeId: evil, mode: "no", text: evil }, review: { userId: evil, text: evil }, answer: { memberId: evil, text: evil }, sent: { [evil]: evil }, chooseDrafts: new Map(), dismissed: { has: () => false } };
+  const markup = [];
+  for (const selected of ["b", "o", "invite:i", "invite:j"]) {
+    for (const modal of [null, "new", "sub:o", "invite:o", "invite:b", "edit", "history", "leave"]) {
+      const ctx = { ...base, selected, modal, drafts: {} };
+      const parts = view.agentsHtml(overview, ctx);
+      markup.push(parts.tree, parts.chips, parts.main, parts.rail, parts.dialog);
+    }
+  }
+  markup.push(view.agentsHtml(overview, { ...base, selected: "b", session: evil, drafts: {} }).main);
+  markup.push(view.agentsHtml({ ...overview, boards: [], invites: [] }, { ...base, drafts: { picker: { repo: false, org: true, desc: true, orgText: evil, mandate: evil, name: evil, pasted: evil, picked: [] } } }).main);
+  markup.push(view.sessionPageHtml(session, board, org, { ...base, drafts: {} }), view.messageHtml(evil), view.freshHtml({ now: Date.now(), fetchedAt: Date.now(), staleError: evil }));
+  const all = markup.join("\n");
+  assert.doesNotMatch(all, /<img/);
+  assert.ok(all.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
 });
 
 test("receipts, 'said' wording, proof and counts follow the website's rules", () => {
@@ -224,6 +247,8 @@ test("receipts, 'said' wording, proof and counts follow the website's rules", ()
   ]);
   assert.deepEqual(view.proofLinks({ commit: "0b0ee806" }, "folder:scratch"), [{ kind: "commit", label: "0b0ee806", href: undefined }], "never guessed off GitHub");
   assert.deepEqual(view.overviewCounts({ now: { needsMe: [1], alerts: [1, 2], working: [1], done: [] }, boards: [1, 2] }), { needsMe: 3, working: 1, done: 0, boards: 2 });
+  assert.equal(view.initials("Sven Tan"), "ST", "first and last name");
+  assert.equal(view.initials("Sven"), "SV", "a single name gives its first two letters");
 });
 
 test("people see significant posts by default; agents get every post", () => {
@@ -233,31 +258,33 @@ test("people see significant posts by default; agents get every post", () => {
   for (const post of [{ nature: "plan" }, { nature: "opinion" }, { nature: "plan", stateChange: "started" }, { nature: "plan", stateChange: "milestone" }]) {
     assert.equal(view.isSignificant(post), false, JSON.stringify(post));
   }
-  const detail = { threads: [], posts: [
+  const posts = [
     { postId: "a", seq: 3, threadId: "t", nature: "finding", title: "found", createdAt: "2026-12-07T10:00:00Z" },
     { postId: "b", seq: 2, threadId: "t", nature: "plan", stateChange: "started", title: "start", createdAt: "2026-12-07T09:00:00Z" },
     { postId: "c", seq: 1, nature: "opinion", title: "loose", createdAt: "2026-12-07T08:00:00Z" },
-  ] };
-  const significant = view.boardFeed(detail, { significantOnly: true });
-  assert.deepEqual(significant.map((item) => item.key), ["thread:t"]);
-  assert.deepEqual(significant[0].shown.map((post) => post.postId), ["a"]);
-  assert.equal(significant[0].posts.length, 2, "the thread still counts every post");
-  assert.deepEqual(view.boardFeed(detail).map((item) => item.key), ["thread:t", "post-card:c"]);
+    { postId: "d", seq: 4, nature: "finding", title: "copy", copyOfPostId: "a", createdAt: "2026-12-07T11:00:00Z" },
+  ];
+  assert.deepEqual(view.feedPosts(posts).map((post) => post.postId), ["a"], "results only, and a copy of a post already here shows once");
+  assert.deepEqual(view.feedPosts(posts, "plans").map((post) => post.postId), ["b"]);
+  assert.deepEqual(view.feedPosts(posts, "all").map((post) => post.postId), ["a", "b", "c"]);
 });
 
 test("a board says what it covers, plainly", () => {
   const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  assert.equal(text(view.sourcesHtml({ kind: "repo", sources: [{ key: "repo:github.com/SendRelays/relay", kind: "repo", name: "relay" }], mandate: "" })), "Covers Repository SendRelays/relay");
-  assert.equal(text(view.sourcesHtml({ kind: "mandate", sources: [], mandate: "Product thinking, at length." })), "Covers Anything that matches its mandate");
-  assert.equal(text(view.sourcesHtml({ kind: "folder", key: "folder:scratch", name: "scratch" })), "Covers Folder scratch", "an older summary without sources still says what it covers");
+  const me = { relayUserId: "u", name: "Shane Acton", state: "active", you: true };
+  const page = (board, detail = { board, sessions: [], threads: [], posts: [] }) => text(view.agentsHtml({ boards: [board], invites: [], now: {} }, { now: Date.now(), selected: board.boardId, detail, drafts: {} }).main);
+  assert.match(page({ boardId: "b", name: "relay", key: "repo:github.com/SendRelays/relay", kind: "repo", sources: [{ key: "repo:github.com/SendRelays/relay", kind: "repo", name: "github.com/SendRelays/relay" }], people: [me], alone: true }), /Covers github\.com\/SendRelays\/relay/);
+  assert.match(page({ boardId: "m", name: "Product thinking", key: "mandate:m", kind: "mandate", sources: [], mandate: "Product thinking, at length.", people: [me], alone: true }), /Covers any project/);
 });
 
-test("observed facts and declared lines stay apart, and the empty state is two plain sentences", () => {
-  const session = { memberId: "m", label: "S", provider: "codex", placement: "cloud", state: "working", branch: "main", overviewLine: "Doing the thing", lastActivityAt: "", intents: [] };
-  const card = view.sessionDetailHtml({ board: { name: "relay" }, sessions: [session], posts: [] }, "m", { now: Date.now() });
-  assert.match(card, /<p class="sx-observed" title="Observed by Relay"><span>⎇ main<\/span><\/p>/);
-  assert.match(card, /<p class="sx-said">Doing the thing<\/p>/);
-  assert.match(card, /Codex<span class="sx-sep">·<\/span>cloud/);
-  const empty = view.emptyHtml().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(empty, /Your sessions appear here when a Claude Code or Codex session using Relay checks in or posts to its board\. That happens on this computer through the Relay app, or in the cloud through the Relay connector\./);
+test("observed facts and declared lines stay apart, and the first run is the board picker", () => {
+  const session = { memberId: "m", label: "S", provider: "codex", placement: "cloud", state: "working", branch: "main", worktree: "~/code/relay", overviewLine: "Doing the thing", lastActivityAt: "", intents: [], dirtyFiles: ["a.js", "b.js"] };
+  const card = view.sessionPageHtml(session, { boardId: "b", name: "relay", people: [] }, null, { now: Date.now() });
+  assert.match(card, /<p class="ag-mono-meta">You · main · ~\/code\/relay · 2 files changed, not committed<\/p>/);
+  assert.match(card, /Doing the thing/);
+  const first = view.agentsHtml({ boards: [], invites: [], now: {} }, { now: Date.now(), localRepos: [], drafts: {} }).main.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(first, /New board/);
+  assert.match(first, /Follow a Git repository/);
+  assert.match(first, /Follow a whole GitHub organisation/);
+  assert.match(first, /Follow work that matches a description/);
 });

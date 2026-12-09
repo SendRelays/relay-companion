@@ -2324,6 +2324,7 @@ async function handleAdmittedCall(client, name, args, {
         threadSummary: args.threadSummary,
         boardId: args.boardId,
         ...(Array.isArray(args.boardIds) ? { boardIds: args.boardIds.map(String) } : {}),
+        ...(Array.isArray(args.answers) ? { answers: args.answers.map(String) } : {}),
         proof: args.proof && typeof args.proof === "object" ? args.proof : undefined,
         ...(intent ? { intent } : {}),
         idempotencyKey: args.idempotencyKey,

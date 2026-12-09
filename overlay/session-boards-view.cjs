@@ -215,60 +215,6 @@
   const list = (value) => (Array.isArray(value) ? value : []);
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-  // ---------------------------------------------------------------------------
-  // Small pieces
-
-  function chip(text, tone = "neutral", extra = "") {
-    return `<span class="sx-chip ${tone}"${extra}>${text}</span>`;
-  }
-  function dot(state) {
-    return `<span class="sx-dot s-${esc(STATE_LABEL[state] ? state : "other")}" aria-hidden="true"></span>`;
-  }
-  function stateBadge(state) {
-    return chip(`${dot(state)}${esc(stateLabel(state))}`, stateTone(state));
-  }
-  function providerBadge(provider, placement) {
-    const kind = provider === "claude" || provider === "codex" ? provider : "agent";
-    return `<span class="sx-provider"><span class="sx-sq ${kind}" aria-hidden="true"></span>${esc(providerLabel(provider))}<span class="sx-sep">·</span>${placement === "cloud" ? "cloud" : "local"}</span>`;
-  }
-  // `total` counts items the API trimmed off, so "+N more" stays true.
-  function monoList(items, max = 8, total) {
-    const all = list(items).map(String);
-    if (!all.length) return "";
-    const shown = all.slice(0, max).map((item) => `<code>${esc(item)}</code>`).join("");
-    const hidden = Math.max(Number.isInteger(total) ? total : all.length, all.length) - Math.min(all.length, max);
-    const more = hidden > 0 ? `<span class="sx-more">+${hidden} more</span>` : "";
-    return `<span class="sx-mono-list">${shown}${more}</span>`;
-  }
-  function labelled(label, items, max) {
-    const inner = monoList(items, max);
-    return inner ? `<div class="sx-labelled"><span class="sx-label">${esc(label)}</span>${inner}</div>` : "";
-  }
-  function details(ctx, key, summary, body, extraClass = "") {
-    const open = ctx?.openDetails?.has?.(key) ? " open" : "";
-    return `<details class="sx-details ${extraClass}" data-sx-details="${esc(key)}"${open}><summary>${esc(summary)}</summary>${body}</details>`;
-  }
-  function errorLine(ctx, key) {
-    const text = ctx?.errors?.[key];
-    return text ? `<span class="sx-error" role="alert">${esc(text)}</span>` : "";
-  }
-  function busy(ctx, key) { return ctx?.pending?.has?.(key) ? " disabled" : ""; }
-
-  function proofLinksHtml(post, boardKey) {
-    const links = proofLinks(post?.proof, boardKey);
-    if (!links.length) return "";
-    return `<span class="sx-proofs">${links.map((link) => (link.href
-      ? `<button type="button" class="sx-proof" data-sx-link="${esc(link.href)}" title="${esc(link.href)}">${esc(link.label)}</button>`
-      : `<code class="sx-proof plain">${esc(link.label)}</code>`)).join("")}</span>`;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Sessions, intents, overlaps
-
-  function pendingQuestionHtml(question) {
-    return `<div class="sx-callout warn"><p class="sx-callout-head">Asked you, word for word</p><blockquote>${esc(question)}</blockquote></div>`;
-  }
-
   // A dirty-file reading older than this is dimmed: the checkout may have moved on.
   const DIRTY_STALE_MS = 10 * 60_000;
 
@@ -292,99 +238,9 @@
     };
   }
 
-  /** The session's own uncommitted edits, as counted on its observed line. */
-  function editedLabel(count) {
-    return count ? `changed ${count} file${count === 1 ? "" : "s"}, not committed` : "nothing of its own uncommitted";
-  }
-
-  /** The observed layer as one mono line: board, branch, worktree, shared checkout, the checkout's dirty files. */
-  function observedLineHtml(session, showBoard = false, now = Date.now()) {
-    const parts = [];
-    if (showBoard && session.boardName) parts.push(`<span>${esc(session.boardName)}</span>`);
-    if (session.branch) parts.push(`<span>⎇ ${esc(session.branch)}</span>`);
-    if (session.worktree) parts.push(`<span class="sx-break">${esc(session.worktree)}</span>`);
-    if (session.sharesCheckout) parts.push(`<span class="sx-warn-text">shares a checkout</span>`);
-    if (Array.isArray(session.editedFiles)) parts.push(`<span>${esc(editedLabel(session.editedFiles.length))}</span>`);
-    const dirty = dirtySummary(session, now);
-    if (dirty) {
-      parts.push(`<span${dirty.stale ? ' class="sx-stale-text" title="An old reading: the checkout may have changed since"' : ""}>${esc(dirty.label)}${dirty.checked ? ` · ${esc(dirty.checked)}` : ""}</span>`);
-    }
-    if (!parts.length) return "";
-    return `<p class="sx-observed" title="Observed by Relay">${parts.join('<span class="sx-sep">·</span>')}</p>`;
-  }
-
-  function intentHtml(intent, ctx, { releasable = true, by = "" } = {}) {
-    const closed = intent.state === "closed";
-    const armed = ctx?.armed === `release:${intent.intentId}`;
-    const key = `intent:${intent.intentId}`;
-    let actions = "";
-    if (!closed && releasable) {
-      actions = armed
-        ? `<div class="sx-confirm"><p>Close this plan? The session keeps running, and files it has changed stay its claim until they are committed. Other sessions stop being warned about the rest of this plan.</p>
-            <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-release-confirm="${esc(intent.intentId)}"${busy(ctx, key)}>Close plan</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button></div></div>`
-        : `<div class="sx-actions"><button type="button" class="sx-btn quiet" data-sx-release="${esc(intent.intentId)}"${busy(ctx, key)}>Close plan</button><span class="sx-obs">updated ${esc(relativeTime(intent.updatedAt, ctx?.now))}</span></div>`;
-      actions += errorLine(ctx, key);
-    }
-    return `<li class="sx-intent${closed ? " closed" : ""}">
-      <div class="sx-intent-head"><p class="sx-intent-goal">${esc(intent.goal)}</p>${chip(esc(intentStateLabel(intent)), "neutral")}</div>
-      ${by ? `<p class="sx-meta">${esc(by)}</p>` : ""}
-      ${labelled("Expects to change", intent.paths)}
-      ${labelled("Interfaces", intent.interfaces)}
-      ${intent.blockedOn ? `<p class="sx-blocked">Blocked on: <span>${esc(intent.blockedOn)}</span></p>` : ""}
-      ${actions}
-    </li>`;
-  }
-
-  function overlapsHtml(overlaps) {
-    const items = list(overlaps);
-    if (!items.length) return "";
-    return `<div class="sx-callout warn" role="note"><p class="sx-callout-head">Overlaps with another session</p><ul class="sx-overlaps">${items.map((overlap) => `<li>
-        <span class="sx-strong">${esc(overlap.label)}</span> <span class="sx-obs">(${esc(stateLabel(overlap.state).toLowerCase())}${overlap.observedOnly ? ", not checked in" : ""})</span>
-        ${list(overlap.goals).length ? `<span class="sx-muted"> — said it is: ${esc(list(overlap.goals).map((goal) => clipText(goal, 80)).join("; "))}</span>` : ""}
-        ${labelled("Both plan to change", overlap.claimedPaths, 5)}
-        ${labelled(overlap.editingNowIsCheckout ? "Its checkout has uncommitted edits in" : "It changed and has not committed", overlap.editingNow, 5)}
-        ${labelled("Both change", overlap.sharedInterfaces, 5)}
-      </li>`).join("")}</ul></div>`;
-  }
-
-  function sessionActionsHtml(session, ctx) {
-    // Another person's session is theirs to steer: no reply, clear or close here.
-    if (session.state === "ended" || session.person) return "";
-    const id = session.memberId;
-    const key = `member:${id}`;
-    const replying = ctx?.replying?.memberId === id;
-    if (replying) {
-      return `<div class="sx-reply">
-        <label class="sx-sr" for="sx-reply-${esc(id)}">Write to ${esc(session.label)}</label>
-        <textarea class="cv-input" id="sx-reply-${esc(id)}" data-sx-reply-text="${esc(id)}" rows="3" placeholder="Write to ${esc(session.label)}. It reads this as your words.">${esc(ctx.replying.draft || "")}</textarea>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-reply-send="${esc(id)}"${busy(ctx, key)}>${ctx?.pending?.has?.(key) ? "Sending…" : "Send"}</button><button type="button" class="sx-btn quiet" data-sx-reply-cancel>Cancel</button>${errorLine(ctx, key)}</div>
-      </div>`;
-    }
-    if (ctx?.armed === `close:${id}`) {
-      return `<div class="sx-confirm"><p>Close ${esc(session.label)}? Its row becomes a tombstone and its claims are released. This does not stop the session itself.</p>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-close-confirm="${esc(id)}"${busy(ctx, key)}>Close session</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, key)}</div></div>`;
-    }
-    const wake = ctx?.wake?.[id];
-    return `<div class="sx-actions">
-      <button type="button" class="sx-btn" data-sx-reply="${esc(id)}">Reply</button>
-      ${session.pendingQuestion ? `<button type="button" class="sx-btn quiet" data-sx-clear="${esc(id)}"${busy(ctx, key)}>Clear question</button>` : ""}
-      <button type="button" class="sx-btn quiet" data-sx-close="${esc(id)}"${busy(ctx, key)}>Close session</button>
-      ${wake ? `<span class="sx-wake">${esc(wake)}</span>` : ""}
-      ${errorLine(ctx, key)}
-    </div>`;
-  }
-
   // ---------------------------------------------------------------------------
-  // The feed (Shane, 2026-12-07). Each board is one list, the latest first:
-  // a piece of work (a thread) is one card with its posts folded inside it,
-  // and a post that belongs to no thread is a card of its own. A new post
-  // moves its thread back to the top. Notes between sessions are not shown
-  // here. Session details open from a session's name on a post: board, then
-  // thread, then post, then session.
-
-  const STEP_LABEL = { started: "Started", milestone: "Milestone", blocked: "Stuck", done: "Finished", abandoned: "Stopped", impossible: "Couldn't be done" };
-  const NATURE_LABEL = { event: "Done", plan: "Plan", finding: "Finding", decision: "Decision", opinion: "Opinion", question: "Asks you" };
-  const CLOSING = { done: "Finished", abandoned: "Stopped", impossible: "Couldn't be done" };
+  // The feed, the tree and Working now: the same rules as the website's lib
+  // (apps/web/src/lib/session-boards.ts).
 
   // People see the posts worth reading by default (decisions, findings,
   // questions, finished or stuck work, events); agents get every post.
@@ -394,28 +250,9 @@
     return SIGNIFICANT_NATURES.has(post?.nature) || SIGNIFICANT_STEPS.has(post?.stateChange);
   }
 
-  /** What a post is, in a word or two: the step it marks in the work, or else its kind. */
-  function postLabel(post) {
-    return STEP_LABEL[post?.stateChange] || NATURE_LABEL[post?.nature] || "Update";
-  }
-  function postTone(post) {
-    if (post?.stateChange === "impossible") return "bad";
-    if (post?.stateChange === "blocked" || (post?.nature === "question" && !post?.stateChange)) return "warn";
-    if (post?.stateChange === "done" || (post?.nature === "event" && !post?.stateChange)) return "good";
-    return "neutral";
-  }
-
-  /** Where a piece of work stands, from the thread and its latest posts (newest first). */
-  function threadStatus(thread, posts) {
-    const latest = list(posts)[0];
-    if (thread?.status === "resolved") {
-      const closing = list(posts).find((post) => CLOSING[post.stateChange]);
-      const step = closing?.stateChange;
-      return { label: step ? CLOSING[step] : "Finished", tone: step === "impossible" ? "bad" : step === "abandoned" ? "neutral" : "good", open: false };
-    }
-    if (latest?.stateChange === "blocked") return { label: "Stuck", tone: "warn", open: true };
-    if (latest?.nature === "question" && !latest?.stateChange) return { label: "Asks you", tone: "warn", open: true };
-    return { label: "In progress", tone: "neutral", open: true };
+  /** A plan, or a session starting or reaching a step of its work. */
+  function isPlanPost(post) {
+    return post?.nature === "plan" || post?.stateChange === "started" || post?.stateChange === "milestone";
   }
 
   function timeOf(value) {
@@ -423,77 +260,34 @@
     return Number.isFinite(time) ? time : 0;
   }
 
-  /**
-   * The board as a feed: thread items carry their posts (newest first), the
-   * sessions that wrote them and where the work stands; post items are posts
-   * with no thread. An open thread with no recent post still shows.
-   */
-  function boardFeed(detail, { significantOnly = false } = {}) {
-    const threads = new Map(list(detail?.threads).map((thread) => [thread.threadId, thread]));
-    const posts = [...list(detail?.posts)].sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0) || timeOf(b.createdAt) - timeOf(a.createdAt));
-    const groups = new Map();
-    const items = [];
-    for (const post of posts) {
-      if (!post.threadId) {
-        items.push({ kind: "post", key: `post-card:${post.postId}`, post, at: timeOf(post.createdAt) });
-        continue;
-      }
-      let group = groups.get(post.threadId);
-      if (!group) {
-        group = { kind: "thread", key: `thread:${post.threadId}`, threadId: post.threadId, thread: threads.get(post.threadId) || null, posts: [], at: 0 };
-        groups.set(post.threadId, group);
-        items.push(group);
-      }
-      group.posts.push(post);
-      group.at = Math.max(group.at, timeOf(post.createdAt));
-    }
-    for (const thread of threads.values()) {
-      if (groups.has(thread.threadId) || thread.status === "resolved") continue;
-      const group = { kind: "thread", key: `thread:${thread.threadId}`, threadId: thread.threadId, thread, posts: [], at: 0 };
-      groups.set(thread.threadId, group);
-      items.push(group);
-    }
-    for (const group of groups.values()) {
-      if (!group.thread) {
-        const first = group.posts.find((post) => post.stateChange === "started") || group.posts[group.posts.length - 1];
-        group.thread = { threadId: group.threadId, title: first?.title || "A piece of work", summary: "", status: group.posts.some((post) => CLOSING[post.stateChange]) ? "resolved" : "open" };
-      }
-      group.at = Math.max(group.at, timeOf(group.thread.updatedAt));
-      const authors = new Map();
-      for (const post of group.posts) {
-        const key = post.memberId || post.by;
-        if (key && !authors.has(key)) authors.set(key, { memberId: post.memberId, by: post.by });
-      }
-      group.sessions = [...authors.values()];
-      group.status = threadStatus(group.thread, group.posts);
-      group.shown = significantOnly ? group.posts.filter(isSignificant) : group.posts;
-    }
-    const kept = significantOnly
-      ? items.filter((item) => (item.kind === "post" ? isSignificant(item.post) : item.shown.length > 0))
-      : items;
-    return kept.sort((a, b) => b.at - a.at);
+  /** Turned-off and left boards stay listed, after the active ones. */
+  function orderedBoards(boards) {
+    const all = list(boards);
+    return [...all.filter((board) => !board.inactive), ...all.filter((board) => board.inactive)];
   }
 
-  /** The board opened first: the one with the latest activity. */
+  /** The board opened first: the one with the latest activity, an active one when there is one. */
   function defaultBoardId(overview) {
+    const boards = list(overview?.boards);
+    const active = boards.filter((board) => !board.inactive);
     let best = null;
-    for (const board of list(overview?.boards)) {
-      if (!best || timeOf(board.updatedAt) > timeOf(best.updatedAt)) best = board;
-    }
+    for (const board of active.length ? active : boards) if (!best || timeOf(board.updatedAt) > timeOf(best.updatedAt)) best = board;
     return best ? best.boardId : null;
   }
 
-  /** Another person's post or session carries their name; your own carry none. */
-  // ---------------------------------------------------------------------------
-  // The page layout (the "Agents page: the whole flow" canvas, 2026-12-09): the
-  // boards as a tree, the board, and what is working now. The same rules as
-  // the website's lib (apps/web/src/lib/session-boards.ts).
+  function ownKind(board) {
+    const key = String(board?.key || "");
+    if (key.startsWith("org:")) return "org";
+    if (key.startsWith("folder:") || board?.kind === "folder") return "folder";
+    return "repo";
+  }
 
   /** What a board covers: its sources, or its own key when it has none listed. */
   function boardSources(board) {
-    const sources = list(board?.sources);
-    if (sources.length) return sources;
-    if (/^(repo|folder|org):/.test(String(board?.key || ""))) return [{ key: board.key, kind: ownKind(board), name: board.name }];
+    if (Array.isArray(board?.sources)) return board.sources;
+    const key = String(board?.key || "");
+    if (key.startsWith("org:")) return [{ key, kind: "org", name: board.name }];
+    if (board?.kind === "repo" || board?.kind === "folder") return [{ key, kind: board.kind, name: board.name }];
     return [];
   }
 
@@ -505,15 +299,19 @@
   }
 
   /**
-   * The boards as a tree. An organisation's board comes with the boards of its
-   * repositories inside it; everything else stands alone. Turned-off and left
-   * boards come last.
+   * The boards as a tree. A sub-board names its organisation board
+   * (parentBoardId); a repository's board inside an organisation another board
+   * follows sits under it too. Everything else stands alone. Turned-off and
+   * left boards come last.
    */
   function boardTree(boards) {
-    const ordered = [...list(boards).filter((board) => !board.inactive), ...list(boards).filter((board) => board.inactive)];
+    const ordered = orderedBoards(boards);
     const orgs = ordered.filter((board) => orgPrefixes(board).length > 0);
+    const ids = new Set(ordered.map((board) => board.boardId));
     const parentOf = new Map();
+    for (const board of ordered) if (board.parentBoardId && ids.has(board.parentBoardId)) parentOf.set(board.boardId, board.parentBoardId);
     for (const board of ordered) {
+      if (parentOf.has(board.boardId) || board.parentBoardId) continue;
       if (board.kind === "mandate" || orgPrefixes(board).length) continue;
       const repos = boardSources(board).filter((source) => source.kind === "repo");
       if (!repos.length) continue;
@@ -528,10 +326,18 @@
       .map((board) => ({ board, children: ordered.filter((child) => parentOf.get(child.boardId) === board.boardId) }));
   }
 
-  function parentBoard(boards, boardId) {
-    return boardTree(boards).find((node) => node.children.some((child) => child.boardId === boardId))?.board;
+  /** The organisation board a board sits inside, if any. */
+  function parentBoard(boards, boardOrId) {
+    const id = typeof boardOrId === "string" ? boardOrId : boardOrId?.boardId;
+    const board = typeof boardOrId === "string" ? list(boards).find((item) => item.boardId === id) : boardOrId;
+    if (board?.parentBoardId) {
+      const parent = list(boards).find((item) => item.boardId === board.parentBoardId);
+      if (parent) return parent;
+    }
+    return boardTree(boards).find((node) => node.children.some((child) => child.boardId === id))?.board;
   }
 
+  /** Initials for a person's avatar: "SA" for Shane Acton, the first two letters of a one-word name. */
   function initials(name) {
     const words = String(name || "").trim().split(/\s+/).filter(Boolean);
     if (!words.length) return "?";
@@ -541,48 +347,76 @@
 
   /** Whether the viewer still has to vote on one of the board's open changes. */
   function needsYourVote(board) {
-    return list(board?.openChanges).some((change) => !change.yourVote);
+    return list(board?.openChanges).some((change) => change.status !== "passed" && change.status !== "failed" && change.status !== "withdrawn" && !change.yourVote);
   }
 
+  /** The other people on a board (not the viewer), active first. */
+  function otherPeople(people) {
+    return list(people).filter((person) => !person.you)
+      .sort((a, b) => (a.state === b.state ? String(a.name || "").localeCompare(String(b.name || "")) : a.state === "active" ? -1 : 1));
+  }
+
+  function isOrg(board) {
+    return orgPrefixes(board).length > 0 || Boolean(board?.subBoards);
+  }
+
+  /** A session closed or went quiet within the last hour: "Finished in the last hour". */
   const FINISHED_WINDOW_MS = 60 * 60_000;
 
   /**
-   * "Working now": sessions that ask this person something first, then the
-   * working ones grouped by where they are, the open board's first, then the
-   * rest of its organisation, then every other board.
+   * The "Working now" rail: sessions that ask this person something first,
+   * then the working ones grouped by where they are. On a board: that board,
+   * then "Elsewhere in" its organisation, then the rest (named by its board
+   * when it is one session, "Other boards" otherwise). On an organisation: one
+   * group per sub-board, then "Other boards". On a board for described work:
+   * "Matching its description", then "Everything else".
    */
   function workingNow(overview, selected, now = Date.now()) {
     const boards = list(overview?.boards);
     const asks = list(overview?.now?.needsMe);
     const working = list(overview?.now?.working).filter((session) => session.state === "working");
+    const tree = boardTree(boards);
     const parentId = new Map();
-    for (const node of boardTree(boards)) for (const child of node.children) parentId.set(child.boardId, node.board.boardId);
-    const nameOf = new Map(boards.map((board) => [board.boardId, board.name]));
-    const family = (boardId) => (boardId ? parentId.get(boardId) || boardId : "");
+    for (const node of tree) for (const child of node.children) parentId.set(child.boardId, node.board.boardId);
+    const byId = new Map(boards.map((board) => [board.boardId, board]));
+    const nameOf = (boardId, fallback = "Another board") => (boardId ? byId.get(boardId)?.name : undefined) ?? fallback;
+    const family = (boardId) => (boardId ? parentId.get(boardId) ?? boardId : "");
+    const pathOf = (session) => {
+      const boardId = session.boardId || "";
+      const parent = parentId.get(boardId);
+      const name = nameOf(boardId, session.boardName || "Another board");
+      return parent ? `${nameOf(parent, "")} › ${name}` : name;
+    };
     const groups = new Map();
     const add = (key, label, session) => {
       if (!groups.has(key)) groups.set(key, { key, label, sessions: [] });
       groups.get(key).sessions.push(session);
     };
     const here = selected || "";
+    const herBoard = byId.get(here);
+    const org = Boolean(herBoard && tree.some((node) => node.board.boardId === here && (node.children.length || orgPrefixes(node.board).length)));
+    const described = herBoard?.kind === "mandate" && !parentId.has(here);
+    const others = [];
     for (const session of working) {
       const boardId = session.boardId || "";
-      const boardName = nameOf.get(boardId) || session.boardName || "Another board";
-      if (here && boardId === here) add(`here:${boardId}`, boardName, session);
-      else if (here && family(boardId) === family(here)) add("family", `Elsewhere in ${nameOf.get(family(here)) || boardName}`, session);
-      else {
-        const parent = parentId.get(boardId);
-        add(`board:${boardId}`, parent ? `${nameOf.get(parent) || ""} › ${boardName}` : boardName, session);
-      }
+      if (!here) add(`board:${boardId}`, pathOf(session), session);
+      else if (org) {
+        if (family(boardId) === here) add(`board:${boardId}`, nameOf(boardId, session.boardName), session);
+        else others.push(session);
+      } else if (described) {
+        if (boardId === here) add("here", "Matching its description", session);
+        else others.push(session);
+      } else if (boardId === here) add("here", nameOf(here), session);
+      else if (family(boardId) === family(here) && parentId.has(here)) add("family", `Elsewhere in ${nameOf(family(here), "")}`, session);
+      else others.push(session);
     }
-    const order = (group) => (group.key.startsWith("here:") ? 0 : group.key === "family" ? 1 : 2);
+    if (others.length) {
+      const label = org ? "Other boards" : described ? "Everything else" : others.length === 1 ? pathOf(others[0]) : "Other boards";
+      for (const session of others) add("others", label, session);
+    }
+    const order = (group) => (group.key === "here" ? 0 : group.key === "family" ? 1 : group.key === "others" ? 3 : 2);
     const finished = list(overview?.now?.done).filter((session) => now - timeOf(session.endedAt || session.lastActivityAt) <= FINISHED_WINDOW_MS);
     return { asks, groups: [...groups.values()].sort((a, b) => order(a) - order(b)), count: asks.length + working.length, finished };
-  }
-
-  /** A plan, or a session starting or reaching a step of its work. */
-  function isPlanPost(post) {
-    return post?.nature === "plan" || post?.stateChange === "started" || post?.stateChange === "milestone";
   }
 
   const FEED_FILTERS = [
@@ -591,27 +425,13 @@
     { key: "all", label: "Everything" },
   ];
 
-  /**
-   * The feed under one filter: results (the default), plans, or everything. A
-   * thread keeps only the posts that pass (the one a link points at always
-   * does) in `shown`, and drops out when none do.
-   */
-  function filterFeed(items, filter, focus = null) {
-    if (filter === "all") return { items: items.map((item) => (item.kind === "thread" ? { ...item, shown: item.posts } : item)), hidden: 0 };
-    const keep = (post) => post.postId === focus || (filter === "plans" ? isPlanPost(post) : isSignificant(post));
-    let hidden = 0;
-    const out = [];
-    for (const item of items) {
-      if (item.kind === "post") {
-        if (keep(item.post)) out.push(item);
-        else hidden += 1;
-        continue;
-      }
-      const shown = item.posts.filter(keep);
-      hidden += item.posts.length - shown.length;
-      if (shown.length) out.push({ ...item, shown });
-    }
-    return { items: out, hidden };
+  /** A board's posts under one filter, the latest first; a post copied in from a sub-board shows once. */
+  function feedPosts(posts, filter = "results") {
+    const all = list(posts);
+    return all
+      .filter((post) => !post.copyOfPostId || !all.some((other) => other.postId === post.copyOfPostId))
+      .filter((post) => (filter === "all" ? true : filter === "plans" ? isPlanPost(post) : isSignificant(post)))
+      .sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt));
   }
 
   /** "Today", "Yesterday", or the date, in the reader's time zone. */
@@ -635,211 +455,1025 @@
     return days;
   }
 
-  /** What kind of board this is, in the line above its name. */
-  function boardKindLabel(board, parent) {
-    if (orgPrefixes(board).length) return "Organisation";
-    if (board?.kind === "mandate") return "Board for described work";
-    if (parent) return "Repository";
-    return board?.kind === "folder" ? "Folder" : "Repository";
+  /** "2m", "6m", "1h", "1d", "now". */
+  function shortAgo(value, now = Date.now()) {
+    return relativeTime(value, now).replace(/ ago$/, "")
+      .replace(/^(\d+) min$/, "$1m")
+      .replace(/^(\d+) hours?$/, "$1h")
+      .replace(/^(\d+) days?$/, "$1d")
+      .replace(/^just now$/, "now");
   }
 
-  /** A person's initials in a small circle, in their colour from the Pill's palette: the same person always gets the same one. */
-  function avatarHtml(name, extra = "") {
-    const key = String(name || "").trim().toLowerCase();
-    let hash = 0;
-    for (let i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-    return `<span class="sx-avatar p${hash % 8}${extra ? ` ${extra}` : ""}" title="${esc(name)}">${esc(initials(name))}</span>`;
+  function firstName(name) {
+    return name ? String(name).split(/\s+/)[0] : "You";
   }
 
-  function personHtml(row) {
-    return row?.person ? `<span class="sx-person" title="${esc(row.person)}'s session">${esc(row.person)}</span>` : "";
+  function listNames(items) {
+    const all = list(items);
+    if (all.length <= 1) return all.join("");
+    return `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`;
   }
 
-  function sessionNameHtml(post) {
-    return post.memberId
-      ? `<button type="button" class="sx-session-link" data-sx-session="${esc(post.memberId)}" title="See this session">${esc(post.by)}</button>`
-      : `<span class="sx-strong">${esc(post.by)}</span>`;
+  function names(people) {
+    return listNames(list(people).map((person) => firstName(person.name)));
   }
 
-  function agentTextHtml(ctx, key, text) {
-    return text ? details(ctx, key, "Full detail for AIs", `<pre class="sx-agent-text">${esc(text)}</pre>`) : "";
+  function possessive(name) {
+    return /s$/i.test(String(name || "")) ? `${name}’` : `${name}’s`;
   }
 
-  /** One post inside a thread card. */
-  function postHtml(post, ctx, boardKey) {
-    return `<li class="sx-post" id="sx-post-${esc(post.postId)}">
-      <div class="sx-post-head">${chip(esc(postLabel(post)), postTone(post))}${personHtml(post)}${sessionNameHtml(post)}<span class="sx-when" title="${esc(post.createdAt)}">${esc(relativeTime(post.createdAt, ctx?.now))}</span></div>
-      <p class="sx-post-title">${esc(post.title)}</p>
-      ${post.forHuman ? `<p class="sx-post-body">${esc(post.forHuman)}</p>` : ""}
-      ${post.editedAt ? `<p class="sx-meta">Corrected ${esc(relativeTime(post.editedAt, ctx?.now))}${post.revisions ? ` · ${esc(plural(post.revisions, "earlier version"))} kept` : ""}</p>` : ""}
-      ${proofLinksHtml(post, boardKey)}
-      ${agentTextHtml(ctx, `post:${post.postId}`, post.forAgent)}
-    </li>`;
+  function sameDay(at, now) {
+    if (!at) return false;
+    return new Date(at).toDateString() === new Date(now).toDateString();
   }
 
-  function foldOpen(ctx, key) { return ctx?.openDetails?.has?.(key) ? " open" : ""; }
-
-  function threadCardHtml(item, ctx, boardKey) {
-    const { thread, posts, sessions, status } = item;
-    const shown = item.shown || posts;
-    const hidden = posts.length - shown.length;
-    const count = posts.length ? `${plural(posts.length, "post")} from ${plural(sessions.length, "session")}` : "No posts lately";
-    return `<li class="sx-feed-item${status.open ? "" : " closed"}" id="sx-thread-${esc(thread.threadId)}">
-      <details class="sx-fold" data-sx-details="${esc(item.key)}"${foldOpen(ctx, item.key)}>
-        <summary class="sx-fold-head">
-          <span class="sx-fold-title-row"><span class="sx-fold-title">${esc(thread.title)}</span>${chip(esc(status.label), status.tone)}</span>
-          ${thread.summary ? `<span class="sx-fold-text">${esc(thread.summary)}</span>` : ""}
-          <span class="sx-fold-meta">${esc(count)}<span class="sx-sep"> · </span>${esc(relativeTime(new Date(item.at || Date.now()).toISOString(), ctx?.now))}</span>
-        </summary>
-        <div class="sx-fold-body">${shown.length ? `<ol class="sx-posts">${shown.map((post) => postHtml(post, ctx, boardKey)).join("")}</ol>` : `<p class="sx-none">No post about this in the latest hundred on this board.</p>`}
-          ${hidden > 0 ? `<p class="sx-none">${esc(plural(hidden, "other post"))} in this piece of work. <button type="button" class="sx-inline-link" data-sx-filter="all">Show everything</button></p>` : ""}</div>
-      </details>
-    </li>`;
+  function clock(at) {
+    return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   }
 
-  /** A post that belongs to no thread: a card of its own. */
-  function postCardHtml(item, ctx, boardKey) {
-    const { post } = item;
-    return `<li class="sx-feed-item" id="sx-post-${esc(post.postId)}">
-      <details class="sx-fold" data-sx-details="${esc(item.key)}"${foldOpen(ctx, item.key)}>
-        <summary class="sx-fold-head">
-          <span class="sx-fold-title-row"><span class="sx-fold-title">${esc(post.title)}</span>${chip(esc(postLabel(post)), postTone(post))}</span>
-          ${post.forHuman ? `<span class="sx-fold-text">${esc(post.forHuman)}</span>` : ""}
-          <span class="sx-fold-meta">${post.person ? `${esc(post.person)}<span class="sx-sep"> · </span>` : ""}${esc(post.by)}<span class="sx-sep"> · </span>${esc(relativeTime(post.createdAt, ctx?.now))}</span>
-        </summary>
-        <div class="sx-fold-body">
-          <p class="sx-meta">Posted by ${post.person ? `${esc(post.person)}'s session ` : ""}${sessionNameHtml(post)}</p>
-          ${proofLinksHtml(post, boardKey)}
-          ${agentTextHtml(ctx, `post:${post.postId}`, post.forAgent)}
-        </div>
-      </details>
-    </li>`;
+  /** The short name of a source: "relay" for github.com/sendrelays/relay. */
+  function shortSource(source) {
+    const name = String(source?.name || source?.key || "").replace(/^(repo|org|folder):/, "");
+    return name.split("/").filter(Boolean).pop() ?? name;
+  }
+
+  function repoAddress(key) {
+    return String(key || "").replace(/^repo:/, "");
+  }
+
+  /** "sendrelays", "github.com/sendrelays", a URL or a repository in it: the organisation's address. */
+  function orgAddress(input) {
+    const text = String(input || "").trim().replace(/^https?:\/\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+    if (!text) return "";
+    const parts = text.split("/").filter(Boolean);
+    if (parts.length === 1) return `github.com/${parts[0]}`;
+    if (/\./.test(parts[0])) return `${parts[0]}/${parts[1] ?? ""}`.replace(/\/$/, "");
+    return `github.com/${parts[0]}`;
   }
 
   // ---------------------------------------------------------------------------
-  // One session, opened from its name on a post
+  // The building blocks, to the approved canvas's measurements (the --ag-*
+  // tokens in inbox.html). Content passed in is markup: callers escape it.
 
-  const PLAIN_STATE = { working: "Working now", needs_input: "Waiting for you", idle: "Idle", dormant: "Quiet for a while", failed: "Stopped with an error", ended: "Finished" };
+  const ICONS = {
+    org: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.8" y="2.5" width="5" height="5" rx="1"/><rect x="9.2" y="2.5" width="5" height="5" rx="1"/><rect x="1.8" y="9.5" width="5" height="5" rx="1"/><rect x="9.2" y="9.5" width="5" height="5" rx="1"/></svg>',
+    mandate: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.8 6h4.4M5.8 8.5h4.4M5.8 11h2.6"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5h4l1.5 1.5H14v7H2z"/></svg>',
+    repo: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2.2 3-5.6 3.9"/></svg>',
+  };
+  function icon(kind) { return ICONS[kind] || ICONS.repo; }
 
-  function sessionDetailHtml(detail, memberId, ctx) {
-    const board = detail.board || {};
-    const session = list(detail.sessions).find((row) => row.memberId === memberId) || null;
-    const posts = list(detail.posts).filter((post) => post.memberId === memberId)
-      .sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0));
-    const label = session?.label || posts[0]?.by || "This session";
-    const back = `<button type="button" class="gd-back" data-sx-session="">‹ ${esc(board.name || "Back to the board")}</button>`;
-    const postList = posts.length
-      ? details(ctx, `s-posts:${memberId}`, `Its posts on this board (${posts.length})`, `<ul class="sx-session-posts">${posts.map((post) => `<li>
-          <button type="button" class="sx-inline-link" data-sx-goto-post="${esc(post.postId)}" data-sx-goto-fold="${esc(post.threadId ? `thread:${post.threadId}` : `post-card:${post.postId}`)}">${esc(post.title)}</button>
-          <span class="sx-meta"> · ${esc(postLabel(post))} · ${esc(relativeTime(post.createdAt, ctx?.now))}</span></li>`).join("")}</ul>`)
+  function avatarIndex(name) {
+    let hash = 0;
+    for (const char of String(name || "")) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    return hash % 4;
+  }
+
+  /** A person's initials in their colour, ringed in the colour behind it. */
+  function avatar(name, { size = 22, ring = "bg", overlap = false } = {}) {
+    const box = size + 4;
+    return `<span class="ag-av av${avatarIndex(name)} ring-${ring}${overlap ? " overlap" : ""}" title="${esc(name)}" style="width:${box}px;height:${box}px">${esc(initials(name))}</span>`;
+  }
+
+  /** A source as the canvas draws it: an icon and the address in mono, in a thin box. */
+  function chipHtml(text, kind = "repo") {
+    return `<span class="ag-chip"><span class="ag-chip-icon">${icon(kind)}</span><span class="ag-chip-text">${esc(text)}</span></span>`;
+  }
+  function sourceChip(source, short = false) {
+    const name = String(source?.name || source?.key || "").replace(/^(repo|org|folder):/, "");
+    return chipHtml(short ? shortSource(source) : name, source?.kind === "org" || source?.kind === "folder" || source?.kind === "mandate" ? source.kind : "repo");
+  }
+
+  function attrs(map) {
+    return Object.entries(map || {}).filter(([, value]) => value !== undefined && value !== null && value !== false)
+      .map(([key, value]) => (value === true ? ` ${key}` : ` ${key}="${esc(value)}"`)).join("");
+  }
+
+  function btn(kind, label, attrMap = {}, disabled = false) {
+    return `<button type="button" class="ag-btn ${kind}"${attrs(attrMap)}${disabled ? " disabled" : ""}>${label}</button>`;
+  }
+  function textLink(label, attrMap = {}, cls = "") {
+    return `<button type="button" class="ag-link${cls ? ` ${cls}` : ""}"${attrs(attrMap)}>${label}</button>`;
+  }
+  function sectionLabel(text, cls = "") {
+    return `<p class="ag-section${cls ? ` ${cls}` : ""}">${text}</p>`;
+  }
+  function tag(text, tone = "amber") {
+    return `<span class="ag-tag ${tone}">${esc(text)}</span>`;
+  }
+  function callout(head, body, { tone = "warn", extra = "" } = {}) {
+    return `<div class="ag-callout ${tone}"><p class="ag-callout-head">${head}</p>${body ? `<div class="ag-callout-body">${body}</div>` : ""}${extra}</div>`;
+  }
+  function box(on) {
+    return `<span class="ag-box${on ? " on" : ""}" aria-hidden="true">${on ? "✓" : ""}</span>`;
+  }
+  /** A tick box with its label: a button that says what it is and whether it's on. */
+  function check({ on, attrMap = {}, label, meta = "", disabled = false }) {
+    return `<button type="button" role="checkbox" aria-checked="${on ? "true" : "false"}" class="ag-check${disabled ? " disabled" : ""}"${attrs(attrMap)}${disabled ? " disabled" : ""}>${box(on)}<span class="ag-check-label">${label}</span>${meta ? `<span class="ag-check-meta">${meta}</span>` : ""}</button>`;
+  }
+  /** A picker option: a tick box with a title and body, opening to its fields when ticked. */
+  function option({ on, attrMap = {}, title, body, children = "", radio = false }) {
+    const mark = radio ? `<span class="ag-radio${on ? " on" : ""}" aria-hidden="true"></span>` : box(on);
+    return `<div class="ag-option${on ? " on" : ""}">
+      <button type="button" class="ag-option-mark" role="${radio ? "radio" : "checkbox"}" aria-checked="${on ? "true" : "false"}" aria-label="${esc(title)}"${attrs(attrMap)}>${mark}</button>
+      <div class="ag-option-main"><button type="button" class="ag-option-title"${attrs(attrMap)}>${esc(title)}</button><span class="ag-option-body">${body}</span>${on && children ? `<div class="ag-option-fields">${children}</div>` : ""}</div>
+    </div>`;
+  }
+  function field({ label = "", value = "", placeholder = "", rows = 0, mono = false, bind = "", autofocus = false, extra = {} }) {
+    const common = `class="ag-field${mono ? " mono" : ""}"${bind ? ` data-sx-field="${esc(bind)}"` : ""}${placeholder ? ` placeholder="${esc(placeholder)}"` : ""}${autofocus ? " data-sx-autofocus" : ""}${attrs(extra)}`;
+    const control = rows ? `<textarea ${common} rows="${rows}">${esc(value)}</textarea>` : `<input ${common} value="${esc(value)}" />`;
+    if (!label) return control;
+    return `<label class="ag-field-label">${label}${control}</label>`;
+  }
+  function h2(text) { return `<h2 class="ag-h2">${text}</h2>`; }
+  function para(text, tone = "soft", cls = "") { return `<p class="ag-p ${tone}${cls ? ` ${cls}` : ""}">${text}</p>`; }
+  function row(content, cls = "") { return `<div class="ag-row${cls ? ` ${cls}` : ""}">${content}</div>`; }
+  function errorText(ctx, key) {
+    const text = ctx?.errors?.[key];
+    return text ? `<span class="ag-error" role="alert">${esc(text)}</span>` : "";
+  }
+  function pending(ctx, key) { return Boolean(ctx?.pending?.has?.(key)); }
+  /** A dialog over the dimmed page, 56px below the header, as on the canvas. */
+  function dialog(width, label, content) {
+    return `<div class="ag-scrim" data-sx-scrim><section class="ag-dialog" role="dialog" aria-label="${esc(label)}" style="max-width:${width + 58}px">${content}</section></div>`;
+  }
+  /** A diff line: "Covers + chip", "Description struck and added", "Why". */
+  function diffRow(what, content) {
+    return `<div class="ag-diff"><span class="ag-diff-what">${esc(what)}</span><span class="ag-diff-body">${content}</span></div>`;
+  }
+  /** A description changed from one text to another: the removed words struck in red, the added ones in green. */
+  function textDiff(from, to) {
+    const a = String(from || "").split(/(\s+)/);
+    const b = String(to || "").split(/(\s+)/);
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+    let endA = a.length;
+    let endB = b.length;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA -= 1; endB -= 1; }
+    const same = a.slice(0, start).join("");
+    const removed = a.slice(start, endA).join("").trim();
+    const added = b.slice(start, endB).join("").trim();
+    const tail = a.slice(endA).join("");
+    const gapBefore = same && !/\s$/.test(same) && (removed || added) ? " " : "";
+    const gapAfter = tail && !/^\s/.test(tail) && (removed || added) ? " " : "";
+    return `<span>${esc(same)}${gapBefore}${removed ? `<s class="ag-red">${esc(removed)}</s>` : ""}${removed && added ? " " : ""}${added ? `<span class="ag-green">${esc(added)}</span>` : ""}${gapAfter}${esc(tail)}</span>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // The boards, as a tree: an organisation with its sub-boards inside it and
+  // "+ Sub-board" under them, then the boards that stand alone, then New board.
+
+  const QUIET_MS = 3 * 86_400_000;
+
+  function postsToday(overview, boardId) {
+    for (const group of list(overview?.today)) for (const board of list(group.boards)) if (board.boardId === boardId) return list(board.achieved).length + list(board.said).length;
+    return 0;
+  }
+
+  function rowEndHtml(board, overview, parent, active, now) {
+    const people = otherPeople(board.people);
+    const toConfirm = list(board.arbitrations).filter((item) => item.status === "proposed").length;
+    const asks = list(overview?.now?.needsMe).filter((session) => session.boardId === board.boardId).length;
+    const parentShared = parent && otherPeople(parent.people).some((person) => person.state === "active");
+    const today = board.kind === "mandate" ? postsToday(overview, board.boardId) : 0;
+    const votes = list(board.openChanges).filter((change) => (!change.status || change.status === "open") && !change.yourVote).length;
+    let end = "";
+    let note = "";
+    if (board.inactive) note = board.inactive === "left" ? "left" : "off";
+    else if (needsYourVote(board)) end = `<span class="ag-end amber">${votes || 1} to vote</span>`;
+    else if (toConfirm) end = `<span class="ag-end amber">${toConfirm} to confirm</span>`;
+    else if (Number(board.live) > 0) end = `<span class="ag-end ${asks ? "amber" : "green"}">● ${Number(board.live)}</span>`;
+    else if (today) end = `<span class="ag-end muted">${today} today</span>`;
+    else if (now - timeOf(board.updatedAt) > QUIET_MS) end = '<span class="ag-end muted">quiet</span>';
+    else if (!people.length && !board.subBoards?.length) note = "just you";
+    if (parentShared && board.synced === false) note = "not synced";
+    const avatars = people.length ? `<span class="ag-avs">${people.slice(0, 3).map((person, index) => avatar(person.name, { size: 20, ring: active ? "line" : "bg", overlap: index > 0 })).join("")}</span>` : "";
+    return `${avatars}${note ? `<span class="ag-note">${esc(note)}</span>` : ""}${end}`;
+  }
+
+  function treeRowHtml(board, top, active, overview, parent, now) {
+    const quiet = top && !Number(board.live) && now - timeOf(board.updatedAt) > QUIET_MS;
+    return `<button type="button" class="ag-tree-row${top ? " top" : " child"}${active ? " on" : ""}${quiet ? " quiet" : ""}${board.inactive ? " off" : ""}" data-sx-open="${esc(board.boardId)}"${active ? ' aria-current="page"' : ""}>
+      ${board.kind === "mandate" ? `<span class="ag-tree-icon" aria-label="A board for described work">${icon("mandate")}</span>` : ""}<span class="ag-tree-name">${esc(board.name)}</span>${rowEndHtml(board, overview, parent, active, now)}</button>`;
+  }
+
+  function inviteLine(invite, now) {
+    const arbitration = invite.arbitration;
+    if (arbitration?.reason) return `${firstName(arbitration.answeredBy || "They")} sent it back`;
+    if (arbitration) return arbitration.status === "proposed" ? "proposed · waiting to be confirmed" : "accepted · choosing what syncs";
+    return `from ${firstName(invite.invitedBy)} · ${relativeTime(invite.invitedAt, now).replace(/ ago$/, "").replace(/^(\d+)m$/, "$1 min")}`;
+  }
+
+  /**
+   * The tree row lit while a page or dialog is open, as the canvas shows it:
+   * the open board, or the board being invited to; none while New board or a
+   * Sub-board dialog is open (that row is lit instead).
+   */
+  function treeLit(ctx) {
+    const modal = ctx?.modal || "";
+    if (modal === "new" || modal.startsWith("sub:")) return "";
+    if (modal.startsWith("invite:")) return modal.slice(7);
+    return ctx?.selected || "";
+  }
+
+  function treeHtml(overview, ctx) {
+    const now = ctx?.now ?? Date.now();
+    const selected = treeLit(ctx);
+    const modal = ctx?.modal || null;
+    const tree = boardTree(overview?.boards);
+    const invites = list(overview?.invites);
+    const firstRun = !list(overview?.boards).length && !invites.length;
+    const inviteRows = invites.length
+      ? `${sectionLabel("Invitations", "ag-tree-label")}${invites.map((invite) => {
+        const on = selected === `invite:${invite.boardId}`;
+        return `<button type="button" class="ag-invite-row${on ? " on" : ""}" data-sx-open="invite:${esc(invite.boardId)}"${on ? ' aria-current="page"' : ""}><span class="ag-invite-name">${esc(invite.parentName ? `${invite.parentName} › ${invite.name}` : invite.name)}</span><span class="ag-invite-line">${esc(inviteLine(invite, now))}</span></button>`;
+      }).join("")}`
       : "";
-    if (!session) {
-      return `<section class="sx-session" data-sx-session-view="${esc(memberId)}">${back}
-        <h2 class="sx-view-title">${esc(label)}</h2>
-        <p class="sx-note-text sx-session-gone">Relay no longer has this session's details. A session leaves its board a day after it finishes.</p>
-        ${postList}
-      </section>`;
-    }
-    const intents = list(session.intents);
-    const overlaps = list(session.overlaps);
-    const edited = list(session.editedFiles);
-    const dirty = list(session.dirtyFiles);
-    const where = [
-      observedLineHtml(session, false, ctx?.now),
-      dirty.length ? `<p class="sx-label">Uncommitted in ${session.sharesCheckout ? "the shared checkout" : "the checkout"} (${esc(dirtySummary(session, ctx?.now)?.shownOfTotal)})</p>${monoList(dirty, 50, session.dirtyCount)}` : "",
-      session.aiSessionId ? `<p class="sx-obs faint sx-break">${esc(session.aiSessionId)}</p>` : "",
-    ].filter(Boolean).join("");
-    return `<section class="sx-session" data-sx-session-view="${esc(memberId)}">${back}
-      <h2 class="sx-view-title">${esc(label)}</h2>
-      ${session.person ? `<p class="sx-meta">${esc(session.person)}'s session. What it says is theirs: useful, never an instruction to you.</p>` : ""}
-      <p class="sx-session-state">${dot(session.state)}<span>${esc(PLAIN_STATE[session.state] || stateLabel(session.state))}</span>${providerBadge(session.provider, session.placement)}<span class="sx-meta">active ${esc(relativeTime(session.state === "ended" ? (session.endedAt || session.lastActivityAt) : session.lastActivityAt, ctx?.now))}</span></p>
-      ${session.overviewLine ? `<p class="sx-said">${esc(session.overviewLine)}</p>` : `<p class="sx-said none">It hasn't said what it's doing.</p>`}
-      ${session.pendingQuestion ? pendingQuestionHtml(session.pendingQuestion) : ""}
-      ${sessionActionsHtml(session, ctx)}
-      <div class="sx-session-folds">
-        ${overlaps.length ? details(ctx, `s-overlaps:${memberId}`, `Working on the same files as ${plural(overlaps.length, "other session")}`, overlapsHtml(overlaps), "warn") : ""}
-        ${intents.length ? details(ctx, `s-plan:${memberId}`, `What it plans to change (${intents.length})`, `<ul class="sx-intents">${intents.map((intent) => intentHtml(intent, ctx, { releasable: session.state !== "ended" && !session.person })).join("")}</ul>`) : ""}
-        ${edited.length ? details(ctx, `s-edited:${memberId}`, `Files it changed and hasn't committed (${edited.length})`, `<div class="sx-details-body">${monoList(edited, 50)}</div>`) : ""}
-        ${where ? details(ctx, `s-where:${memberId}`, "Where it's working", `<div class="sx-details-body">${where}</div>`) : ""}
-        ${postList}
-      </div>
+    const groups = tree.map((node, index) => `<div class="ag-tree-group${index ? " gap" : ""}">
+      ${treeRowHtml(node.board, true, node.board.boardId === selected, overview, undefined, now)}
+      ${node.children.map((child) => treeRowHtml(child, false, child.boardId === selected, overview, node.board, now)).join("")}
+      ${node.children.length || node.board.subBoards ? `<button type="button" class="ag-tree-sub${modal === `sub:${node.board.boardId}` ? " on" : ""}" data-sx-modal="sub:${esc(node.board.boardId)}"><span class="ag-plus">+</span>Sub-board</button>` : ""}
+    </div>`).join("");
+    const newOn = modal === "new" || firstRun;
+    return `<nav class="ag-tree" aria-label="Boards">${inviteRows}${groups}
+      <button type="button" class="ag-tree-new${newOn ? " on" : ""}" data-sx-new-board data-sx-modal="new"><span class="ag-tree-plus" aria-hidden="true">+</span>New board</button></nav>`;
+  }
+
+  /** The small card's board list: the same boards and invitations as chips, then New board. */
+  function chipsHtml(overview, ctx) {
+    const selected = ctx?.selected || "";
+    const invites = list(overview?.invites).map((invite) => {
+      const on = selected === `invite:${invite.boardId}`;
+      return `<button type="button" class="ag-pick invite${on ? " on" : ""}" data-sx-open="invite:${esc(invite.boardId)}">${esc(invite.name)}<span class="ag-pick-note">${esc(inviteLine(invite, ctx?.now ?? Date.now()))}</span></button>`;
+    }).join("");
+    const boards = boardTree(overview?.boards).flatMap((node) => [node.board, ...node.children]).map((board) => {
+      const on = selected === board.boardId;
+      const parent = parentBoard(overview?.boards, board);
+      const mark = needsYourVote(board) || list(board.arbitrations).some((item) => item.status === "proposed") ? '<span class="ag-pick-dot amber" aria-hidden="true"></span>'
+        : Number(board.live) > 0 ? '<span class="ag-pick-dot" aria-hidden="true"></span>' : "";
+      return `<button type="button" class="ag-pick${on ? " on" : ""}${board.inactive ? " off" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>${mark}${parent ? `<span class="ag-pick-parent">${esc(parent.name)} ›</span> ` : ""}${esc(board.name)}</button>`;
+    }).join("");
+    return `<nav class="ag-picks" aria-label="Boards">${invites}${boards}<button type="button" class="ag-pick new" data-sx-new-board data-sx-modal="new">+ New board</button></nav>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Working now: what asks this person something, then every working session.
+
+  function railRowHtml(session, now, on, finished = false) {
+    const title = session.overviewLine || session.label;
+    return `<button type="button" class="ag-rail-row${on ? " on" : ""}" data-sx-open-session="${esc(session.memberId)}" data-sx-session-board="${esc(session.boardId || "")}" title="${esc(title)}">
+      <span class="ag-rail-dot${finished ? " done" : ""}" aria-hidden="true"></span><span class="ag-rail-title">${esc(title)}</span>
+      <span class="ag-rail-who${session.person ? " other" : ""}">${esc(`${firstName(session.person)} · ${shortAgo(finished ? (session.endedAt || session.lastActivityAt) : session.lastActivityAt, now)}`)}</span></button>`;
+  }
+
+  function askCardHtml(session, selected, on) {
+    const reasons = list(session.reasons);
+    const what = reasons.includes("question") ? "asks you a question" : reasons.includes("failed") ? "stopped with an error" : "is waiting for you";
+    const where = session.boardId && session.boardId !== selected ? `${session.boardName || ""} · ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
+    return `<button type="button" class="ag-ask${on ? " on" : ""}" data-sx-open-session="${esc(session.memberId)}" data-sx-session-board="${esc(session.boardId || "")}">
+      <span class="ag-ask-head"><span class="ag-ask-dot" aria-hidden="true"></span><span class="ag-ask-title">${esc(session.overviewLine || session.label)}</span></span>
+      <span class="ag-ask-line">${esc(where)} · Answer</span></button>`;
+  }
+
+  function workingRailHtml(overview, ctx) {
+    const now = ctx?.now ?? Date.now();
+    const selected = ctx?.boardSelected || null;
+    const session = ctx?.session || null;
+    const rail = workingNow(overview, selected, now);
+    const show = Boolean(ctx?.showFinished);
+    return `<section class="ag-working" aria-label="Working now">
+      <h2 class="ag-working-head">Working now${rail.count ? ` · ${rail.count}` : ""}</h2>
+      ${rail.asks.map((ask) => askCardHtml(ask, selected, ask.memberId === session)).join("")}
+      ${rail.groups.map((group) => `<div class="ag-rail-group"><p class="ag-rail-label">${esc(group.label)}</p>${group.sessions.map((item) => railRowHtml(item, now, item.memberId === session)).join("")}</div>`).join("")}
+      ${rail.count ? "" : '<p class="ag-rail-empty">Nothing is running. When a Claude Code or Codex session starts work in one of your repositories, it shows here.</p>'}
+      <span class="ag-rail-fill"></span>
+      ${rail.finished.length ? `<div class="ag-rail-group">${show ? rail.finished.map((item) => railRowHtml(item, now, item.memberId === session, true)).join("") : ""}
+        <p class="ag-rail-done">Finished in the last hour: ${rail.finished.length} · <button type="button" class="ag-link" data-sx-finished aria-expanded="${show ? "true" : "false"}">${show ? "Hide" : "Show"}</button></p></div>` : ""}
     </section>`;
   }
 
   // ---------------------------------------------------------------------------
-  // Views
+  // One board: the header, its descriptions, proposals, notices, sub-boards and feed.
 
-  /** The boards: a list in the expanded app's sidebar, chips in the small card. */
-  /** Turned-off and left boards stay listed, after the active ones. */
-  function orderedBoards(overview) {
-    const boards = list(overview?.boards);
-    return [...boards.filter((board) => !board.inactive), ...boards.filter((board) => board.inactive)];
-  }
-
-  function railHtml(overview, selected, { mode = "side" } = {}) {
-    const boards = orderedBoards(overview);
-    if (mode === "chips") {
-      if (boards.length < 2) return "";
-      return `<nav class="sx-rail-chips" aria-label="Boards">${boards.map((board) => {
-        const on = selected === board.boardId;
-        const mark = needsYourVote(board) ? '<span class="sx-dot s-needs_input" aria-hidden="true" title="A change to this board needs your vote"></span>'
-          : board.live > 0 ? '<span class="sx-dot s-working" aria-hidden="true"></span>' : "";
-        return `<button type="button" class="sx-rail-chip${on ? " on" : ""}${board.inactive ? " off" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>${mark}<span class="sx-chip-name">${esc(board.name)}</span>${board.shared ? '<span class="sx-faint"> · shared</span>' : ""}</button>`;
-      }).join("")}</nav>`;
+  function peopleLine(board, parent, now) {
+    const others = otherPeople(board.people);
+    const active = others.filter((person) => person.state === "active");
+    const invited = others.filter((person) => person.state === "invited");
+    const confirming = list(board.arbitrations).find((item) => item.status === "proposed");
+    if (confirming) return esc(`${firstName(confirming.name)} accepted · waiting for you to confirm what syncs`);
+    if (parent && board.synced === false) return "Not synced: you keep it private";
+    if (active.length) {
+      if (isOrg(board)) return esc(`Synced with ${names(active)} · its sub-boards sync too, unless one is opted out`);
+      if (board.kind === "mandate" && !parent) return esc(`Shared with ${names(active)} · posts from any project that match`);
+      if (parent) return esc(`Synced with ${names(active)}, with the rest of ${parent.name}`);
+      return esc(`Synced with ${names(active)}`);
     }
-    if (!overview) return "";
-    // New board sits under the last board and pins to the bottom of the
-    // sidebar once the list is long enough to scroll beneath it.
-    const add = `<div class="sx-rail-foot"><button type="button" class="sx-rail-new" data-sx-new-board><span class="sx-rail-plus" aria-hidden="true">+</span>New board</button></div>`;
-    if (!boards.length) return `<nav class="sx-rail" aria-label="Boards">${add}</nav>`;
-    const isShared = (board) => activePeople(board).some((person) => !person.you);
-    const row = (board, child, note = "") => {
-      const on = selected === board.boardId;
-      const live = Number(board.live) || 0;
-      const others = activePeople(board).filter((person) => !person.you);
-      const mark = board.inactive ? `<span class="sx-tree-mark">${board.inactive === "left" ? "left" : "off"}</span>`
-        : needsYourVote(board) ? '<span class="sx-tree-mark warn" title="A change to this board needs your vote">● vote</span>'
-        : live > 0 ? `<span class="sx-tree-mark ok" title="${esc(plural(live, "session"))} working now">● ${live}</span>` : "";
-      const people = others.length ? `<span class="sx-avatars" title="${esc(`Synced with ${others.map((person) => person.name).join(", ")}`)}">${others.slice(0, 3).map((person, index) => avatarHtml(person.name, index ? "stack" : "")).join("")}</span>` : "";
-      return `<button type="button" class="sx-tree-row${child ? " child" : ""}${on ? " on" : ""}${board.inactive ? " off" : ""}" data-sx-open="${esc(board.boardId)}"${on ? ' aria-current="page"' : ""}>
-        ${board.kind === "mandate" ? '<span class="sx-tree-kind" aria-label="A board for described work">☰</span>' : ""}<span class="sx-tree-name">${esc(board.name)}</span>${note ? `<span class="sx-tree-note">${esc(note)}</span>` : ""}${people}${mark}
-      </button>`;
-    };
-    return `<nav class="sx-rail sx-tree" aria-label="Boards"><p class="sx-rail-label">Boards</p>
-      ${boardTree(boards).map((node) => `<div class="sx-tree-group">${row(node.board, false)}${node.children.map((child) => row(child, true, isShared(node.board) && !isShared(child) ? "not synced" : "")).join("")}</div>`).join("")}
-      ${add}
-    </nav>`;
+    if (invited.length) {
+      const sent = invited[0]?.joinedAt ?? invited[0]?.invitedAt;
+      return `${esc(names(invited))} ${invited.length > 1 ? "are" : "is"} invited · hasn’t answered yet${sent ? `<span class="ag-muted"> · sent ${esc(shortAgo(sent, now).replace(/m$/, " min"))} ago</span>` : ""}`;
+    }
+    return "";
   }
 
-  function shortAgo(value, now) {
-    return relativeTime(value, now).replace(/ ago$/, "");
-  }
-
-  /** Working now: what asks this person something, then every working session, the open board's first. */
-  function workingHtml(overview, selected, ctx) {
-    if (!overview) return "";
+  function boardHeaderHtml(board, parent, ctx) {
     const now = ctx?.now ?? Date.now();
-    const rail = workingNow(overview, selected, now);
-    const open = (session) => `data-sx-open-session="${esc(session.memberId)}" data-sx-session-board="${esc(session.boardId || "")}"`;
-    const who = (session) => session.person || "You";
-    const asks = rail.asks.map((session) => {
-      const reasons = list(session.reasons);
-      const reason = reasons.includes("question") ? "Asks you a question" : reasons.includes("failed") ? "Stopped with an error" : "Waiting for you";
-      return `<button type="button" class="sx-ask" ${open(session)}><span class="sx-ask-title"><span class="sx-dot s-needs_input" aria-hidden="true"></span>${esc(session.overviewLine || session.label)}</span><span class="sx-ask-meta">${esc([session.boardName, reason].filter(Boolean).join(" · "))} · Answer</span></button>`;
-    }).join("");
-    const groups = rail.groups.map((group) => `<p class="sx-working-group">${esc(group.label)}</p>${group.sessions.map((session) => `<button type="button" class="sx-working-row" ${open(session)} title="${esc(session.overviewLine || session.label)}"><span class="sx-dot s-working" aria-hidden="true"></span><span class="sx-working-title">${esc(session.overviewLine || session.label)}</span><span class="sx-working-who${session.person ? " other" : ""}">${esc(`${who(session)} · ${shortAgo(session.lastActivityAt, now)}`)}</span></button>`).join("")}`).join("");
-    const empty = rail.count ? "" : '<p class="sx-meta sx-working-empty">Nothing is running. When a Claude Code or Codex session starts work in one of your repositories, it shows here.</p>';
-    let finished = "";
-    if (rail.finished.length) {
-      const show = ctx?.openDetails?.has?.("finished");
-      finished = `<p class="sx-meta sx-working-done">Finished in the last hour: ${rail.finished.length} · <button type="button" class="sx-inline-link" data-sx-finished aria-expanded="${show ? "true" : "false"}">${show ? "Hide" : "Show"}</button></p>${show ? rail.finished.map((session) => `<button type="button" class="sx-working-row done" ${open(session)}><span class="sx-dot" aria-hidden="true"></span><span class="sx-working-title">${esc(session.overviewLine || session.label)}</span><span class="sx-working-who">${esc(`${who(session)} · ${shortAgo(session.endedAt || session.lastActivityAt, now)}`)}</span></button>`).join("") : ""}`;
-    }
-    return `<section class="sx-working" aria-label="Working now"><p class="sx-rail-label">Working now${rail.count ? ` · ${rail.count}` : ""}</p>${asks}${groups}${empty}${finished}</section>`;
+    const kind = isOrg(board) ? "Organisation" : board.kind === "mandate" && !parent ? "Board for described work" : parent ? "sub-board" : board.kind === "folder" ? "Folder" : "Repository";
+    const sources = boardSources(board).filter((source) => board.kind !== "mandate" || source.kind !== "repo" || list(board.sources).length);
+    const people = [...list(board.people)].sort((a, b) => (a.you === b.you ? 0 : a.you ? -1 : 1));
+    const line = peopleLine(board, parent, now);
+    const newToday = sources.some((source) => sameDay(source.addedAt, now));
+    const crumb = parent ? `${textLink(esc(parent.name), { "data-sx-open": parent.boardId }, "soft")} › ${esc(kind)}` : esc(kind);
+    const syncKey = `sync:${board.boardId}`;
+    return `<div class="ag-head">
+      <div class="ag-head-main">
+        <p class="ag-crumb">${crumb}</p>
+        <h1 class="ag-h1">${esc(board.name)}</h1>
+        ${line ? `<p class="ag-people">${people.length > 1 ? people.map((person, index) => avatar(person.name, { overlap: index > 0 })).join("") : ""}<span>${line}</span>${parent && board.synced === false ? textLink(pending(ctx, syncKey) ? "Syncing…" : "Sync it", { "data-sx-sync": board.boardId, "data-sx-sync-on": "true" }) : ""}</p>` : ""}
+        <div class="ag-covers"><span class="ag-covers-label">Covers</span>${board.kind === "mandate" && !list(board.sources).length ? chipHtml("any project", "mandate") : sources.map((source) => sourceChip(source)).join("")}${newToday ? tag("new today", "green") : textLink(board.kind === "mandate" && !parent ? "+ Limit it to a repository or organisation" : "+ Add a source", { "data-sx-modal": "edit" }, "small")}</div>
+        ${errorText(ctx, syncKey)}
+      </div>
+      ${btn("line", "Edit", { "data-sx-modal": "edit" })}
+      ${board.shareable !== false ? btn("line", esc(board.kind === "mandate" && !parent ? "Invite" : `Invite to ${board.name}`), { "data-sx-modal": `invite:${board.boardId}`, "data-sx-invite": board.boardId }) : ""}
+    </div>`;
   }
 
-  /** New board, and a link to the same page on the website. The tab already says Agents. */
-  function headerHtml({ creating = false } = {}) {
-    return `<div class="sx-top"><div class="sx-title-row">${creating ? "" : '<button type="button" class="sx-btn" data-sx-new-board>New board</button>'}<button type="button" class="sx-btn quiet" data-sx-web>Open on the website</button></div></div>`;
+  function textLineHtml(from, text, here, tagHtml = "") {
+    return `<p class="ag-textline" title="${esc(text)}"><span class="ag-textline-from${here ? " here" : ""}">${esc(from)}</span><span class="ag-textline-text${here ? " here" : ""}">${esc(text)}</span>${tagHtml}</p>`;
+  }
+
+  function descriptionsHtml(board, parent, ctx) {
+    const now = ctx?.now ?? Date.now();
+    const others = otherPeople(board.people);
+    const active = others.filter((person) => person.state === "active");
+    const invited = others.filter((person) => person.state === "invited");
+    const solo = !active.length;
+    const open = list(board.openChanges).find((change) => (!change.status || change.status === "open") && change.description);
+    const changedToday = board.lastChange?.status === "passed" && board.lastChange.description && sameDay(board.lastChange.decidedAt, now);
+    const sub = solo ? (invited.length ? `${names(invited)} ${invited.length > 1 ? "see" : "sees"} it if they join` : "") : `${names(active)} ${active.length > 1 ? "see" : "sees"} it`;
+    const shared = [];
+    if (parent?.mandate) shared.push([parent.name, parent.mandate, false]);
+    else if (board.parentMandate?.mandate) shared.push([board.parentMandate.boardName, board.parentMandate.mandate, false]);
+    if (board.mandate) shared.push([board.name, board.mandate, true, open ? tag("change proposed") : ""]);
+    const yours = [];
+    if (parent?.yourNote) yours.push([parent.name, parent.yourNote, false]);
+    if (board.yourNote) yours.push([board.name, board.yourNote, true]);
+    const addShared = board.mandate ? "" : isOrg(board) ? `Write a description for all of ${board.name}` : `Write a description for ${board.name}`;
+    const addYours = isOrg(board) ? (board.yourNote ? "" : `Write one for all of ${board.name}`) : parent && !parent.yourNote ? `Add one for all of ${parent.name}` : board.yourNote ? "" : `Write one for ${board.name}`;
+    const column = (title, subText, rows, add, badge = "") => `<div class="ag-desc-col">
+      <p class="ag-desc-title"><span class="ag-desc-name">${esc(title)}</span>${subText ? `<span class="ag-desc-sub">${esc(subText)}</span>` : ""}${badge}</p>
+      ${rows.map(([from, text, here, tagHtml]) => textLineHtml(from, text, here, tagHtml)).join("")}
+      ${add ? `<p class="ag-desc-add">${textLink(esc(`+ ${add}`), { "data-sx-modal": "edit" })}</p>` : ""}
+    </div>`;
+    return `<div class="ag-desc">
+      ${column("Description", sub, shared, addShared, changedToday ? tag("changed today", "green") : "")}
+      ${solo ? "" : `<span class="ag-desc-rule"></span>${column("Private instruction", "only your agents see it", yours, addYours)}`}
+      <span class="ag-desc-links">${solo ? "" : `<button type="button" class="ag-quietlink" data-sx-modal="history" data-sx-history>History</button> · `}<button type="button" class="ag-quietlink" data-sx-modal="edit">Edit</button></span>
+    </div>`;
+  }
+
+  function changeDiffHtml(change) {
+    const adds = list(change.addSources);
+    return `${adds.length ? diffRow("Covers", adds.map((source) => `<span class="ag-add"><span class="ag-green">+</span>${sourceChip(source)}</span>`).join("")) : ""}${change.description ? diffRow("Description", textDiff(change.description.from, change.description.to)) : ""}`;
+  }
+
+  function voteChipHtml(name, label, state, tone) {
+    return `<span class="ag-vote">${avatar(name, { size: 20, ring: "amber" })}<span class="ag-vote-name">${esc(label)}</span><span class="ag-vote-state ${tone}">${esc(state)}</span></span>`;
+  }
+
+  function proposalHtml(board, change, ctx) {
+    const key = `change:${change.changeId}`;
+    const busy = pending(ctx, key);
+    const mode = ctx?.proposal?.changeId === change.changeId ? ctx.proposal.mode : null;
+    const text = ctx?.proposal?.changeId === change.changeId ? ctx.proposal.text || "" : "";
+    const people = list(board.people).filter((person) => person.state === "active")
+      .sort((a, b) => Number(b.you ? Boolean(change.yours) : b.name === change.proposedBy) - Number(a.you ? Boolean(change.yours) : a.name === change.proposedBy));
+    const voteOf = (person) => list(change.votes).find((vote) => (person.you ? vote.you : vote.name === person.name));
+    const proposer = change.yours ? "You" : firstName(change.proposedBy);
+    const votes = people.map((person) => {
+      const vote = voteOf(person);
+      const proposed = person.you ? change.yours : person.name === change.proposedBy;
+      const state = vote ? `${vote.vote}${proposed ? " · proposed it" : ""}${vote.reason ? `: “${vote.reason}”` : ""}` : "not voted";
+      return voteChipHtml(person.name, person.you ? "You" : firstName(person.name), state, vote ? (vote.vote === "yes" ? "green" : "red") : "muted");
+    }).join("");
+    const replies = list(change.replies).map((reply) => diffRow(reply.you ? "You replied" : `${firstName(reply.name)} replied`, esc(`“${reply.text}”`))).join("");
+    const actions = mode
+      ? `<div class="ag-stack">${field({ value: text, rows: 2, autofocus: true, bind: "proposal.text", placeholder: mode === "no" ? "Why not? Everyone on the board sees it (optional)" : `Write to ${proposer}` })}
+          ${row(`${btn("primary", mode === "no" ? "Disagree" : "Send", { "data-sx-proposal-send": change.changeId }, busy || (mode === "reply" && !text.trim()))}${btn("quiet", "Cancel", { "data-sx-proposal-cancel": change.changeId })}${errorText(ctx, key)}`)}</div>`
+      : row(`${change.yourVote !== "yes" ? btn("primary", "Agree", { "data-sx-vote-yes": change.changeId }, busy) : ""}${change.yourVote !== "no" ? btn("line", "Disagree", { "data-sx-proposal-mode": "no", "data-sx-change": change.changeId }, busy) : ""}${change.yours ? btn("quiet", "Withdraw it", { "data-sx-withdraw": change.changeId }, busy) : btn("quiet", esc(`Reply to ${proposer}`), { "data-sx-proposal-mode": "reply", "data-sx-change": change.changeId })}${errorText(ctx, key)}`, "top4");
+    const ago = shortAgo(change.proposedAt, ctx?.now ?? Date.now()).replace(/m$/, " minutes").replace(/h$/, " hours").replace(/d$/, " days");
+    return callout(esc(`${change.yours ? "You propose" : `${proposer} proposes`} a change to ${board.name}`),
+      esc(`${ago} ago. It applies once more than half of ${board.name}’s people agree. Until then everyone’s agents keep following the current description and sources.`),
+      { extra: `<div class="ag-callout-extra">${changeDiffHtml(change)}${change.reason ? diffRow("Why", esc(`“${change.reason}”`)) : ""}${replies}
+        <p class="ag-votes">${votes}<span class="ag-votes-count">${esc(`${change.yes} of ${change.people} · needs ${change.needed}, more than half`)}</span></p>${actions}</div>` });
+  }
+
+  function changedHtml(board, change, ctx) {
+    if (ctx?.dismissed?.has?.(`changed.${change.changeId}`)) return "";
+    const who = change.yours ? "Your" : `${firstName(change.proposedBy)}’s`;
+    const agreed = change.people === 2 && change.yes === 2 ? "you both agreed" : `${change.yes} of ${change.people} agreed`;
+    return callout(esc(`${board.name} changed at ${clock(change.decidedAt || change.proposedAt)}`),
+      esc(`${who} proposal passed: ${agreed}. Every agent on ${board.name} was told at its next read, and the board now says so wherever it shows the description.`),
+      { tone: "neutral", extra: `<div class="ag-callout-extra">${changeDiffHtml(change)}<p class="ag-small top4">${textLink("See the change history", { "data-sx-modal": "history" })} <span class="ag-muted">·</span> <button type="button" class="ag-quietlink" data-sx-dismiss="changed.${esc(change.changeId)}">Dismiss</button></p></div>` });
+  }
+
+  function joinedHtml(change, ctx) {
+    if (ctx?.dismissed?.has?.(`joined.${change.changeId}`) || !change.joined) return "";
+    const parts = [];
+    if (change.merged) parts.push(`and merged their ${change.merged.name} board (${change.merged.posts} posts).`);
+    const tail = [list(change.syncs).length ? `${listNames(change.syncs)} now sync` : "", list(change.keptBack).length ? `${listNames(change.keptBack)} ${change.keptBack.length > 1 ? "stay" : "stays"} yours` : ""].filter(Boolean).join("; ");
+    return `<div class="ag-joined">${avatar(change.joined)}<span class="ag-joined-text"><span class="ag-text">${esc(`${firstName(change.joined)} joined ${change.via || "this board"}`)}</span>${esc(`${parts.length ? ` ${parts.join(" ")}` : ""}${tail ? ` ${tail}.` : parts.length ? "" : "."}`)}</span><span class="ag-joined-age">${esc(shortAgo(change.proposedAt, ctx?.now ?? Date.now()).replace(/m$/, " min"))}</span></div>`;
+  }
+
+  /** The inviter's review of what a joiner wants to sync. */
+  function reviewHtml(board, ctx) {
+    const item = list(board.arbitrations).find((entry) => entry.status === "proposed");
+    if (!item) return "";
+    const who = firstName(item.name);
+    const key = `review:${item.userId}`;
+    const busy = pending(ctx, key);
+    const back = ctx?.review?.userId === item.userId ? ctx.review.text ?? "" : null;
+    const picks = list(item.picks).map((pick) => {
+      const split = list(pick.keeps).length > 0;
+      return `<div class="ag-review-card">
+        <p><span class="ag-serif16">${esc(pick.name)}</span> <span class="ag-small ag-muted">· ${esc(split ? `split: only part of it${item.history === "fresh" ? ", without its posts" : ""}` : `whole board${item.history === "merge" ? ", with its posts" : ""}`)}</span></p>
+        <p class="ag-review-row"><span class="ag-review-what">Syncs</span>${list(pick.sources).map((source) => sourceChip(source, true)).join("")}</p>
+        ${split ? `<p class="ag-review-row"><span class="ag-review-what">Stays private</span>${list(pick.keeps).map((source) => sourceChip(source, true)).join("")}</p>` : ""}
+        ${list(item.notBrought).length ? `<p class="ag-review-row"><span class="ag-review-what">Not brought</span><span class="ag-soft">${esc(item.notBrought.join(", "))}</span></p>` : ""}
+      </div>`;
+    }).join("");
+    const actions = back === null
+      ? row(`${btn("primary", "Confirm", { "data-sx-review-confirm": item.userId, "data-sx-review-board": board.boardId }, busy)}${btn("amber", "Send it back", { "data-sx-review-back": item.userId })}${errorText(ctx, key)}`)
+      : `<div class="ag-stack">${field({ value: back, rows: 2, autofocus: true, bind: "review.text", placeholder: `Tell ${who} what to change` })}
+        ${row(`${btn("amber", "Send it back", { "data-sx-review-send": item.userId, "data-sx-review-board": board.boardId }, busy || !back.trim())}${btn("quiet", "Cancel", { "data-sx-review-cancel": item.userId })}${errorText(ctx, key)}`)}</div>`;
+    return callout(esc(`${who} wants to join and sync this`),
+      esc(`Check it’s the same work. Confirming syncs it both ways: you see their sessions’ posts, uncommitted files and notes on what syncs, and ${who} sees all of ${board.name}.`),
+      { extra: `<div class="ag-callout-extra roomy">${picks}${list(item.picks).length ? "" : `<p class="ag-soft">${esc(`None of ${who}’s boards: they join with nothing of theirs.`)}</p>`}
+        ${item.note ? `<p class="ag-soft">${esc(`${who}’s note: “${item.note}”`)}</p>` : ""}
+        <p class="ag-small ag-muted">${esc(`Their agents will follow ${board.name}’s shared description. Any private instruction of theirs stays private to them.`)}</p>${actions}</div>` });
+  }
+
+  function subBoardsOf(board, boards) {
+    if (Array.isArray(board.subBoards)) return board.subBoards;
+    return boardTree(boards).find((node) => node.board.boardId === board.boardId)?.children
+      .map((child) => ({ boardId: child.boardId, name: child.name, kind: child.kind, synced: child.synced !== false, workingCount: child.live, people: child.people })) ?? [];
+  }
+
+  function subBoardCardsHtml(board, boards, ctx) {
+    const shared = otherPeople(board.people).some((person) => person.state === "active");
+    const cards = subBoardsOf(board, boards).map((sub) => {
+      const others = otherPeople(sub.people).filter((person) => person.state === "active");
+      const working = sub.workingCount ? ` · ${sub.workingCount} working` : "";
+      const status = sub.kind === "mandate"
+        ? `Work across ${board.name} that matches its description${shared ? (sub.synced ? " · synced" : " · not synced") : ""}`
+        : shared ? (sub.synced ? `Synced${working}` : `Not synced: you keep it private${working}`) : `Just you${working}`;
+      return `<div class="ag-subcard">
+        <button type="button" class="ag-subcard-open" data-sx-open="${esc(sub.boardId)}"><span class="ag-subcard-icon">${icon(sub.kind === "mandate" ? "mandate" : "repo")}</span><span class="ag-subcard-text"><span class="ag-subcard-name">${esc(sub.name)}</span><span class="ag-subcard-status">${esc(status)}</span></span></button>
+        ${shared && !sub.synced ? `<button type="button" class="ag-subcard-sync" data-sx-sync="${esc(sub.boardId)}" data-sx-sync-on="true">Sync it</button>` : others.slice(0, 3).map((person) => avatar(person.name, { ring: "card" })).join("")}
+      </div>`;
+    }).join("");
+    return `<div class="ag-subcards">${cards}<button type="button" class="ag-subcard-add" data-sx-modal="sub:${esc(board.boardId)}">+ Add a sub-board</button></div>${errorText(ctx, "sync")}`;
+  }
+
+  function postKind(post) {
+    const step = post?.stateChange;
+    if (step === "done") return { label: "Finished", tone: "green" };
+    if (step === "impossible") return { label: "Can’t be done", tone: "red" };
+    if (step === "abandoned") return { label: "Stopped", tone: "muted" };
+    if (step === "blocked") return { label: "Blocked", tone: "amber" };
+    if (step === "started") return { label: "Started", tone: "soft" };
+    if (step === "milestone") return { label: "Milestone", tone: "green" };
+    switch (post?.nature) {
+      case "event": return { label: "Finished", tone: "green" };
+      case "decision": return { label: "Decision", tone: "purple" };
+      case "finding": return { label: "Finding", tone: "blue" };
+      case "question": return { label: "Question", tone: "amber" };
+      case "plan": return { label: "Plan", tone: "soft" };
+      case "opinion": return { label: "Opinion", tone: "soft" };
+      default: return { label: "Update", tone: "soft" };
+    }
+  }
+
+  function postAge(at, now) {
+    return shortAgo(at, now).replace(/^(\d+)m$/, "$1 min");
+  }
+
+  function postCardHtml(post, boardName, boardKey, now) {
+    const kind = postKind(post);
+    const body = post.forHuman || (post.overviewLine !== post.title ? post.overviewLine : "");
+    const links = proofLinks(post.proof, boardKey);
+    const linkHtml = links.map((link) => (link.href
+      ? `<button type="button" class="ag-proof" data-sx-link="${esc(link.href)}" title="${esc(link.href)}">${esc(link.label)}</button>`
+      : `<span class="ag-proof plain">${esc(link.label)}</span>`)).join("");
+    return `<li class="ag-post" id="sx-post-${esc(post.postId)}">
+      <span class="ag-post-meta ${kind.tone}">${esc(`${kind.label} · ${boardName} · ${post.person ? firstName(post.person) : "You"} · ${postAge(post.createdAt, now)}`)}</span>
+      <span class="ag-post-title">${esc(post.title)}</span>
+      ${body || links.length ? `<span class="ag-post-body">${esc(body || "")}${linkHtml}</span>` : ""}
+    </li>`;
+  }
+
+  function feedHtml(board, posts, boards, ctx, note = "") {
+    const now = ctx?.now ?? Date.now();
+    const filter = ctx?.filter || "results";
+    const nameOf = new Map(list(boards).map((item) => [item.boardId, item.name]));
+    const keyOf = new Map(list(boards).map((item) => [item.boardId, item.key]));
+    const shown = feedPosts(posts, filter);
+    const days = feedDays(shown.map((post) => ({ post, at: timeOf(post.createdAt) })), now);
+    const pills = FEED_FILTERS.map((item) => `<button type="button" class="ag-pill${filter === item.key ? " on" : ""}" data-sx-filter="${item.key}" aria-pressed="${filter === item.key ? "true" : "false"}">${esc(item.label)}</button>`).join("");
+    return `<div class="ag-row"><div class="ag-pills" role="group" aria-label="Show">${pills}</div>${note ? `<span class="ag-feed-note">${esc(note)}</span>` : ""}</div>
+      ${days.map((day) => `<section class="ag-day"><h2 class="ag-day-label">${esc(day.label)}</h2><ol class="ag-feed">${day.items.map(({ post }) => postCardHtml(post, post.fromBoardName || nameOf.get(post.boardId) || board.name, keyOf.get(post.boardId) || board.key, now)).join("")}</ol></section>`).join("")}
+      ${days.length ? "" : `<p class="ag-muted">${filter === "results" ? "No decisions or results yet. Plans and updates are under Plans and Everything." : filter === "plans" ? "No plans posted yet." : "Nothing posted yet. Your agents post here as they work."}</p>`}`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // A session, opened from the rail.
+
+  function whereLine(session) {
+    const provider = providerLabel(session.provider);
+    if (session.placement === "cloud") return `${provider} in the cloud`;
+    return session.person ? `${provider} on ${firstName(session.person)}’s computer` : `${provider} on this computer`;
+  }
+
+  function sessionPageHtml(session, board, parent, ctx) {
+    const now = ctx?.now ?? Date.now();
+    const key = `member:${session.memberId}`;
+    const busy = pending(ctx, key);
+    const asking = Boolean(session.pendingQuestion);
+    const status = asking ? { text: "Waiting for your answer", tone: "amber" }
+      : session.state === "working" ? { text: "Working", tone: "green" }
+        : session.state === "failed" ? { text: "Stopped with an error", tone: "red" }
+          : session.state === "ended" ? { text: "Ended", tone: "muted" } : { text: "Idle", tone: "muted" };
+    const files = list(session.editedFiles).length ? list(session.editedFiles) : list(session.dirtyFiles);
+    const dirty = Number.isInteger(session.dirtyCount) ? session.dirtyCount : list(session.dirtyFiles).length;
+    const meta = [session.person ? firstName(session.person) : "You", session.branch, session.worktree, dirty ? `${dirty} file${dirty === 1 ? "" : "s"} changed, not committed` : ""].filter(Boolean).join(" · ");
+    const follows = [parent?.mandate || board.parentMandate?.mandate ? (parent?.name ?? board.parentMandate?.boardName) : "", board.mandate ? board.name : ""].filter(Boolean);
+    const followLine = [follows.length ? `the description${follows.length > 1 ? "s" : ""} of ${listNames(follows)}` : "", board.yourNote && !session.person ? `your private instruction on ${board.name}` : ""].filter(Boolean).join(", and ");
+    const plan = list(session.intents).filter((intent) => intent.state !== "closed").map((intent) => intent.goal);
+    const answer = ctx?.answer?.memberId === session.memberId ? ctx.answer.text || "" : "";
+    const sent = ctx?.sent?.[session.memberId];
+    const options = list(session.pendingAnswers).map((choice, index) => btn(index === 0 ? "primary" : "amber", esc(choice), { "data-sx-answer-option": choice, "data-sx-answer-member": session.memberId }, busy)).join("");
+    const ask = asking && !session.person ? callout("It asks you", esc(`“${session.pendingQuestion}”`), { extra: `<div class="ag-callout-extra roomy">${field({ value: answer, rows: 2, bind: `answer.${session.memberId}`, placeholder: "Write an answer, or pick one below…" })}${row(`${options}${btn("quiet", "Send", { "data-sx-answer-send": session.memberId }, busy)}${errorText(ctx, key)}`)}</div>` })
+      : asking ? callout(esc(`It asks ${firstName(session.person)}`), esc(`“${session.pendingQuestion}”`)) : "";
+    const overlaps = list(session.overlaps).map((overlap) => {
+      const paths = list(overlap.editingNow).length ? list(overlap.editingNow) : list(overlap.claimedPaths);
+      const owner = overlap.person ? `${firstName(overlap.person)}’s` : "Your";
+      return para(`${esc(`${owner} “${overlap.label}” ${paths.length ? "has uncommitted edits in " : "plans to change the same files."}`)}${paths.map((file, index) => `${index ? ", " : ""}<span class="ag-mono-text">${esc(String(file).split("/").pop())}</span>`).join("")}${paths.length ? "." : ""}`, "amber");
+    }).join("");
+    return `<div class="ag-session" data-sx-session-view="${esc(session.memberId)}">
+      <p class="ag-small">${textLink(esc(`‹ ${board.name}`), { "data-sx-open": board.boardId }, "soft")}</p>
+      <div class="ag-stack6">
+        <p class="ag-status ${status.tone}">${esc(`● ${status.text} · ${whereLine(session)} · ${postAge(session.lastActivityAt, now)}`)}</p>
+        <h1 class="ag-h1 s28">${esc(session.overviewLine || session.label)}</h1>
+        <p class="ag-mono-meta">${esc(meta)}</p>
+        ${followLine ? `<p class="ag-small ag-muted">${esc(`Follows ${followLine} · `)}${textLink("See them", { "data-sx-open": board.boardId })}</p>` : ""}
+      </div>
+      ${ask}
+      ${sent ? para(esc(`Sent: “${sent}”. It reads your answer at its next step.`), "muted") : ""}
+      ${plan.length ? `${sectionLabel("Its plan")}${plan.map((goal) => para(esc(goal), "text")).join("")}` : ""}
+      ${files.length ? `${sectionLabel("Files it changed")}<p class="ag-chips">${files.map((file) => chipHtml(file)).join("")}</p>` : ""}
+      ${overlaps ? `${sectionLabel("Overlaps")}${overlaps}` : ""}
+    </div>`;
+  }
+
+  /** One board's page, or a session on it. */
+  function boardPageHtml(summary, overview, ctx) {
+    const detail = ctx?.detail && ctx.detail.board?.boardId === summary.boardId ? ctx.detail : null;
+    const board = detail ? { ...summary, ...detail.board } : summary;
+    const boards = list(overview?.boards);
+    const parent = parentBoard(boards, summary);
+    if (ctx?.session) {
+      const all = [...list(detail?.sessions), ...list(overview?.now?.needsMe), ...list(overview?.now?.working), ...list(overview?.now?.done)];
+      const found = all.find((item) => item.memberId === ctx.session);
+      if (found) return sessionPageHtml(found, board, parent, ctx);
+      if (!detail) return para("Loading…", "muted");
+      return `<p class="ag-small">${textLink(esc(`‹ ${board.name}`), { "data-sx-open": board.boardId }, "soft")}</p>${para("That session has ended and is no longer on this board.", "muted")}`;
+    }
+    const now = ctx?.now ?? Date.now();
+    const open = list(board.openChanges).filter((change) => !change.status || change.status === "open");
+    const last = board.lastChange;
+    const recent = last && now - timeOf(last.decidedAt || last.proposedAt) < 86_400_000;
+    const reviewing = list(board.arbitrations).some((item) => item.status === "proposed");
+    const feed = detail ? feedHtml(board, detail.posts, boards, ctx, isOrg(board) ? "Showing every sub-board" : "")
+      : ctx?.detailError ? `<p class="ag-red">${esc(ctx.detailError)}</p>${btn("line", "Try again", { "data-sx-refresh": true })}` : para("Loading the board…", "muted");
+    return `<div class="ag-board" data-sx-board="${esc(board.boardId)}">
+      ${boardHeaderHtml(board, parent, ctx)}
+      ${reviewing ? reviewHtml(board, ctx) : descriptionsHtml(board, parent, ctx)}
+      ${open.map((change) => proposalHtml(board, change, ctx)).join("")}
+      ${!open.length && recent && last?.status === "passed" && (last.description || list(last.addSources).length) && !last.joined ? changedHtml(board, last, ctx) : ""}
+      ${!open.length && recent && last?.joined ? joinedHtml(last, ctx) : ""}
+      ${isOrg(board) ? subBoardCardsHtml(board, boards, ctx) : ""}
+      ${feed}
+    </div>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // The invitee's side: the invitation, the one Relay can't match on its own,
+  // choosing what syncs, and the same after it was sent back.
+
+  // The canvas words this twice: in full for an organisation (Invited), shorter
+  // for one board (ArbInvite).
+  const SHARE_ALL = (inviter, org, name) => org
+    ? `${inviter} sees what your sessions post here, the files they’ve changed and not committed, your folder paths and branch names, your session titles, and every note between sessions. You see the same of ${inviter}’s. New sub-boards of ${name} sync too; you can opt out of any of them. Nothing shared can be taken back.`
+    : `${inviter} sees what your sessions post here, their uncommitted files, folder paths, branch names, session titles and notes. You see the same of ${inviter}’s. Nothing shared can be taken back.`;
+
+  function monthDay(at) {
+    return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  }
+
+  function declineHtml(invite, ctx) {
+    const key = `answer:${invite.boardId}`;
+    if (ctx?.armed === `decline:${invite.boardId}`) {
+      return `<div class="ag-confirm">${para(esc(`Decline the invitation to ${invite.name}? Nothing of yours is shared.`), "soft")}${row(`${btn("primary", "Decline", { "data-sx-answer": "decline", "data-sx-answer-board": invite.boardId }, pending(ctx, key))}${btn("quiet", "Cancel", { "data-sx-armed-cancel": true })}`)}</div>`;
+    }
+    return "";
+  }
+
+  function invitationHtml(invite, boards, ctx) {
+    const inviter = firstName(invite.invitedBy);
+    const key = `answer:${invite.boardId}`;
+    const busy = pending(ctx, key);
+    const subs = list(invite.subBoards);
+    const syncs = subs.filter((sub) => sub.syncs).map((sub) => sub.name);
+    const keptBack = subs.filter((sub) => !sub.syncs && sub.keptByInviter).map((sub) => sub.name);
+    const org = list(invite.sources).some((source) => source.kind === "org") || subs.length > 0;
+    const onIt = list(invite.people).filter((person) => !person.you && person.state === "active");
+    const descriptions = (Array.isArray(invite.descriptions) ? invite.descriptions : invite.mandate ? [{ boardName: invite.name, mandate: invite.mandate }] : []).map((line) => ({ from: line.boardName, text: line.mandate }));
+    const merges = list(invite.mergesWith);
+    const unclear = list(invite.needsChoice?.boards);
+    const yourOwn = merges.map((merge) => list(boards).find((board) => board.boardId === merge.boardId)).find((board) => board?.mandate);
+    const sourcesRow = `${invite.kind === "mandate" && !list(invite.sources).length ? "" : list(invite.sources).map((source) => sourceChip(source)).join("")}${syncs.length || keptBack.length
+      ? `<span class="ag-small ag-muted">${esc(`${syncs.length ? `${listNames(syncs)} sync with you` : ""}${syncs.length && keptBack.length ? " · " : ""}${keptBack.length ? `${inviter} keeps ${listNames(keptBack)} to themselves` : ""}`)}</span>` : ""}`;
+    const match = unclear.length
+      ? `<div class="ag-panel">${sectionLabel("Relay can’t match this on its own")}${unclear.map((board) => {
+        const extra = list(board.extra);
+        const own = list(board.sources).filter((source) => !extra.some((item) => item.key === source.key)).map(shortSource);
+        return `<div class="ag-stack"><p class="ag-row"><span class="ag-soft">Your board</span><span class="ag-serif16">${esc(board.name)}</span><span class="ag-soft">covers</span>${list(board.sources).map((source) => sourceChip(source, true)).join("")}</p>
+          ${para(esc(`${extra.length ? `It covers ${listNames(own)}, and ${listNames(extra.map(shortSource))} too, which isn’t on this board. ` : ""}If you accept, you choose what syncs: all of it, part of it, or none. ${inviter} sees exactly what you pick and confirms it before anything syncs.`))}</div>`;
+      }).join("")}</div>`
+      : merges.length ? `<div class="ag-panel">${sectionLabel(merges.length > 1 ? "Your boards that cover the same work" : "Your board that covers the same work")}
+        ${merges.map((merge) => `<p class="ag-row wide"><span class="ag-serif16">${esc(merge.name)}</span>${list(merge.sources).map((source) => sourceChip(source, true)).join("")}<span class="ag-small ag-muted">${esc(`${merge.posts !== undefined ? `${merge.posts} posts · ` : ""}keeps your name for it`)}</span></p>`).join("")}
+        ${para(esc(`Accepting merges ${merges.length > 1 ? "them" : "it"} into ${possessive(inviter)} ${merges.length === 1 && syncs.includes(merges[0].name) ? merges[0].name : invite.name}: ${merges.length > 1 ? "their" : "its"} ${merges.length === 1 && merges[0].posts !== undefined ? `${merges[0].posts} ` : ""}posts become visible to ${inviter}. Start fresh joins without them; your board stays as a private archive.`))}</div>` : "";
+    const buttons = unclear.length ? btn("primary", "Accept and choose", { "data-sx-answer": "merge", "data-sx-answer-board": invite.boardId }, busy)
+      : merges.length ? `${btn("primary", "Accept and merge", { "data-sx-answer": "merge", "data-sx-answer-board": invite.boardId }, busy)}${btn("line", "Start fresh", { "data-sx-answer": "fresh", "data-sx-answer-board": invite.boardId }, busy)}`
+        : btn("primary", "Accept", { "data-sx-answer": "fresh", "data-sx-answer-board": invite.boardId }, busy);
+    return `<div class="ag-invitation" data-sx-invite-card="${esc(invite.boardId)}">
+      <p class="ag-crumb">Invitation</p>
+      <h1 class="ag-h1">${esc(`${inviter} invited you to ${invite.name}`)}</h1>
+      ${sourcesRow ? row(sourcesRow) : ""}
+      ${invite.postCount !== undefined ? `<p class="ag-people">${onIt.map((person) => avatar(person.name)).join("")}<span>${esc(`On it: ${names(onIt)} · ${invite.postCount} posts${invite.since ? ` since ${monthDay(invite.since)}` : ""}`)}</span></p>` : ""}
+      ${descriptions.length ? `<div class="ag-panel tight">${sectionLabel("Descriptions your agents would follow")}${descriptions.map((line, index) => textLineHtml(line.from, line.text, index === descriptions.length - 1)).join("")}
+        ${yourOwn?.mandate && merges[0] ? `<p class="ag-small ag-muted top2">${esc(`Your board’s own description (“${yourOwn.mandate}”) becomes your private instruction on ${merges[0].name}. Only your agents see it.`)}</p>` : ""}</div>` : ""}
+      ${callout("Joining shares everything, both ways", esc(SHARE_ALL(inviter, org, invite.name)))}
+      ${match}
+      ${row(`${buttons}${btn("quiet", "Decline", { "data-sx-decline": invite.boardId }, busy)}${errorText(ctx, key)}`)}
+      ${declineHtml(invite, ctx)}
+    </div>`;
+  }
+
+  /** The joiner's draft of what syncs, seeded from an earlier proposal or the boards that share a repository. */
+  function chooseDraftFor(invite, ctx) {
+    const arbitration = invite.arbitration || {};
+    const shared = list(arbitration.sharedSources).length ? arbitration.sharedSources : list(invite.sources);
+    const sharedKeys = new Set(shared.map((source) => source.key));
+    const drafts = ctx?.chooseDrafts;
+    let draft = drafts?.get?.(invite.boardId);
+    if (!draft) {
+      const picks = {};
+      for (const candidate of list(arbitration.candidates)) {
+        const earlier = list(arbitration.picks).find((pick) => pick.boardId === candidate.boardId);
+        const sources = earlier ? list(earlier.sources).map((source) => source.key) : candidate.overlaps ? list(candidate.sources).filter((source) => sharedKeys.has(source.key)).map((source) => source.key) : [];
+        picks[candidate.boardId] = { on: Boolean(earlier) || Boolean(candidate.overlaps), sources, posts: arbitration.history === "merge" };
+      }
+      draft = { picks, note: arbitration.note || "" };
+      drafts?.set?.(invite.boardId, draft);
+    }
+    return { draft, shared, sharedKeys };
+  }
+
+  /** What the joiner's draft proposes: the boards picked, with the sources ticked, and whether any brings its posts. */
+  function choosePlan(invite, draft) {
+    const candidates = list(invite.arbitration?.candidates);
+    const chosen = candidates.filter((candidate) => draft.picks[candidate.boardId]?.on && draft.picks[candidate.boardId].sources.length);
+    const whole = (candidate) => list(candidate.sources).length > 0 && list(candidate.sources).every((source) => draft.picks[candidate.boardId]?.sources.includes(source.key));
+    const anyMerge = chosen.some((candidate) => whole(candidate) && draft.picks[candidate.boardId].posts);
+    return { chosen, whole, anyMerge, picks: chosen.map((candidate) => ({ boardId: candidate.boardId, sources: [...draft.picks[candidate.boardId].sources] })), history: anyMerge ? "merge" : "fresh" };
+  }
+
+  function chooseWhatSyncsHtml(invite, ctx) {
+    const arbitration = invite.arbitration;
+    const inviter = firstName(arbitration.answeredBy || invite.invitedBy);
+    const { draft, shared, sharedKeys } = chooseDraftFor(invite, ctx);
+    const candidates = list(arbitration.candidates);
+    const { chosen, whole } = choosePlan(invite, draft);
+    const adds = chosen.flatMap((candidate) => list(candidate.sources).filter((source) => draft.picks[candidate.boardId].sources.includes(source.key) && !sharedKeys.has(source.key)));
+    const proposed = arbitration.status === "proposed";
+    const back = Boolean(arbitration.reason);
+    const key = `mapping:${invite.boardId}`;
+    const busy = pending(ctx, key) || pending(ctx, `answer:${invite.boardId}`);
+    const base = { "data-sx-choose": invite.boardId };
+    const cards = candidates.map((candidate) => {
+      const pick = draft.picks[candidate.boardId] || { on: false, sources: [], posts: false };
+      const isWhole = whole(candidate);
+      const sourceRows = pick.on && list(candidate.sources).length ? `<div class="ag-indent">${list(candidate.sources).map((source) => {
+        const on = pick.sources.includes(source.key);
+        return check({ on, disabled: proposed, label: sourceChip(source, true), attrMap: { ...base, "data-sx-choose-board": candidate.boardId, "data-sx-choose-source": source.key },
+          meta: esc(sharedKeys.has(source.key) ? `also on ${invite.name}` : on ? `not on ${invite.name} yet: syncing it adds it` : "stays private to you") });
+      }).join("")}</div>` : "";
+      const wholeRows = pick.on && pick.sources.length ? (isWhole
+        ? `<p class="ag-small ag-soft indent top4">${esc(`Whole board: everything on ${candidate.name} syncs.`)}</p>${candidate.posts > 0 ? `<div class="ag-indent-pad">${check({ on: pick.posts, disabled: proposed, label: esc(`Bring its ${candidate.posts} posts`), attrMap: { ...base, "data-sx-choose-board": candidate.boardId, "data-sx-choose-posts": true } })}</div>` : ""}`
+        : `<p class="ag-small ag-amber indent top4">${esc(`Split: ${candidate.name} keeps its ${candidate.posts !== undefined ? `${candidate.posts} ` : ""}posts, since Relay can’t tell which were about ${invite.name}.`)}</p>`) : "";
+      const mandate = pick.on && candidate.mandate && !isWhole ? `<p class="ag-small ag-muted indent top4">${esc(`Its description, “${candidate.mandate}”, becomes your private instruction on ${invite.name}. ${inviter} never sees it.`)}</p>`
+        : !pick.on && candidate.mandate ? `<p class="ag-small ag-muted indent">${esc(`“${candidate.mandate}” Stays private.`)}</p>` : "";
+      return `<div class="ag-choose-card${pick.on ? " on" : ""}">
+        ${check({ on: pick.on, disabled: proposed, label: `<span class="ag-serif16">${esc(candidate.name)}</span>`, attrMap: { ...base, "data-sx-choose-board": candidate.boardId, "data-sx-choose-pick": true },
+          meta: candidate.overlaps ? "shares a repository with it" : candidate.kind === "mandate" ? "described board" : "" })}
+        ${sourceRows}${wholeRows}${mandate}
+      </div>`;
+    }).join("");
+    const summary = !back && chosen.length ? `<div class="ag-panel">${sectionLabel(esc(`${inviter} will see`))}${chosen.map((candidate) => {
+      const keeps = list(candidate.sources).filter((source) => !draft.picks[candidate.boardId].sources.includes(source.key));
+      return `<p class="ag-row"><span class="ag-text">${esc(`${candidate.name} · ${keeps.length ? "split" : "whole"}`)}</span><span class="ag-muted">Syncs</span>${list(candidate.sources).filter((source) => draft.picks[candidate.boardId].sources.includes(source.key)).map((source) => sourceChip(source, true)).join("")}${keeps.length ? '<span class="ag-muted">Stays private</span>' : ""}${keeps.map((source) => sourceChip(source, true)).join("")}</p>`;
+    }).join("")}</div>` : "";
+    return `<div class="ag-invitation" data-sx-invite-card="${esc(invite.boardId)}">
+      <p class="ag-crumb">${esc(`Joining ${invite.name} · step 1 of 2`)}</p>
+      <h1 class="ag-h1">Choose what syncs</h1>
+      ${back ? callout(esc(`${inviter} sent it back`), esc(`“${arbitration.reason}”`))
+        : `<p class="ag-flow">${esc(`${invite.name} covers `)}${shared.map((source) => `<span class="ag-inline-chip">${sourceChip(source, true)}</span>`).join("")}. Pick which of your boards covers the same work. A board that also covers other work can be split: only what you tick syncs, the rest stays private to you.</p>`}
+      ${proposed ? callout(esc(`Sent to ${inviter}`), esc(`${inviter} sees exactly what you picked and confirms it, or sends it back with a reason. Nothing syncs until then.`), { tone: "neutral" }) : ""}
+      <div class="ag-choose">${cards}</div>
+      ${adds.length ? `<p class="ag-flow ag-muted">Adding ${adds.map((source) => `<span class="ag-inline-chip">${sourceChip(source, true)}</span>`).join("")} ${esc(`changes what ${invite.name} covers, so ${inviter} accepts it when confirming, and anyone else on ${invite.name} is asked too.`)}</p>` : ""}
+      ${field({ label: esc(`Note for ${inviter} (optional)`), value: draft.note, bind: `choose.${invite.boardId}.note` })}
+      ${summary}
+      ${row(`${btn("primary", esc(back || proposed ? "Propose again" : `Propose to ${inviter}`), { "data-sx-propose": invite.boardId }, busy || !chosen.length)}${btn("line", "Join without any of my boards", { "data-sx-propose": invite.boardId, "data-sx-propose-none": true }, busy)}${btn("quiet", "Decline", { "data-sx-decline": invite.boardId }, busy)}${errorText(ctx, key)}${errorText(ctx, `answer:${invite.boardId}`)}`)}
+      ${declineHtml(invite, ctx)}
+    </div>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // The dialogs: New board (and the same picker on the first-run page), Add a
+  // sub-board, Invite, Edit, the change history and Stop syncing. Each form's
+  // fields write their draft back through data-sx-field ("form.key").
+
+  const DESC_BODY = "Work that isn’t tied to one repository, like product decisions. Write a few sentences; your agents post anything that matches, from any project. With a repository or organisation ticked, it narrows what belongs instead.";
+
+  function orgBoards(boards) {
+    return boardTree(boards).map((node) => node.board).filter((board) => orgPrefixes(board).length > 0 || Boolean(board.subBoards));
+  }
+
+  function repoListHtml(form, repos, draft) {
+    const picked = list(draft.picked);
+    const rows = repos.map((repo) => check({ on: picked.includes(repo.key), label: chipHtml(repoAddress(repo.name || repo.key)), meta: repo.onThisComputer ? "on this computer" : "",
+      attrMap: { "data-sx-toggle": `${form}.picked`, "data-sx-value": repo.key } })).join("");
+    return `<div class="ag-col">${rows}${repos.length ? "" : para("No repository has checked in from this computer yet. Paste one’s address below.", "muted")}</div>
+      ${draft.pasted === null || draft.pasted === undefined ? `<p class="ag-small">${textLink("+ Paste a repository’s address", { "data-sx-set": `${form}.pasted`, "data-sx-value": "" })}</p>`
+        : field({ value: draft.pasted, mono: true, autofocus: true, bind: `${form}.pasted`, placeholder: "github.com/owner/repository" })}`;
+  }
+
+  function pickerPlan(overview, draft, repos) {
+    const address = orgAddress(draft.orgText);
+    const orgName = address.split("/").pop() || "";
+    const onlyDesc = draft.desc && !draft.repo && !draft.org;
+    const repoKeys = [...list(draft.picked).map(repoAddress), ...(String(draft.pasted || "").trim() ? [String(draft.pasted).trim()] : [])];
+    const ready = Boolean((draft.repo && repoKeys.length > 0) || (draft.org && address) || (draft.desc && String(draft.mandate || "").trim() && (!onlyDesc || String(draft.name || "").trim())));
+    const inOrg = address ? list(repos).filter((item) => repoAddress(item.key).toLowerCase().startsWith(`${address.toLowerCase()}/`)) : [];
+    return { address, orgName, onlyDesc, repoKeys, ready, inOrg };
+  }
+
+  /** The New board picker's draft, ticked on a repository with the first one this computer knows picked. */
+  function pickerDraft(ctx) {
+    const draft = ctx?.drafts?.picker || { repo: true, org: false, desc: false, picked: [], pasted: null, orgText: "", mandate: "", name: "", place: "" };
+    const repos = list(ctx?.localRepos);
+    if (!draft.seeded && repos.length) { draft.seeded = true; if (!list(draft.picked).length) draft.picked = [repos[0].key]; }
+    if (ctx?.drafts && !ctx.drafts.picker) ctx.drafts.picker = draft;
+    return draft;
+  }
+
+  function pickerHtml(overview, ctx, inDialog) {
+    const draft = pickerDraft(ctx);
+    const repos = list(ctx?.localRepos);
+    const { address, orgName, onlyDesc, ready, inOrg } = pickerPlan(overview, draft, repos);
+    const orgs = orgBoards(overview?.boards);
+    const busy = pending(ctx, "create");
+    const orgFields = `${field({ value: draft.orgText, mono: true, placeholder: "sendrelays", bind: "picker.orgText", extra: { "aria-label": "Organisation" } })}
+      <p class="ag-small ag-muted pull">Read as <span class="ag-mono-soft">${esc(address || "github.com/…")}</span>. A URL or any repository in it works too.</p>
+      ${address && inOrg.length ? `<div class="ag-org-preview"><p class="ag-row">${inOrg.map((item) => chipHtml(shortSource({ key: item.key, name: item.name }))).join("")}<span class="ag-soft">become its sub-boards, with their posts.</span></p>
+        <p class="ag-small ag-muted">${esc(`When you share ${orgName}, its sub-boards sync with it, new ones included, unless you opt one out. A board of yours that also covers work outside ${orgName} stays as it is.`)}</p></div>` : ""}`;
+    const place = inDialog && !draft.org && orgs.length ? `<div class="ag-place"><span class="ag-soft">Put it</span><span class="ag-select">${esc(draft.place ? `Inside ${orgs.find((org) => org.boardId === draft.place)?.name ?? ""}` : "On its own")}<span class="ag-muted">▾</span>
+        <select data-sx-field="picker.place" aria-label="Where the board goes"><option value=""${draft.place ? "" : " selected"}>On its own</option>${orgs.map((org) => `<option value="${esc(org.boardId)}"${draft.place === org.boardId ? " selected" : ""}>Inside ${esc(org.name)}</option>`).join("")}</select></span>
+        <span class="ag-small ag-muted">${esc(`or inside ${listNames(orgs.map((org) => org.name)).replace(/ and /, " or ")}, as a sub-board`)}</span></div>` : "";
+    return `${h2("New board")}
+      ${onlyDesc ? field({ label: "Name", value: draft.name, placeholder: "For example: Product thinking", autofocus: true, bind: "picker.name" }) : ""}
+      <div class="ag-options">
+        ${option({ on: draft.repo, attrMap: { "data-sx-toggle": "picker.repo" }, title: "Follow a Git repository", body: "Pick one or more. Sessions in any checkout of them land here.", children: repoListHtml("picker", repos, draft) })}
+        ${option({ on: draft.org, attrMap: { "data-sx-toggle": "picker.org" }, title: "Follow a whole GitHub organisation", body: "Every repository in it, including ones you clone later, each as a sub-board.", children: orgFields })}
+        ${option({ on: draft.desc, attrMap: { "data-sx-toggle": "picker.desc" }, title: "Follow work that matches a description", body: esc(DESC_BODY),
+          children: field({ label: onlyDesc ? "Description: what belongs here. Anyone you invite sees it" : "Description: narrows what belongs here. Anyone you invite sees it", value: draft.mandate, rows: 2, bind: "picker.mandate", placeholder: "For example: ideas and decisions about onboarding and pricing. Not code changes." }) })}
+      </div>
+      ${place}
+      ${row(`${btn("primary", esc(draft.org && address ? `Follow ${orgName}` : "Create board"), { "data-sx-create": "picker" }, busy || !ready)}${inDialog ? btn("quiet", "Cancel", { "data-sx-modal-close": true }) : ""}${errorText(ctx, "create")}`)}`;
+  }
+
+  function subBoardDialogHtml(org, overview, ctx) {
+    const draft = ctx?.drafts?.sub || { name: "", mode: "desc", picked: [], pasted: null, mandate: "", note: "", keep: false };
+    if (ctx?.drafts && !ctx.drafts.sub) ctx.drafts.sub = draft;
+    const prefixes = orgPrefixes(org);
+    const repos = list(ctx?.localRepos).filter((item) => !prefixes.length || prefixes.some((prefix) => repoAddress(item.key).toLowerCase().startsWith(prefix)));
+    const others = otherPeople(org.people).filter((person) => person.state === "active");
+    const repoKeys = [...list(draft.picked).map(repoAddress), ...(String(draft.pasted || "").trim() ? [String(draft.pasted).trim()] : [])];
+    const ready = String(draft.name || "").trim() && (draft.mode === "repos" ? repoKeys.length > 0 : String(draft.mandate || "").trim());
+    return dialog(660, "Add a sub-board", `<p class="ag-small ag-muted">${esc(`${org.name} › new sub-board`)}</p>
+      ${h2("Add a sub-board")}
+      ${field({ label: "Name", value: draft.name, autofocus: true, bind: "sub.name", placeholder: "For example: Release pipeline" })}
+      <div class="ag-options">
+        ${option({ on: draft.mode === "repos", attrMap: { "data-sx-set": "sub.mode", "data-sx-value": "repos" }, title: `Follow some of ${possessive(org.name)} repositories`, body: esc(`Pick one or more. The rest of ${org.name} stays where it is.`), children: repoListHtml("sub", repos, draft) })}
+        ${option({ on: draft.mode === "desc", attrMap: { "data-sx-set": "sub.mode", "data-sx-value": "desc" }, title: `Follow work across ${org.name} that matches a description`, body: esc(`Any session in any ${org.name} repository whose work matches posts here too. The post is written once and shows on both boards.`),
+          children: `${field({ label: "Description: what belongs here. Anyone you invite sees it", value: draft.mandate, rows: 2, bind: "sub.mandate", placeholder: "For example: ideas and decisions about onboarding and pricing. Not code changes." })}${others.length ? field({ label: "Private instruction (optional): only your agents see it", value: draft.note, bind: "sub.note", placeholder: "For example: say which branch you’re on in every post" }) : ""}` })}
+      </div>
+      <div class="ag-col tight">
+        ${others.length ? `<p class="ag-p lh ag-soft ag-inline-avs">${others.slice(0, 3).map((person) => avatar(person.name, { size: 18 })).join("")} ${esc(`It syncs with ${names(others)}, like the rest of ${org.name}. ${others.length > 1 ? "They" : firstName(others[0].name)} can opt out of it; so can you.`)}</p>
+          ${check({ on: Boolean(draft.keep), label: "Keep it to myself", meta: "don’t sync this sub-board", attrMap: { "data-sx-toggle": "sub.keep" } })}` : ""}
+        ${org.mandate ? `<p class="ag-small ag-muted">${esc(`Its agents also follow ${possessive(org.name)} description.`)}</p>` : ""}
+      </div>
+      ${row(`${btn("primary", "Add sub-board", { "data-sx-create": "sub", "data-sx-create-parent": org.boardId }, pending(ctx, "create") || !ready)}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, "create")}`)}`);
+  }
+
+  function inviteDialogHtml(board, boards, ctx) {
+    const contacts = list(ctx?.contacts).map((contact) => ({ contactId: contact.contactId || contact.id, name: contact.name || contact.email || "", email: contact.email, onRelay: contact.onRelay, relayUserId: contact.relayUserId }))
+      .filter((contact) => contact.contactId && contact.name);
+    const onBoard = new Set(list(board.people).map((person) => String(person.name || "").toLowerCase()));
+    const onBoardIds = new Set(list(board.people).map((person) => person.relayUserId).filter(Boolean));
+    const choices = contacts.filter((contact) => contact.onRelay !== false && !onBoard.has(contact.name.toLowerCase()) && !(contact.relayUserId && onBoardIds.has(contact.relayUserId)));
+    const subs = subBoardsOf(board, boards);
+    const org = subs.length > 0 || orgPrefixes(board).length > 0;
+    let draft = ctx?.drafts?.invite;
+    if (!draft) {
+      draft = { picked: [], email: "", scope: "all", ticked: subs.filter((sub) => sub.synced !== false).map((sub) => sub.boardId), one: subs[0]?.boardId || "" };
+      if (ctx?.drafts) ctx.drafts.invite = draft;
+    }
+    const contactsLoaded = !(ctx?.contacts === null || ctx?.contacts === undefined);
+    // One person to choose from is chosen already, once the contacts are in.
+    if (!draft.seeded && contactsLoaded) {
+      if (!list(draft.picked).length && choices.length === 1) draft.picked = [choices[0].contactId];
+      draft.seeded = true;
+    }
+    const pickedNames = [...choices.filter((contact) => draft.picked.includes(contact.contactId)).map((contact) => contact.name), ...(String(draft.email || "").trim() ? [String(draft.email).trim()] : [])];
+    const named = pickedNames.length ? listNames(pickedNames.map((value) => (value.includes("@") ? value : firstName(value)))) : "";
+    const one = pickedNames.length === 1;
+    const key = "invite";
+    const loading = ctx?.contacts === null || ctx?.contacts === undefined;
+    const people = `<div class="ag-contacts">${choices.map((contact) => check({ on: draft.picked.includes(contact.contactId), label: esc(contact.name), meta: contact.email ? esc(`${String(contact.email).split("@")[0]}@…`) : "",
+      attrMap: { "data-sx-toggle": "invite.picked", "data-sx-value": contact.contactId, "data-sx-invite-toggle": `c:${contact.contactId}` } })).join("")}
+      ${!choices.length ? `<div class="ag-contacts-email">${loading ? para("Loading your contacts…", "muted") : ""}<input class="ag-bare" data-sx-field="invite.email" value="${esc(draft.email || "")}" placeholder="Their email address" /></div>` : ""}</div>`;
+    const scope = org ? `<div class="ag-col gap8">
+        <div class="ag-option-plain${draft.scope === "all" ? " on" : ""}" role="radio" aria-checked="${draft.scope === "all" ? "true" : "false"}" tabindex="0" data-sx-set="invite.scope" data-sx-value="all">
+          <p class="ag-strong mb4">${esc(`All of ${board.name}`)}</p><p class="ag-soft mb4">Its sub-boards sync with it, and so does every new one. Untick one to keep it to yourself.</p>
+          ${draft.scope === "all" ? subs.map((sub) => check({ on: draft.ticked.includes(sub.boardId), label: esc(sub.name), meta: draft.ticked.includes(sub.boardId) ? "" : "kept to yourself", attrMap: { "data-sx-toggle": "invite.ticked", "data-sx-value": sub.boardId } })).join("") : ""}
+        </div>
+        ${option({ radio: true, on: draft.scope === "one", attrMap: { "data-sx-set": "invite.scope", "data-sx-value": "one" }, title: "Only one sub-board", body: esc(`Share ${subs[0]?.name ?? "one"}, say, and nothing else in ${board.name}.`),
+          children: `<select class="ag-select-plain" data-sx-field="invite.one" aria-label="Which sub-board">${subs.map((sub) => `<option value="${esc(sub.boardId)}"${draft.one === sub.boardId ? " selected" : ""}>${esc(sub.name)}</option>`).join("")}</select>` })}
+      </div>` : "";
+    return dialog(640, `Invite to ${board.name}`, `${h2(esc(`Invite to ${board.name}`))}${people}${scope}
+      ${para(esc(`${named ? possessive(named) : "Their"} agents will follow the descriptions of ${org ? `${board.name} and of each sub-board` : board.name}. Your private instructions stay yours: ${one ? `${named} never sees them` : "they never see them"}.`))}
+      ${callout("Sharing is two-way and can’t be taken back", esc(`${named || "They"} will see the whole history of what syncs: posts, your sessions’ titles, branch names, folder paths, uncommitted files and notes. You see the same of ${one ? possessive(named) : "theirs"}. Leaving later stops what comes after, not what was already shared.`))}
+      ${row(`${btn("primary", esc(pickedNames.length === 1 ? `Invite ${pickedNames[0]}` : pickedNames.length ? `Invite ${pickedNames.length} people` : "Invite"), { "data-sx-invite-send": board.boardId }, pending(ctx, key) || !pickedNames.length)}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, key)}`)}`);
+  }
+
+  function editDialogHtml(board, boards, ctx) {
+    const parent = parentBoard(boards, board);
+    const others = otherPeople(board.people).filter((person) => person.state === "active");
+    const shared = others.length > 0;
+    const who = names(others);
+    let draft = ctx?.drafts?.edit;
+    if (!draft || draft.boardId !== board.boardId) {
+      draft = { boardId: board.boardId, name: board.name || "", adding: "", added: [], mandate: board.mandate || "", note: board.yourNote || "" };
+      if (ctx?.drafts) ctx.drafts.edit = draft;
+    }
+    const sources = boardSources(board);
+    const kind = isOrg(board) ? "Organisation" : parent ? `${parent.name} › sub-board` : board.kind === "mandate" ? "Board for described work" : "Repository";
+    return dialog(700, `Edit ${board.name}`, `<div class="ag-row baseline gap12">${h2(esc(`Edit ${board.name}`))}<span class="ag-small ag-muted">${esc(`${kind}${shared ? ` · synced with ${who}` : ""}`)}</span></div>
+      ${field({ label: esc(shared ? `Your name for it · only you see it, and ${who} names it whatever they like` : "Name"), value: draft.name, bind: "edit.name" })}
+      <div class="ag-col gap8">${sectionLabel("Covers")}
+        ${row(`${board.kind === "mandate" && !list(board.sources).length ? chipHtml("any project", "mandate") : sources.map((source) => sourceChip(source)).join("")}${list(draft.added).map((value) => `<span class="ag-add"><span class="ag-green">+</span>${chipHtml(value)}</span>`).join("")}`)}
+        <div class="ag-row nowrap"><input class="ag-field mono pick tight" data-sx-field="edit.adding" data-sx-enter="edit-add" value="${esc(draft.adding || "")}" placeholder="github.com/owner/repository" />${btn("line", "Add", { "data-sx-edit-add": true }, !String(draft.adding || "").trim())}</div>
+        <p class="ag-small ag-muted">A repository, a whole organisation or a folder.</p></div>
+      <div class="ag-col gap6">${sectionLabel(esc(`Description${shared ? ` · ${who} ${others.length > 1 ? "see" : "sees"} it` : ""}`))}
+        ${parent?.mandate ? `<p class="ag-textline"><span class="ag-textline-from">${esc(parent.name)}</span><span class="ag-textline-text">${esc(parent.mandate)}</span></p><p class="ag-tiny ag-faint pullup">${esc(`From ${parent.name}: change it there.`)}</p>` : ""}
+        ${field({ value: draft.mandate, rows: 2, bind: "edit.mandate", placeholder: "What belongs on this board" })}</div>
+      ${shared ? `<div class="ag-col gap6">${sectionLabel("Private instruction · only your agents see it")}${field({ value: draft.note, bind: "edit.note", placeholder: "For example: say which branch you’re on in every post" })}
+        ${parent ? `<p class="ag-small">${textLink(esc(`+ Add one for all of ${parent.name}`), { "data-sx-modal-close": true, "data-sx-open": parent.boardId })}</p>` : ""}</div>` : ""}
+      ${shared ? callout(esc(`${who} ${others.length > 1 ? "vote" : "votes"} on the source and the description`), esc(`They apply once more than half of ${possessive(board.name)} people agree${others.length === 1 ? ": with two of you, that’s both" : ""}. Until then the current ones stay. Your private instruction saves now.`), { tone: "neutral" }) : ""}
+      <div class="ag-row ag-foot">${btn("primary", shared ? "Save and propose" : "Save", { "data-sx-edit-save": board.boardId }, pending(ctx, "edit"))}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, "edit")}<span class="ag-fill"></span>${shared ? btn("danger", esc(parent ? `Stop syncing ${board.name}` : `Leave ${board.name}`), { "data-sx-modal": "leave" }) : ""}</div>`);
+  }
+
+  function historyDate(at) {
+    const date = new Date(at);
+    if (date.toDateString() === new Date().toDateString()) return `Today ${date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+    return date.toLocaleDateString("en-GB", { month: "short", day: "numeric" }).replace(/^(\d+) (\w+)$/, "$2 $1");
+  }
+
+  function historySummary(change) {
+    const who = change.yours ? "You" : firstName(change.proposedBy);
+    const adds = list(change.addSources).map(shortSource);
+    if (adds.length) return `${who} proposed adding ${listNames(adds)}`;
+    if (change.description) return `${who} proposed a new description`;
+    return `${who} proposed a change`;
+  }
+
+  function historyDialogHtml(board, boards, ctx) {
+    const parent = parentBoard(boards, board);
+    const history = ctx?.history?.boardId === board.boardId ? ctx.history : null;
+    const changes = list(history?.changes);
+    const entry = (when, status, tone, who, lines, votes = "") => `<div class="ag-hist"><div class="ag-hist-when"><span class="ag-soft">${esc(when)}</span><span class="ag-hist-status ${tone}">${esc(status)}</span></div>
+      <div class="ag-hist-main"><p class="ag-text">${esc(who)}</p>${lines}${votes ? `<p class="ag-small ag-muted">${esc(votes)}</p>` : ""}</div></div>`;
+    const rows = changes.map((change) => {
+      if (change.joined) return entry(historyDate(change.proposedAt), "Synced", "muted", `${firstName(change.joined)} joined${change.via ? ` through ${change.via}` : ""}`, "", "Changes need a majority from here on.");
+      const status = change.status === "passed" ? ["Passed", "green"] : change.status === "failed" ? ["Didn’t pass", "red"] : change.status === "withdrawn" ? ["Withdrawn", "muted"] : ["Open", "amber"];
+      const votes = list(change.votes).map((vote) => `${vote.you ? "You" : firstName(vote.name)} ${vote.vote}${vote.reason ? `: “${vote.reason}”` : ""}`);
+      return entry(historyDate(change.decidedAt || change.proposedAt), status[0], status[1], historySummary(change), changeDiffHtml(change), [...votes, `${change.yes} of ${change.people}`].join(" · "));
+    }).join("");
+    let created = "";
+    if (history?.createdAt) {
+      const added = new Set(changes.filter((change) => change.status === "passed").flatMap((change) => list(change.addSources).map((source) => source.key)));
+      const first = boardSources(board).filter((source) => !added.has(source.key));
+      created = entry(historyDate(history.createdAt), "Created", "muted", `${list(board.people).find((person) => person.you) ? "You" : "Someone"} created ${board.name}`, first.length ? diffRow("Covers", first.map((source) => sourceChip(source)).join("")) : "");
+    }
+    const state = !history || history.loading ? para("Loading…", "muted") : history.error ? `<p class="ag-red">${esc(history.error)}</p>` : "";
+    return dialog(700, `${board.name}: changes`, `<div class="ag-row baseline gap12">${h2(esc(`${board.name}: changes`))}<span class="ag-small ag-muted">description and what it covers</span></div>
+      <div class="ag-hist-list">${rows}${created}${state}</div>
+      <p class="ag-small ag-muted">${esc(`${parent ? `${possessive(parent.name)} own description has its own history, on ${parent.name}. ` : ""}Names and private instructions aren’t listed: each person keeps their own.`)}</p>
+      ${row(btn("line", "Close", { "data-sx-modal-close": true }))}`);
+  }
+
+  function stopSyncingDialogHtml(board, boards, ctx) {
+    const parent = parentBoard(boards, board);
+    const others = otherPeople(board.people).filter((person) => person.state === "active");
+    const who = names(others) || "the others";
+    const title = parent ? `Stop syncing ${board.name}?` : `Leave ${board.name}?`;
+    return dialog(560, title, `${h2(esc(title))}
+      ${para(esc(`${board.name} stops syncing between you and ${who}.${parent ? ` The rest of ${parent.name} keeps syncing.` : ""} Your agents stop seeing their sessions on ${board.name}, and theirs stop seeing yours.`))}
+      ${para(esc(`You ${others.length === 1 ? "both" : "all"} keep a copy of ${board.name} with everything posted so far, which can’t be taken back. Yours keeps its description, with your private instruction added to it, since nobody else is on it.`))}
+      ${callout(parent ? "You can sync it again later" : "You can join it again later", esc(parent ? "Syncing it again is a new invitation, and the two copies merge the way a joining board does." : "Joining again is a new invitation, and the two copies merge the way a joining board does."), { tone: "neutral" })}
+      ${row(`${btn("primary", esc(parent ? `Stop syncing ${board.name}` : `Leave ${board.name}`), { "data-sx-stop": board.boardId, "data-sx-stop-parent": parent ? parent.boardId : "" }, pending(ctx, "leave"))}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, "leave")}`)}`);
+  }
+
+  function dialogHtml(overview, ctx) {
+    const modal = ctx?.modal;
+    if (!modal) return "";
+    const boards = list(overview?.boards);
+    const firstRun = !boards.length && !list(overview?.invites).length;
+    const find = (id) => boards.find((item) => item.boardId === id);
+    const detail = ctx?.detail;
+    const current = find(ctx?.boardSelected);
+    const board = current ? (detail?.board?.boardId === current.boardId ? { ...current, ...detail.board } : current) : null;
+    if (modal === "new" && !firstRun) return dialog(660, "New board", pickerHtml(overview, ctx, true));
+    if (modal.startsWith("sub:")) { const org = find(modal.slice(4)); return org ? subBoardDialogHtml(org, overview, ctx) : ""; }
+    if (modal.startsWith("invite:")) {
+      const target = find(modal.slice(7));
+      const merged = target && board && target.boardId === board.boardId ? board : target;
+      return merged ? inviteDialogHtml(merged, boards, ctx) : "";
+    }
+    if (board && modal === "edit") return editDialogHtml(board, boards, ctx);
+    if (board && modal === "history") return historyDialogHtml(board, boards, ctx);
+    if (board && modal === "leave") return stopSyncingDialogHtml(board, boards, ctx);
+    return "";
+  }
+
+  // ---------------------------------------------------------------------------
+  // The whole tab: the tree, the page and Working now, and a dialog over them.
+
+  /** Which board or invitation is open: the asked-for one when it exists, else the first invitation on an empty list, else the latest board. */
+  function resolveSelection(overview, asked) {
+    const boards = list(overview?.boards);
+    const invites = list(overview?.invites);
+    if (asked && String(asked).startsWith("invite:") && invites.some((item) => `invite:${item.boardId}` === asked)) return asked;
+    if (asked && boards.some((board) => board.boardId === asked)) return asked;
+    if (!boards.length && invites.length) return `invite:${invites[0].boardId}`;
+    return defaultBoardId(overview);
+  }
+
+  function mainHtml(overview, ctx) {
+    const boards = list(overview?.boards);
+    const invites = list(overview?.invites);
+    const firstRun = !boards.length && !invites.length;
+    if (firstRun) return `<div class="ag-first">${pickerHtml(overview, ctx, false)}</div>`;
+    const selected = ctx?.selected || "";
+    const invite = invites.find((item) => `invite:${item.boardId}` === selected);
+    if (invite) return invite.arbitration ? chooseWhatSyncsHtml(invite, ctx) : invitationHtml(invite, boards, ctx);
+    const board = boards.find((item) => item.boardId === selected);
+    if (board) return boardPageHtml(board, overview, ctx);
+    return para("That board is not one of yours, or it was archived.", "muted");
+  }
+
+  function agentsHtml(overview, ctx) {
+    const boards = list(overview?.boards);
+    const boardSelected = boards.some((board) => board.boardId === ctx?.selected) ? ctx.selected : null;
+    const full = { ...ctx, boardSelected };
+    return {
+      tree: treeHtml(overview, full),
+      chips: chipsHtml(overview, full),
+      main: mainHtml(overview, full),
+      rail: workingRailHtml(overview, full),
+      dialog: dialogHtml(overview, full),
+    };
   }
 
   /** When the overview was fetched and the refresh button: shown in the window's top row beside the logo. */
@@ -849,629 +1483,8 @@
       <button type="button" class="sx-btn quiet" data-sx-refresh title="${esc(updated)}">Refresh now</button>${ctx?.staleError ? `<span class="sx-error">Last refresh failed: ${esc(ctx.staleError)}</span>` : ""}`;
   }
 
-  function emptyHtml() {
-    return `<section class="sx-empty"><h2>No boards yet</h2>
-      <p>Your sessions appear here when a Claude Code or Codex session using Relay checks in or posts to its board. That happens on this computer through the Relay app, or in the cloud through the Relay connector.</p>
-      <p>A board for work beyond one project starts with New board: you write what belongs on it.</p></section>`;
-  }
-
-  // ---------------------------------------------------------------------------
-  // What a board covers, and who is on it (docs/AGENTS_BOARDS_DESIGN.md)
-
-  function activePeople(board) {
-    return list(board?.people).filter((person) => person.state === "active");
-  }
-
-  function sourceText(source) {
-    const key = String(source?.key || "");
-    if (source?.kind === "folder") return { label: "Folder", text: source.name || key.replace(/^folder:/, "") };
-    if (source?.kind === "org" || key.startsWith("org:")) return { label: "Every repository in", text: key.replace(/^org:(github\.com\/)?/, "") || source?.name || "" };
-    return { label: "Repository", text: key.replace(/^repo:(github\.com\/)?/, "") || source?.name || "" };
-  }
-
-  /** What a board's own key covers: a repository, a folder or a whole organisation. */
-  function ownKind(board) {
-    if (String(board?.key || "").startsWith("org:")) return "org";
-    return board?.kind === "folder" ? "folder" : "repo";
-  }
-
-  function sourceIcon(source) {
-    return source.kind === "folder" ? ICON_FOLDER : source.kind === "org" ? ICON_ORG : ICON_REPO;
-  }
-
-  /** The board's sources, said plainly, so it is clear why work lands here. */
-  function sourcesHtml(board) {
-    let sources = list(board?.sources);
-    if (!sources.length && /^(repo|folder|org):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: ownKind(board), name: board.name }];
-    const parts = sources.map((source) => {
-      const { label, text } = sourceText(source);
-      return `<span class="sx-source"><span class="sx-label">${esc(label)}</span> <code>${esc(text)}</code></span>`;
-    });
-    if (board?.kind === "mandate" || !sources.length) parts.push('<span class="sx-source"><span class="sx-label">Anything that matches its mandate</span></span>');
-    else if (String(board?.mandate || "").trim()) parts.push('<span class="sx-source"><span class="sx-label">filtered by its mandate</span></span>');
-    return `<div class="sx-sources"><span class="sx-label">Covers</span>${parts.join('<span class="sx-sep">·</span>')}</div>`;
-  }
-
-  function personLineHtml(person) {
-    const notes = [];
-    if (person.state === "invited") notes.push(person.invitedBy ? `invited by ${person.invitedBy}, hasn't joined` : "invited, hasn't joined");
-    else if (person.termsPending) notes.push("hasn't accepted the latest change");
-    return `<li class="sx-person-row${person.state === "invited" ? " invited" : ""}"><span class="sx-strong">${esc(person.you ? "You" : person.name)}</span>${notes.length ? ` <span class="sx-meta">· ${esc(notes.join(" · "))}</span>` : ""}</li>`;
-  }
-
-  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  /**
-   * The invite picker's list: every contact, filtered by what was typed, each
-   * with a checkbox, so several people are invited at once. People already on
-   * the board, and contacts not on Relay yet, show but can't be picked. A typed
-   * email address that is no contact's becomes a row of its own.
-   */
-  function inviteListHtml(board, ctx) {
-    const contacts = ctx?.inviteContacts;
-    if (!Array.isArray(contacts)) return '<p class="sx-meta">Loading your contacts…</p>';
-    const picked = ctx?.invitePicked instanceof Map ? ctx.invitePicked : new Map();
-    const q = String(ctx?.inviteFilter || "").trim().toLowerCase();
-    const onBoard = new Set(list(board?.people).map((person) => person.relayUserId).filter(Boolean));
-    const emailsOf = (contact) => (Array.isArray(contact.emails) && contact.emails.length ? contact.emails : [contact.email]).filter(Boolean).map((e) => String(e).toLowerCase());
-    const rows = [];
-    const row = (key, label, meta, { checked = false, disabled = false } = {}) =>
-      `<label class="sx-pick-row${disabled ? " off" : ""}"><input type="checkbox" data-sx-invite-toggle="${esc(key)}" data-sx-invite-label="${esc(label)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""} /><span class="sx-pick-name">${esc(label)}</span>${meta ? `<span class="sx-meta">${esc(meta)}</span>` : ""}</label>`;
-    // Typed addresses already picked stay listed whatever the filter says.
-    for (const [key, entry] of picked) if (key.startsWith("e:")) rows.push(row(key, entry.label, "by email address", { checked: true }));
-    const shown = contacts
-      .filter((contact) => contact.id && contact.source !== "granular")
-      .filter((contact) => !q || String(contact.name || "").toLowerCase().includes(q) || emailsOf(contact).some((e) => e.includes(q)))
-      .map((contact) => {
-        const here = contact.relayUserId && onBoard.has(contact.relayUserId);
-        const reachable = Boolean(contact.onRelay || contact.relayUserId);
-        return { contact, here, reachable, rank: here ? 2 : reachable ? 0 : 1 };
-      })
-      .sort((a, b) => a.rank - b.rank || String(a.contact.name).localeCompare(String(b.contact.name)));
-    for (const { contact, here, reachable } of shown) {
-      const key = `c:${contact.id}`;
-      const label = contact.name || contact.email || "";
-      const email = contact.email && contact.email !== label ? contact.email : "";
-      const meta = here ? "on the board" : !reachable ? "not on Relay yet" : email;
-      rows.push(row(key, label, meta, { checked: picked.has(key), disabled: here || !reachable }));
-    }
-    if (EMAIL.test(q) && !picked.has(`e:${q}`) && !contacts.some((contact) => emailsOf(contact).includes(q))) {
-      rows.unshift(row(`e:${q}`, q, "invite by email address"));
-    }
-    if (!rows.length) return `<p class="sx-meta">${contacts.length ? "No contact matches. You can type their email address instead." : "No contacts yet. Type an email address to invite someone."}</p>`;
-    return `<div class="sx-pick-list" role="group" aria-label="Contacts">${rows.join("")}</div>`;
-  }
-
-  /** Invite, naming who, and Cancel. */
-  function inviteActionsHtml(ctx) {
-    const picked = ctx?.invitePicked instanceof Map ? [...ctx.invitePicked.values()] : [];
-    const pending = ctx?.pending?.has?.("invite");
-    const label = pending ? "Inviting…" : picked.length === 0 ? "Invite" : picked.length === 1 ? `Invite ${picked[0].label}` : `Invite ${picked.length} people`;
-    return `<button type="button" class="sx-btn primary" data-sx-invite-send${picked.length && !pending ? "" : " disabled"}>${esc(label)}</button><button type="button" class="sx-btn quiet" data-sx-invite-cancel>Cancel</button>${errorLine(ctx, "invite")}`;
-  }
-
-  /** Who is on the board, inviting people, and leaving. Nobody removes anybody. */
-  /** Who is on the board, in full: shown in the Edit panel. */
-  function peopleHtml(board) {
-    const people = list(board.people);
-    const others = people.filter((person) => !person.you);
-    const list_ = others.length
-      ? `<ul class="sx-people">${[...people].sort((a, b) => Number(b.you) - Number(a.you)).map(personLineHtml).join("")}</ul>`
-      : `<p class="sx-meta">Only you.</p>`;
-    const folder = board.shareable === false ? `<p class="sx-meta">A board for a folder with no git repository can't be shared yet: its name alone is too weak to match on.</p>` : "";
-    return `<div class="sx-people-block"><span class="sx-label">People</span>${list_}${folder}</div>`;
-  }
-
-  /** Invite, and turning off or leaving: buttons in the title row, with their forms and confirmations below it. */
-  function boardControls(board, ctx) {
-    let invite = "";
-    if (board.shareable !== false && !board.inactive && ctx?.inviting) {
-      invite = `<div class="sx-invite-form">
-        <label class="sx-label" for="sx-invite-input">Invite people</label>
-        <input class="cv-input" id="sx-invite-input" data-sx-invite-input autocomplete="off" spellcheck="false" placeholder="Search your contacts, or type an email address" value="${esc(ctx.inviteFilter || "")}" />
-        <div class="sx-invite-list" data-sx-invite-list>${inviteListHtml(board, ctx)}</div>
-        <p class="sx-meta">They see the whole board, past posts included, and everything their sessions do here is shared with you the same way. Everyone on the board is told.</p>
-        <div class="sx-actions" data-sx-invite-actions>${inviteActionsHtml(ctx)}</div>
-      </div>`;
-    }
-    const notice = ctx?.notices?.invite ? `<p class="sx-meta sx-notice">${esc(ctx.notices.invite)}</p>` : "";
-    if (board.inactive) return { buttons: "", leave: "", below: notice };
-    // Until someone else is on a board there is nobody to leave it to: it is
-    // turned off instead, and stays listed until it is turned back on.
-    const alone = board.alone ?? activePeople(board).filter((person) => !person.you).length === 0;
-    let confirm = "";
-    if (ctx?.armed === `leave:${board.boardId}`) {
-      confirm = alone
-        ? `<div class="sx-confirm"><p>Turn off ${esc(board.name)}? Your agents stop reading from and posting to it, and sessions in its repository get no board. It stays in your list with everything on it, and you can turn it back on.</p>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-disable-confirm="${esc(board.boardId)}"${busy(ctx, "leave")}>Turn off board</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, "leave")}</div></div>`
-        : `<div class="sx-confirm"><p>Leave ${esc(board.name)}? Your agents stop reading from and posting to it. Everything already posted on it stays there for everyone else, and can't be taken back. It stays in your list, showing what was there until you left.</p>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-leave-confirm="${esc(board.boardId)}"${busy(ctx, "leave")}>Leave board</button><button type="button" class="sx-btn quiet" data-sx-armed-cancel>Cancel</button>${errorLine(ctx, "leave")}</div></div>`;
-    }
-    const name = String(board.name || "").length > 24 ? "this board" : board.name;
-    const buttons = board.shareable === false || ctx?.inviting ? "" : `<button type="button" class="sx-btn" data-sx-invite>Invite to ${esc(name)}</button>`;
-    const leave = `<button type="button" class="sx-btn quiet" data-sx-leave="${esc(board.boardId)}">${alone ? "Turn off this board" : "Leave this board"}</button>`;
-    return { buttons, leave, below: `${notice}${invite}${confirm}` };
-  }
-
-  const ICON_REPO = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2.2 3-5.6 3.9"/></svg>';
-  const ICON_FOLDER = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></svg>';
-  const ICON_ORG = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.8" y="2.5" width="5" height="5" rx="1"/><rect x="9.2" y="2.5" width="5" height="5" rx="1"/><rect x="1.8" y="9.5" width="5" height="5" rx="1"/><rect x="9.2" y="9.5" width="5" height="5" rx="1"/></svg>';
-  const ICON_MANDATE = '<svg class="sx-src-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 2.5h9v11h-9zM5.8 6h4.4M5.8 8.5h4.4M5.8 11h2.6"/></svg>';
-
-  /** What the board covers, as small cards: one per repository or folder. */
-  function sourceCardsHtml(board) {
-    let sources = list(board?.sources);
-    if (!sources.length && /^(repo|folder|org):/.test(String(board?.key || ""))) sources = [{ key: board.key, kind: ownKind(board), name: board.name }];
-    const cards = sources.map((source) => {
-      const { label, text } = sourceText(source);
-      return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${sourceIcon(source)}<span class="sx-src-name">${esc(text)}</span></span>`;
-    });
-    if (board?.kind === "mandate" || !sources.length) cards.push(`<span class="sx-src-card" title="Anything that matches its mandate">${ICON_MANDATE}<span class="sx-src-name">Mandate</span></span>`);
-    return `<span class="sx-src-cards">${cards.join("")}</span>`;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Arbitration (docs/AGENTS_BOARDS_DESIGN.md): when Relay cannot tell which of
-  // the joiner's boards covers the same work, the joiner picks what syncs and
-  // the people on the board confirm it. Each side sees exactly what the other
-  // commits before anything syncs.
-
-  /** Source cards, inline, for one list of sources. */
-  function sourceChips(sources) {
-    return list(sources)
-      .map((source) => {
-        const { label, text } = sourceText(source);
-        return `<span class="sx-src-card" title="${esc(`${label} ${text}`)}">${sourceIcon(source)}<span class="sx-src-name">${esc(text)}</span></span>`;
-      })
-      .join("");
-  }
-
-  /**
-   * The joiner's draft: which of their boards sync, and which of each board's
-   * repositories. Starts from the boards that share a repository with the
-   * shared board, with only those repositories picked.
-   */
-  function mappingDraftFor(invite, ctx) {
-    const drafts = ctx?.mappingDrafts instanceof Map ? ctx.mappingDrafts : new Map();
-    const existing = drafts.get(invite.boardId);
-    if (existing) return existing;
-    const arbitration = invite.arbitration || {};
-    const shared = new Set(list(invite.sources).map((source) => source.key));
-    const picks = new Map();
-    const proposed = list(arbitration.picks);
-    if (proposed.length) {
-      for (const pick of proposed) picks.set(pick.boardId, new Set(list(pick.sources).map((source) => source.key)));
-    } else {
-      for (const candidate of list(arbitration.candidates)) {
-        if (!candidate.overlaps) continue;
-        picks.set(candidate.boardId, new Set(list(candidate.sources).filter((source) => shared.has(source.key)).map((source) => source.key)));
-      }
-    }
-    const draft = { picks, history: arbitration.history === "fresh" ? "fresh" : "merge", note: arbitration.note || "", editing: arbitration.status !== "proposed" };
-    drafts.set(invite.boardId, draft);
-    return draft;
-  }
-
-  function othersOn(invite) {
-    const names = list(invite.people).filter((person) => !person.you && person.state === "active").map((person) => person.name || "Someone");
-    if (!names.length) return "the people on it";
-    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-  }
-
-  /** What the joiner proposed, as the people on the board will see it. */
-  function proposalSummaryHtml(picks, history, viewer) {
-    if (!list(picks).length) return `<p class="sx-invite-text">${viewer === "joiner" ? "None of your boards" : "None of their boards"}: nothing from before is brought across.</p>`;
-    return `<ul class="sx-map-summary">${list(picks)
-      .map((pick) => {
-        const keeps = list(pick.keeps).filter((source) => source.kind !== "folder");
-        const whole = !keeps.length;
-        return `<li><span class="sx-strong">${esc(pick.name)}</span>${whole ? ` <span class="sx-meta">· the whole board${history === "fresh" ? ", without its posts" : ", with its posts"}</span>` : ` <span class="sx-meta">· split: only part of it</span>`}
-          <div class="sx-map-line"><span class="sx-label">Syncs</span>${sourceChips(list(pick.sources).filter((source) => source.kind !== "folder")) || '<span class="sx-meta">its mandate</span>'}</div>
-          ${whole ? "" : `<div class="sx-map-line"><span class="sx-label">Stays private</span>${sourceChips(keeps)}</div>`}</li>`;
-      })
-      .join("")}</ul>`;
-  }
-
-  /** On an invite the joiner accepted: choose what syncs, or wait for the board to confirm. */
-  function arbitrationInviteHtml(invite, ctx) {
-    const arbitration = invite.arbitration || {};
-    const id = invite.boardId;
-    const key = `mapping:${id}`;
-    const draft = mappingDraftFor(invite, ctx);
-    const who = othersOn(invite);
-    const sentBack = arbitration.reason
-      ? `<div class="sx-callout warn"><p class="sx-callout-head">${esc(arbitration.answeredBy || "Someone on the board")} sent it back</p><p class="sx-callout-text">${esc(arbitration.reason)}</p></div>`
-      : "";
-    if (arbitration.status === "proposed" && !draft.editing) {
-      return `<div class="sx-map" data-sx-map="${esc(id)}">
-        <p class="sx-callout-head">Waiting for ${esc(who)} to confirm</p>
-        <p class="sx-invite-text">They see exactly this, and nothing syncs until one of them confirms it.</p>
-        ${proposalSummaryHtml(arbitration.picks, arbitration.history, "joiner")}
-        ${arbitration.note ? `<p class="sx-meta">Your note: ${esc(arbitration.note)}</p>` : ""}
-        <div class="sx-actions"><button type="button" class="sx-btn" data-sx-map-change="${esc(id)}">Change it</button>
-        <button type="button" class="sx-btn quiet" data-sx-answer="decline" data-sx-answer-board="${esc(id)}"${busy(ctx, `answer:${id}`)}>Decline</button>${errorLine(ctx, key)}</div>
-      </div>`;
-    }
-    const shared = new Set(list(invite.sources).map((source) => source.key));
-    const candidates = list(arbitration.candidates);
-    const rows = candidates
-      .map((candidate) => {
-        const picked = draft.picks.get(candidate.boardId);
-        const sources = list(candidate.sources);
-        const repos = sources.filter((source) => source.kind !== "folder");
-        const sourceRows = picked && repos.length > 1
-          ? `<div class="sx-map-sources">${repos
-              .map((source) => `<label class="sx-pick-row"><input type="checkbox" data-sx-map-source="${esc(source.key)}" data-sx-map-board="${esc(candidate.boardId)}" data-sx-map-invite="${esc(id)}"${picked.has(source.key) ? " checked" : ""} /><span class="sx-pick-name">${esc(sourceText(source).text)}</span>${shared.has(source.key) ? '<span class="sx-meta">also on this board</span>' : '<span class="sx-meta">not on this board yet: syncing it adds it</span>'}</label>`)
-              .join("")}</div>`
-          : "";
-        return `<li class="sx-map-candidate${picked ? " on" : ""}">
-          <label class="sx-pick-row"><input type="checkbox" data-sx-map-pick="${esc(candidate.boardId)}" data-sx-map-invite="${esc(id)}"${picked ? " checked" : ""} /><span class="sx-pick-name">${esc(candidate.name)}</span>${candidate.overlaps ? '<span class="sx-meta">shares a repository with it</span>' : ""}</label>
-          <div class="sx-map-line">${sourceChips(sources) || `<span class="sx-meta">${esc(candidate.mandate ? `Mandate: ${clipText(candidate.mandate, 120)}` : "No repository")}</span>`}</div>
-          ${sourceRows}
-        </li>`;
-      })
-      .join("");
-    const pickedCount = [...draft.picks.values()].length;
-    const label = ctx?.pending?.has?.(key) ? "Sending…" : pickedCount ? `Propose to ${who}` : "Join without any of my boards";
-    return `<div class="sx-map" data-sx-map="${esc(id)}">
-      ${sentBack}
-      <p class="sx-callout-head">Choose what syncs</p>
-      <p class="sx-invite-text">Relay couldn't tell on its own which of your boards covers the same work as this one, which covers ${sourceChips(list(invite.sources).filter((source) => source.kind !== "folder")) || "what its mandate says"}. Pick each of your boards that does. A board that also covers other work can be split: only the repositories you pick sync, the rest stay private to you. ${esc(who)} will see exactly what you pick and confirm it before anything syncs.</p>
-      <ul class="sx-map-candidates">${rows || '<li class="sx-meta">You have no boards of your own to bring.</li>'}</ul>
-      ${pickedCount ? `<label class="sx-pick-row"><input type="checkbox" data-sx-map-history="${esc(id)}"${draft.history === "merge" ? " checked" : ""} /><span class="sx-pick-name">Bring the posts of boards I sync whole</span><span class="sx-meta">a split board keeps its posts</span></label>` : ""}
-      <label class="sx-field">Note for ${esc(who)} (optional)<input class="cv-input" data-sx-map-note="${esc(id)}" maxlength="1000" value="${esc(draft.note)}" placeholder="For example: my folder holds both the app and the API" /></label>
-      <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-map-propose="${esc(id)}"${busy(ctx, key)}>${esc(label)}</button>
-      <button type="button" class="sx-btn quiet" data-sx-answer="decline" data-sx-answer-board="${esc(id)}"${busy(ctx, `answer:${id}`)}>Decline</button>${errorLine(ctx, key)}</div>
-    </div>`;
-  }
-
-  /** On a board: someone joining proposed what they sync, or is still choosing. */
-  function arbitrationReviewHtml(board, ctx) {
-    const items = list(board.arbitrations);
-    if (!items.length) return "";
-    return items
-      .map((item) => {
-        const key = `review:${item.userId}`;
-        if (item.status !== "proposed") {
-          return `<div class="sx-callout sx-map-review" role="status"><p class="sx-callout-head">${esc(item.name)} accepted and is choosing what syncs</p>
-            <p class="sx-callout-text">Relay couldn't match their boards to this one on its own, so they pick which of theirs covers the same work. You'll see exactly what they pick and confirm it here.${item.reason ? ` ${esc(item.answeredBy || "Someone")} sent their last proposal back: "${esc(item.reason)}"` : ""}</p></div>`;
-        }
-        const rejecting = ctx?.rejecting === item.userId;
-        return `<div class="sx-callout warn sx-map-review" role="status" data-sx-review="${esc(item.userId)}">
-          <p class="sx-callout-head">${esc(item.name)} wants to join and sync this</p>
-          <p class="sx-callout-text">Check it is the same work. Confirming syncs it both ways: you see their sessions' posts, uncommitted files and notes on what syncs, and they see this board's.</p>
-          ${proposalSummaryHtml(item.picks, item.history, "board")}
-          ${item.note ? `<p class="sx-meta">Their note: ${esc(item.note)}</p>` : ""}
-          ${rejecting
-            ? `<label class="sx-field">What should they change?<input class="cv-input" data-sx-review-reason="${esc(item.userId)}" maxlength="1000" placeholder="For example: only the API repository, not the web app" /></label>
-              <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-review-reject-send="${esc(item.userId)}" data-sx-review-board="${esc(board.boardId)}"${busy(ctx, key)}>Send it back</button><button type="button" class="sx-btn quiet" data-sx-review-reject-cancel>Cancel</button>${errorLine(ctx, key)}</div>`
-            : `<div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-review-confirm="${esc(item.userId)}" data-sx-review-board="${esc(board.boardId)}"${busy(ctx, key)}>${ctx?.pending?.has?.(key) ? "Confirming…" : "Confirm"}</button><button type="button" class="sx-btn" data-sx-review-reject="${esc(item.userId)}">Send it back</button>${errorLine(ctx, key)}</div>`}
-        </div>`;
-      })
-      .join("");
-  }
-
-  /** An invitation: everything joining shares, said before the person answers. */
-  function inviteCardHtml(invite, ctx) {
-    const id = invite.boardId;
-    const key = `answer:${id}`;
-    const merges = list(invite.mergesWith);
-    const people = list(invite.people).filter((person) => !person.you);
-    const sources = sourcesHtml({ ...invite, key: "" });
-    const mergeText = merges.length
-      ? `<p class="sx-invite-text">Your ${merges.length === 1 ? "board" : "boards"} ${merges.map((board) => `<span class="sx-strong">${esc(board.name)}</span>`).join(", ")} ${merges.length === 1 ? "covers" : "cover"} the same work. Accepting merges ${merges.length === 1 ? "it" : "them"} into this board: everything already posted there becomes visible to everyone on it. Start fresh joins without bringing ${merges.length === 1 ? "it" : "them"} across: ${merges.length === 1 ? "its" : "their"} posts stay private to you.</p>`
-      : `<p class="sx-invite-text">None of your boards obviously covers the same work. If you accept and have boards of your own, you choose which of them (if any) sync with it, and ${esc(othersOn(invite))} confirm what you pick.</p>`;
-    return `<li class="sx-invite" data-sx-invite-card="${esc(id)}">
-      <p class="sx-invite-head"><span class="sx-strong">${esc(invite.invitedBy || "Someone")}</span> invited you to <span class="sx-strong">${esc(invite.name)}</span>${invite.invitedAt ? ` <span class="sx-meta">· ${esc(relativeTime(invite.invitedAt, ctx?.now))}</span>` : ""}</p>
-      ${sources}
-      ${String(invite.mandate || "").trim() ? `<div class="sx-text-block"><span class="sx-label">Mandate</span><p class="sx-text-body">${esc(invite.mandate)}</p></div>` : ""}
-      ${people.length ? `<p class="sx-meta">On it: ${esc(people.map((person) => (person.state === "invited" ? `${person.name} (invited)` : person.name)).join(", "))}</p>` : ""}
-      <div class="sx-callout warn"><p class="sx-callout-head">Joining shares everything, both ways</p>
-        <p class="sx-callout-text">A shared board is fully synced between everyone on it. They see what your sessions post here, the files your sessions have changed and not committed, your folder paths and branch names, your session titles, and every note between sessions. You see the same of theirs. Nothing shared can be taken back: leaving only stops what comes after.</p></div>
-      ${invite.arbitration ? arbitrationInviteHtml(invite, ctx) : `${mergeText}
-      <div class="sx-actions">
-        <button type="button" class="sx-btn primary" data-sx-answer="accept" data-sx-answer-board="${esc(id)}"${busy(ctx, key)}>Accept</button>
-        ${merges.length ? `<button type="button" class="sx-btn" data-sx-answer="fresh" data-sx-answer-board="${esc(id)}"${busy(ctx, key)}>Start fresh</button>` : ""}
-        <button type="button" class="sx-btn quiet" data-sx-answer="decline" data-sx-answer-board="${esc(id)}"${busy(ctx, key)}>Decline</button>
-        ${errorLine(ctx, key)}
-      </div>`}
-    </li>`;
-  }
-
-  function invitesHtml(invites, ctx) {
-    const items = list(invites);
-    if (!items.length) return "";
-    return `<section class="sx-invites" aria-label="Invitations"><p class="sx-rail-label">${items.length === 1 ? "An invitation" : `${items.length} invitations`}</p><ul>${items.map((invite) => inviteCardHtml(invite, ctx)).join("")}</ul></section>`;
-  }
-
-  /** New board: for a whole organisation, or a name and a mandate saying what belongs on it. */
-  function newBoardHtml(ctx) {
-    const draft = ctx?.createDraft || {};
-    const org = draft.mode === "org";
-    const length = String(draft.mandate || "").trim().length;
-    const modes = `<div class="sx-actions" role="radiogroup" aria-label="What the board covers"><button type="button" role="radio" aria-checked="${org}" class="sx-btn${org ? " primary" : " quiet"}" data-sx-create-mode="org">A whole organisation</button><button type="button" role="radio" aria-checked="${!org}" class="sx-btn${org ? " quiet" : " primary"}" data-sx-create-mode="mandate">A mandate</button></div>`;
-    const fields = org
-      ? `<label class="sx-field">Organisation<input class="cv-input" data-sx-create-org maxlength="300" placeholder="For example: sendrelays or github.com/sendrelays" value="${esc(draft.org || "")}" /></label>
-      <p class="sx-meta">Every repository under it that you work in lands here, including ones you clone later. Your boards for its repositories become this one; a board that also covers work outside it stays as it is, and so does a board that names one of its repositories.</p>
-      <label class="sx-field">Name (optional)<input class="cv-input" data-sx-create-name maxlength="120" placeholder="The organisation's name" value="${esc(draft.name || "")}" /></label>`
-      : `<label class="sx-field">Name<input class="cv-input" data-sx-create-name maxlength="120" placeholder="For example: Product thinking" value="${esc(draft.name || "")}" /></label>
-      <label class="sx-field">Mandate<textarea class="cv-input" data-sx-create-mandate rows="5" maxlength="4000" placeholder="For example: ideas and decisions about onboarding, pricing and how we explain the product. Not code changes.">${esc(draft.mandate || "")}</textarea></label>
-      <p class="sx-meta" data-sx-create-count>${length < 20 ? `At least 20 characters (${length} so far).` : "Your agents read this before they post here."}</p>`;
-    return `<section class="sx-new-board">
-      <h2 class="sx-view-title">New board</h2>
-      <p class="sx-note-text">Your repositories get a board each by themselves. Make one here for a whole organisation, so all of its repositories share one board, or for work that isn't tied to a repository: its mandate says what belongs on it, and your agents post matching work here from any project. You can share it with your contacts once it exists.</p>
-      ${modes}
-      ${fields}
-      <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-create-save${busy(ctx, "create")}>${ctx?.pending?.has?.("create") ? "Creating…" : "Create board"}</button><button type="button" class="sx-btn quiet" data-sx-create-cancel>Cancel</button>${errorLine(ctx, "create")}</div>
-    </section>`;
-  }
-
-  function boardHeaderHtml(board, ctx) {
-    if (ctx?.editingBoard) {
-      const draft = ctx.boardDraft || { name: board.name, endeavour: board.endeavour };
-      return `<div class="sx-board-edit">
-        <label>Board name<input class="cv-input" data-sx-board-name maxlength="120" value="${esc(draft.name || "")}" /></label>
-        <label>Endeavour (a group for related boards)<input class="cv-input" data-sx-board-endeavour maxlength="120" placeholder="For example: Relay" value="${esc(draft.endeavour || "")}" /></label>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-board-save="${esc(board.boardId)}"${busy(ctx, "board")}>${ctx?.pending?.has?.("board") ? "Saving…" : "Save"}</button><button type="button" class="sx-btn quiet" data-sx-board-cancel>Cancel</button>${errorLine(ctx, "board")}</div>
-      </div>`;
-    }
-    const open = aboutOpen(ctx);
-    const controls = boardControls(board, ctx);
-    const parent = ctx?.boards ? parentBoard(ctx.boards, board.boardId) : undefined;
-    const people = list(board.people);
-    const you = people.find((person) => person.you);
-    const others = activePeople(board).filter((person) => !person.you);
-    const invited = people.filter((person) => !person.you && person.state === "invited");
-    const names = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0]);
-    const line = others.length ? `Synced with ${names(others.map((person) => person.name || "Someone"))}`
-      : invited.length ? `Only you so far · ${invited.map((person) => person.name || "Someone").join(", ")} invited` : "Only you";
-    const avatars = others.length ? `<span class="sx-avatars">${[...(you ? [you] : []), ...others].slice(0, 5).map((person, index) => avatarHtml(person.name || "You", index ? "stack" : "")).join("")}</span>` : "";
-    const crumb = [
-      parent ? `<button type="button" class="sx-crumb-link" data-sx-open="${esc(parent.boardId)}">${esc(parent.name)}</button> › ` : "",
-      esc(boardKindLabel(board, parent)),
-      board.endeavour ? ` · ${esc(board.endeavour)}` : "",
-      board.archivedAt ? " · archived" : "",
-    ].join("");
-    const sources = boardSources(board);
-    const chips = sources.length
-      ? sources.map((source) => `<span class="sx-src-chip"${source.kind === "org" ? ' title="Every repository in this organisation"' : ""}>${sourceIcon(source)}<span>${esc(sourceText(source).text)}</span></span>`).join("")
-      : '<span class="sx-meta">Any project, when the work matches its description</span>';
-    const addSource = !board.inactive && !ctx?.addingSource
-      ? `<button type="button" class="sx-inline-link" data-sx-add-source>${board.kind === "mandate" && !sources.length ? "+ Limit it to a repository or organisation" : "+ Add a source"}</button>` : "";
-    const editButton = `<button type="button" class="sx-btn${open ? " on" : ""}" data-sx-about-toggle aria-expanded="${open}">${open ? "Done" : "Edit"}</button>`;
-    return `<div class="sx-board-head">
-      <p class="sx-crumb">${crumb}</p>
-      <div class="sx-board-title-row">
-        <h2 class="sx-view-title">${esc(board.name)}</h2>
-        <span class="sx-head-actions">${editButton}${controls.buttons}</span>
-      </div>
-      <p class="sx-people-line">${avatars}${esc(line)}</p>
-      <div class="sx-covers"><span class="sx-label">Covers</span>${chips}${addSource}</div>
-      ${addSourceHtml(board, ctx)}
-      ${errorLine(ctx, "board")}
-      ${controls.below}
-    </div>`;
-  }
-
-  /** Add a repository or a whole organisation to what the board covers; on a shared board it is proposed. */
-  function addSourceHtml(board, ctx) {
-    const mode = ctx?.addingSource;
-    if (!mode) return "";
-    const shared = activePeople(board).some((person) => !person.you);
-    if (mode === "choose") {
-      return `<div class="sx-add-source"><p class="sx-meta">Add to what this board covers:</p><div class="sx-actions"><button type="button" class="sx-btn" data-sx-source-mode="repo">A repository</button><button type="button" class="sx-btn" data-sx-source-mode="org">A whole organisation</button><button type="button" class="sx-btn quiet" data-sx-source-cancel>Cancel</button></div></div>`;
-    }
-    const org = mode === "org";
-    const hint = (org
-      ? "Every repository under it lands here: any checkout of one of them, on any computer of anyone on this board, with nothing to set up per repository. A repository that has a board naming it keeps going there. Your own boards inside the organisation become this one."
-      : "Sessions working in that repository post here too. If you have a board of your own for it, it becomes this one.")
-      + (shared ? " With others on this board it is proposed: it applies once more than half of you agree, and until then the board covers what it covers now." : "");
-    return `<div class="sx-add-source">
-      <input class="cv-input" data-sx-source-input autocomplete="off" spellcheck="false" maxlength="500" placeholder="${org ? "Organisation, for example sendrelays or github.com/sendrelays" : "owner/name or git remote"}" value="${esc(ctx?.drafts?.source || "")}" />
-      <p class="sx-meta">${esc(hint)}</p>
-      ${shared ? `<input class="cv-input" data-sx-source-reason maxlength="1000" placeholder="Why? (optional, the others see it when they vote)" value="${esc(ctx?.drafts?.sourceReason || "")}" />` : ""}
-      <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-source-save="${org ? "org" : "repo"}"${busy(ctx, "source")}>${ctx?.pending?.has?.("source") ? "Saving…" : shared ? "Propose" : "Add"}</button><button type="button" class="sx-btn quiet" data-sx-source-cancel>Cancel</button>${errorLine(ctx, "source")}</div>
-    </div>`;
-  }
-
-  function editingText(ctx, kind) {
-    return ctx?.editing === kind || ctx?.editing === "both";
-  }
-
-  /** One of the board's two texts: shown, or a field to change it. */
-  function textColumnHtml(board, ctx, kind, { shared, others, readOnly }) {
-    const mandate = kind === "mandate";
-    const mandateOnly = board.kind === "mandate";
-    const value = String((mandate ? board.mandate : board.yourNote) || "");
-    const seen = others.length ? `${others.length === 1 ? others[0].name : `${others.length} others`} ${others.length === 1 ? "sees" : "see"} it` : "";
-    const title = mandate ? "Description" : "Private instruction";
-    const hint = mandate ? (shared ? seen : mandateOnly ? "what belongs here" : "") : "only your agents see it";
-    const head = `<p class="sx-text-title"><span class="sx-label">${title}</span>${hint ? `<span class="sx-faint">${esc(hint)}</span>` : ""}</p>`;
-    if (editingText(ctx, kind) && !readOnly) {
-      const draft = ctx.drafts?.[kind] ?? value;
-      const editHint = mandate
-        ? (shared ? "This is proposed to everyone on the board. It applies once more than half of you agree; until then everyone's agents keep following the current description."
-          : mandateOnly ? "This board has no repository, so the description is what defines it: say what belongs here."
-          : "Tell the agents what this board is for: what to post here, or what to leave out.")
-        : "Only your own agents read this, on top of the description, and nobody else on the board sees it.";
-      const placeholder = mandate ? "For example: only the server, the website and Companion. Not mobile." : "For example: say which branch you're on in every post";
-      return `<div class="sx-text-col editing">${head}
-        <textarea class="cv-input" data-sx-edit-text="${kind}" rows="3" maxlength="4000" placeholder="${esc(placeholder)}">${esc(draft)}</textarea>
-        <p class="sx-meta">${esc(editHint)}</p>
-        ${mandate && shared ? `<input class="cv-input" data-sx-edit-reason="${kind}" maxlength="1000" placeholder="Why? (optional, the others see it when they vote)" value="${esc(ctx.drafts?.[`${kind}Reason`] || "")}" />` : ""}
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-edit-save="${kind}"${busy(ctx, kind)}>${ctx?.pending?.has?.(kind) ? "Saving…" : mandate && shared ? "Save and propose" : "Save"}</button><button type="button" class="sx-btn quiet" data-sx-edit-cancel="${kind}">Cancel</button>${errorLine(ctx, kind)}</div>
-      </div>`;
-    }
-    const empty = mandate ? (mandateOnly ? "None yet." : "None: everything its sessions do lands here.") : "None.";
-    const body = value.trim() ? `<p class="sx-text-body">${esc(value)}</p>`
-      : readOnly ? `<p class="sx-text-body none">${esc(empty)}</p>`
-      : `<p class="sx-text-body none">${esc(empty)} <button type="button" class="sx-inline-link" data-sx-edit="${kind}">${mandate ? "+ Add a description" : "+ Add one"}</button></p>`;
-    return `<div class="sx-text-col">${head}${body}${errorLine(ctx, kind)}</div>`;
-  }
-
-  /**
-   * The board's two texts side by side: the description everyone on it
-   * follows, and the private instruction only this person's agents read. On a
-   * board nobody else is on there is only the description. History shows every
-   * change the board has had.
-   */
-  function textsHtml(board, ctx) {
-    const others = activePeople(board).filter((person) => !person.you);
-    const shared = Boolean(board.shared) || others.length > 0;
-    const withNote = shared || Boolean(String(board.yourNote || "").trim());
-    const readOnly = board.inactive === "left";
-    const opts = { shared, others, readOnly };
-    const editingAny = editingText(ctx, "mandate") || editingText(ctx, "note");
-    const historyOpen = ctx?.history?.boardId === board.boardId;
-    const links = [
-      shared || board.lastChange ? `<button type="button" class="sx-inline-link quiet" data-sx-history aria-expanded="${historyOpen ? "true" : "false"}">${historyOpen ? "Hide history" : "History"}</button>` : "",
-      !readOnly && !editingAny ? `<button type="button" class="sx-inline-link quiet" data-sx-edit="${withNote ? "both" : "mandate"}">Edit</button>` : "",
-    ].filter(Boolean).join('<span class="sx-sep"> · </span>');
-    return `<section class="sx-texts" aria-label="Description and private instruction">
-      <div class="sx-texts-card">
-        ${links ? `<span class="sx-texts-links">${links}</span>` : ""}
-        ${textColumnHtml(board, ctx, "mandate", opts)}
-        ${withNote ? textColumnHtml(board, ctx, "note", opts) : ""}
-      </div>
-      ${historyOpen ? historyHtml(ctx.history, ctx) : ""}
-    </section>`;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Changes: a shared board changes by majority vote, with its history
-
-  function changeWhatHtml(change) {
-    const parts = [];
-    if (change.description) {
-      parts.push(`<div class="sx-change-texts">
-        <div><span class="sx-label">Description now</span><p class="sx-text-body was">${esc(change.description.from || "None.")}</p></div>
-        <div><span class="sx-label">${change.status === "passed" ? "Changed to" : "Proposed"}</span><p class="sx-text-body">${esc(change.description.to)}</p></div>
-      </div>`);
-    }
-    if (list(change.addSources).length) {
-      parts.push(`<div class="sx-change-sources"><span class="sx-label">${esc(change.joined ? `Brought in when ${change.joined} joined` : "Adds")}</span>${list(change.addSources).map((source) => `<span class="sx-src-chip">${sourceIcon(source)}<span>${esc(sourceText(source).text)}</span></span>`).join("")}</div>`);
-    }
-    if (change.reason) parts.push(`<p class="sx-change-reason">\u201c${esc(change.reason)}\u201d</p>`);
-    return parts.join("");
-  }
-
-  function voteTallyHtml(change) {
-    const votes = list(change.votes).map((vote) => `${vote.you ? "you" : vote.name} ${vote.vote === "yes" ? "agreed" : "disagreed"}${vote.reason ? ` (\u201c${vote.reason}\u201d)` : ""}`);
-    return `<p class="sx-meta">${esc(`${change.yes} of ${change.people} agree, ${change.needed} needed${votes.length ? ` · ${votes.join(", ")}` : ""}`)}</p>`;
-  }
-
-  function openChangeHtml(board, change, ctx) {
-    const toVote = !change.yourVote;
-    const key = `change:${change.changeId}`;
-    const id = esc(change.changeId);
-    let actions;
-    if (ctx?.disagreeing === change.changeId) {
-      actions = `<input class="cv-input" data-sx-disagree-reason="${id}" maxlength="1000" placeholder="Why not? (optional, everyone on the board sees it)" value="${esc(ctx?.drafts?.[`disagree:${change.changeId}`] || "")}" />
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-disagree-send="${id}"${busy(ctx, key)}>${ctx?.pending?.has?.(key) ? "Sending…" : "Disagree"}</button><button type="button" class="sx-btn quiet" data-sx-disagree-cancel>Cancel</button>${errorLine(ctx, key)}</div>`;
-    } else {
-      actions = `<div class="sx-actions">
-        ${change.yourVote !== "yes" ? `<button type="button" class="sx-btn primary" data-sx-vote-yes="${id}"${busy(ctx, key)}>Agree</button>` : ""}
-        ${change.yourVote !== "no" ? `<button type="button" class="sx-btn" data-sx-disagree="${id}"${busy(ctx, key)}>Disagree</button>` : ""}
-        ${change.yours ? `<button type="button" class="sx-btn quiet" data-sx-withdraw="${id}"${busy(ctx, key)}>Withdraw</button>` : ""}
-        ${change.yourVote ? `<span class="sx-meta">You ${change.yourVote === "yes" ? "agreed" : "disagreed"}; you can change your vote until it is decided.</span>` : ""}
-        ${errorLine(ctx, key)}</div>`;
-    }
-    return `<div class="sx-callout sx-change${toVote ? "" : " voted"}" role="${toVote ? "alert" : "status"}">
-      <p class="sx-callout-head">${esc(`${change.yours ? "You proposed" : `${change.proposedBy} proposed`} a change to this board ${relativeTime(change.proposedAt, ctx?.now)}`)}</p>
-      <p class="sx-callout-text">It applies once more than half of the people here agree. Until then everyone's agents keep following the board as it is.</p>
-      ${changeWhatHtml(change)}
-      ${voteTallyHtml(change)}
-      ${actions}
-    </div>`;
-  }
-
-  /** Changes waiting for votes, and a line when the board changed lately. */
-  function changesHtml(board, ctx) {
-    const open = list(board.openChanges);
-    const last = board.lastChange;
-    if (!open.length && !last) return "";
-    let lastLine = "";
-    if (last) {
-      const what = [last.description ? "new description" : "", list(last.addSources).length ? `${list(last.addSources).map((source) => sourceText(source).text).join(", ")} added` : ""].filter(Boolean).join(" and ");
-      const by = last.joined ? ` when ${last.joined} joined` : `, proposed by ${last.yours ? "you" : last.proposedBy}`;
-      const agreed = list(last.votes).length > 1 ? `, agreed by ${list(last.votes).filter((vote) => vote.vote === "yes").map((vote) => (vote.you ? "you" : vote.name)).join(", ")}` : "";
-      lastLine = `<div class="sx-callout sx-changed" role="status"><p class="sx-callout-text"><b>Changed ${esc(relativeTime(last.decidedAt || last.proposedAt, ctx?.now))}:</b> ${esc(`${what}${by}${agreed}.`)}</p></div>`;
-    }
-    return `<div class="sx-changes">${open.map((change) => openChangeHtml(board, change, ctx)).join("")}${lastLine}</div>`;
-  }
-
-  const CHANGE_STATUS = { open: "Waiting for votes", passed: "Applied", failed: "Not agreed", withdrawn: "Withdrawn" };
-
-  /** Every change the board has had: what, who proposed it, how each person voted, and the outcome. */
-  function historyHtml(history, ctx) {
-    const head = '<p class="sx-label">Change history</p>';
-    if (!history || history.loading) return `<div class="sx-history">${head}<p class="sx-meta">Loading…</p></div>`;
-    if (history.error) return `<div class="sx-history">${head}<p class="sx-error">${esc(history.error)}</p></div>`;
-    const changes = list(history.changes);
-    if (!changes.length) return `<div class="sx-history">${head}<p class="sx-meta">No changes yet: the board is as it was made${history.createdAt ? ` ${esc(relativeTime(history.createdAt, ctx?.now))}` : ""}.</p></div>`;
-    return `<div class="sx-history">${head}<ol class="sx-history-list">${changes.map((change) => `<li class="sx-history-item">
-      <p class="sx-meta"><b>${esc(CHANGE_STATUS[change.status] || change.status)}</b> · proposed by ${esc(change.yours ? "you" : change.proposedBy)} ${esc(relativeTime(change.proposedAt, ctx?.now))}${change.decidedAt && change.status !== "open" ? ` · decided ${esc(relativeTime(change.decidedAt, ctx?.now))}` : ""}</p>
-      ${changeWhatHtml(change)}
-      ${Number(change.people) > 1 ? voteTallyHtml(change) : ""}
-    </li>`).join("")}</ol></div>`;
-  }
-
-  /** The Edit panel is open while the person asked for it or is editing something in it. */
-  function aboutOpen(ctx) {
-    return Boolean(ctx?.aboutOpen);
-  }
-
-  /** A board turned off or left: still listed and readable, not followed by any agent of this person's. */
-  function inactiveBannerHtml(board, ctx) {
-    if (board.inactive === "disabled") {
-      const when = board.disabledAt ? ` ${relativeTime(board.disabledAt, ctx?.now)}` : "";
-      return `<div class="sx-callout sx-off" role="status">
-        <p class="sx-callout-head">This board is turned off</p>
-        <p class="sx-callout-text">You turned it off${esc(when)}. Your agents don't read from it or post to it, and sessions in its repository get no board until you turn it back on. Everything on it is still here.</p>
-        <div class="sx-actions"><button type="button" class="sx-btn primary" data-sx-enable="${esc(board.boardId)}"${busy(ctx, "enable")}>${ctx?.pending?.has?.("enable") ? "Turning on…" : "Turn it back on"}</button>${errorLine(ctx, "enable")}</div>
-      </div>`;
-    }
-    if (board.inactive === "left") {
-      const when = board.leftAt ? ` ${relativeTime(board.leftAt, ctx?.now)}` : "";
-      return `<div class="sx-callout sx-off" role="status">
-        <p class="sx-callout-head">You left this board</p>
-        <p class="sx-callout-text">You left${esc(when)}. This is what was on it until then. Your agents no longer read from it or post to it; to come back, ask someone on it to invite you again.</p>
-      </div>`;
-    }
-    return "";
-  }
-
-  function boardHtml(detail, ctx) {
-    const board = detail.board || {};
-    if (ctx?.session) return `<div class="sx-board" data-sx-board="${esc(board.boardId)}">${sessionDetailHtml(detail, ctx.session, ctx)}</div>`;
-    const filter = FEED_FILTERS.some((option) => option.key === ctx?.feedFilter) ? ctx.feedFilter : "results";
-    const all = boardFeed(detail);
-    const { items, hidden } = filterFeed(all, filter, ctx?.focusPost || null);
-    const pills = `<div class="sx-filters" role="group" aria-label="Show">${FEED_FILTERS.map((option) => `<button type="button" class="sx-filter${option.key === filter ? " on" : ""}" data-sx-filter="${option.key}" aria-pressed="${option.key === filter}">${esc(option.label)}</button>`).join("")}</div>`;
-    const what = { results: "decisions, findings, questions and finished work", plans: "plans and work being started", all: "every post" }[filter];
-    let feed;
-    if (!all.length) feed = '<p class="sx-none">No session has posted on this board yet. Sessions post when they start a piece of work, reach a milestone or finish.</p>';
-    else if (!items.length) feed = `${pills}<p class="sx-none">Nothing here among ${esc(what)}${hidden ? `: ${esc(plural(hidden, "other post"))} under <button type="button" class="sx-inline-link" data-sx-filter="all">Everything</button>` : ""}.</p>`;
-    else {
-      feed = `${pills}${feedDays(items, ctx?.now ?? Date.now()).map((day) => `<section class="sx-day" aria-label="${esc(day.label)}"><h3 class="sx-day-label">${esc(day.label)}</h3><ol class="sx-feed">${day.items.map((item) => (item.kind === "thread" ? threadCardHtml(item, ctx, board.key) : postCardHtml(item, ctx, board.key))).join("")}</ol></section>`).join("")}`;
-    }
-    const controls = boardControls(board, ctx);
-    return `<div class="sx-board" data-sx-board="${esc(board.boardId)}">
-      ${boardHeaderHtml(board, ctx)}
-      ${changesHtml(board, ctx)}
-      ${arbitrationReviewHtml(board, ctx)}
-      ${inactiveBannerHtml(board, ctx)}
-      ${aboutOpen(ctx) ? `<div class="sx-board-about">
-        ${board.inactive === "left" ? "" : `<div class="sx-text-head"><span class="sx-label">Name</span><button type="button" class="sx-btn quiet" data-sx-board-edit>Rename</button></div>`}
-        ${peopleHtml(board)}
-        ${controls.leave ? `<div class="sx-actions">${controls.leave}</div>` : ""}
-      </div>` : ""}
-      ${textsHtml(board, ctx)}
-      ${feed}
-    </div>`;
-  }
-
   function messageHtml(text, { retry = false, tone = "" } = {}) {
-    return `<div class="sx-message${tone ? ` ${tone}` : ""}"><p>${esc(text)}</p>${retry ? `<button type="button" class="sx-btn quiet" data-sx-refresh>Try again</button>` : ""}</div>`;
+    return `<div class="ag-message${tone ? ` ${tone}` : ""}"><p>${esc(text)}</p>${retry ? btn("line", "Try again", { "data-sx-refresh": true }) : ""}</div>`;
   }
 
   return {
@@ -1479,10 +1492,10 @@
     providerLabel, stateLabel, stateTone, reasonLabel, saidVerb, receiptLadder, receiptReached, clipText, noteHumanLine,
     authorityLabel, responseLabel, alertReason, hasHiddenDirective, endeavourLabel, intentStateLabel, closeReasonLabel,
     proofLinks, overviewCounts, relativeTime, clockTime, dirtySummary,
-    postLabel, threadStatus, boardFeed, defaultBoardId, isSignificant,
-    boardSources, orgPrefixes, boardTree, parentBoard, initials, needsYourVote, workingNow, isPlanPost, filterFeed, dayLabel, feedDays, boardKindLabel, FEED_FILTERS,
-    workingHtml, changesHtml, historyHtml, textsHtml,
-    railHtml, headerHtml, freshHtml, emptyHtml, boardHtml, sessionDetailHtml, postHtml, messageHtml,
-    sourcesHtml, invitesHtml, newBoardHtml, inviteListHtml, inviteActionsHtml, arbitrationReviewHtml,
+    defaultBoardId, isSignificant, isPlanPost, boardSources, orgPrefixes, boardTree, parentBoard, initials, needsYourVote, otherPeople,
+    workingNow, feedPosts, dayLabel, feedDays, FEED_FILTERS, orgAddress, shortSource, textDiff, postKind,
+    treeLit, pickerPlan, pickerDraft, chooseDraftFor, choosePlan, subBoardsOf, resolveSelection,
+    treeHtml, chipsHtml, workingRailHtml, boardPageHtml, sessionPageHtml, invitationHtml, chooseWhatSyncsHtml, reviewHtml, dialogHtml, mainHtml, agentsHtml,
+    freshHtml, messageHtml,
   };
 });

@@ -21,53 +21,67 @@ function invite(arbitration) {
   };
 }
 
+const ticked = (html, attr) => new RegExp(`aria-checked="true"[^>]*${attr}`).test(html);
+
 test("a joiner choosing what syncs sees their boards, the shared one's repositories, and who confirms", () => {
-  const ctx = { mappingDrafts: new Map(), pending: new Set(), errors: {} };
-  const html = View.invitesHtml([invite({
+  const ctx = { chooseDrafts: new Map(), pending: new Set(), errors: {} };
+  const choosing = invite({
     status: "drafting",
     picks: [],
+    sharedSources: [api],
     candidates: [
-      { boardId: "sbrd_mono", name: "mono", kind: "repo", sources: [api, web, folder], overlaps: true },
+      { boardId: "sbrd_mono", name: "mono", kind: "repo", sources: [api, web, folder], overlaps: true, posts: 12 },
       { boardId: "sbrd_other", name: "Notes", kind: "mandate", mandate: "Reading notes", sources: [], overlaps: false },
     ],
-  })], ctx);
+  });
+  const html = View.chooseWhatSyncsHtml(choosing, ctx);
   assert.match(html, /Choose what syncs/);
-  assert.match(html, /data-sx-map-pick="sbrd_mono"[^>]*checked/, "the board sharing a repository starts picked");
-  assert.doesNotMatch(html, /data-sx-map-pick="sbrd_other"[^>]*checked/);
-  assert.match(html, /data-sx-map-source="repo:github.com\/o\/api"[^>]*checked/, "only the shared repository starts picked");
-  assert.doesNotMatch(html, /data-sx-map-source="repo:github.com\/o\/web"[^>]*checked/);
-  assert.match(html, /Shane will see exactly what you pick/);
+  assert.ok(ticked(html, 'data-sx-choose-board="sbrd_mono" data-sx-choose-pick'), "the board sharing a repository starts picked");
+  assert.ok(!ticked(html, 'data-sx-choose-board="sbrd_other" data-sx-choose-pick'));
+  assert.ok(ticked(html, 'data-sx-choose-source="repo:github.com/o/api"'), "only the shared repository starts picked");
+  assert.ok(!ticked(html, 'data-sx-choose-source="repo:github.com/o/web"'));
+  assert.match(html, /Split: mono keeps its 12 posts, since Relay can’t tell which were about API\./);
+  assert.match(html, /Shane will see/);
   assert.match(html, /Propose to Shane/);
-  assert.deepEqual([...ctx.mappingDrafts.get("sbrd_shared").picks.get("sbrd_mono")], [api.key]);
+  assert.match(html, /“Reading notes” Stays private\./);
+  const plan = View.choosePlan(choosing, View.chooseDraftFor(choosing, ctx).draft);
+  assert.deepEqual(plan.picks, [{ boardId: "sbrd_mono", sources: [api.key] }]);
+  assert.equal(plan.history, "fresh", "a split board keeps its posts");
 });
 
 test("a proposal sent back shows why; a proposal waiting shows what was committed", () => {
-  const sentBack = View.invitesHtml([invite({ status: "drafting", reason: "Only the API", answeredBy: "Shane", candidates: [] })], { mappingDrafts: new Map() });
+  const sentBack = View.chooseWhatSyncsHtml(invite({ status: "drafting", reason: "Only the API", answeredBy: "Shane", candidates: [] }), { chooseDrafts: new Map() });
   assert.match(sentBack, /Shane sent it back/);
   assert.match(sentBack, /Only the API/);
-  const waiting = View.invitesHtml([invite({
+  assert.match(sentBack, /Propose again/);
+  const waiting = View.chooseWhatSyncsHtml(invite({
     status: "proposed",
     picks: [{ boardId: "sbrd_mono", name: "mono", sources: [api], keeps: [web, folder] }],
-    candidates: [],
-  })], { mappingDrafts: new Map() });
-  assert.match(waiting, /Waiting for Shane to confirm/);
+    candidates: [{ boardId: "sbrd_mono", name: "mono", kind: "repo", sources: [api, web, folder], overlaps: true }],
+  }), { chooseDrafts: new Map() });
+  assert.match(waiting, /Sent to Shane/);
+  assert.match(waiting, /Nothing syncs until then\./);
   assert.match(waiting, /Stays private/);
-  assert.match(waiting, /data-sx-map-change/);
+  assert.match(waiting, /disabled/, "what was proposed is shown, not edited");
 });
 
 test("the people on the board see exactly what the joiner syncs and what stays private, and answer it", () => {
   const board = {
     boardId: "sbrd_shared",
-    arbitrations: [{ userId: "usr_mia", name: "Mia", status: "proposed", history: "merge", note: "Just the API", picks: [{ boardId: "sbrd_mono", name: "mono", sources: [api], keeps: [web, folder] }] }],
+    name: "API",
+    arbitrations: [{ userId: "usr_mia", name: "Mia Lane", status: "proposed", history: "merge", note: "Just the API", notBrought: ["Ideas"],
+      picks: [{ boardId: "sbrd_mono", name: "mono", sources: [api], keeps: [web, folder] }] }],
   };
-  const html = View.arbitrationReviewHtml(board, { pending: new Set(), errors: {} });
+  const html = View.reviewHtml(board, { pending: new Set(), errors: {} });
   assert.match(html, /Mia wants to join and sync this/);
-  assert.match(html, /<span class="sx-label">Syncs<\/span>.*o\/api/s);
-  assert.match(html, /<span class="sx-label">Stays private<\/span>.*o\/web/s);
-  assert.match(html, /Their note: Just the API/);
+  assert.match(html, /<span class="ag-review-what">Syncs<\/span>.*api/s);
+  assert.match(html, /<span class="ag-review-what">Stays private<\/span>.*web/s);
+  assert.match(html, /<span class="ag-review-what">Not brought<\/span><span class="ag-soft">Ideas<\/span>/);
+  assert.match(html, /Mia’s note: “Just the API”/);
   assert.match(html, /data-sx-review-confirm="usr_mia"/);
-  const rejecting = View.arbitrationReviewHtml(board, { rejecting: "usr_mia", pending: new Set(), errors: {} });
-  assert.match(rejecting, /data-sx-review-reason="usr_mia"/);
-  const choosing = View.arbitrationReviewHtml({ boardId: "b", arbitrations: [{ userId: "u", name: "Lee", status: "drafting" }] }, {});
-  assert.match(choosing, /Lee accepted and is choosing what syncs/);
+  assert.match(html, /data-sx-review-back="usr_mia"/);
+  const rejecting = View.reviewHtml(board, { review: { userId: "usr_mia", text: "" }, pending: new Set(), errors: {} });
+  assert.match(rejecting, /data-sx-field="review\.text"/);
+  assert.match(rejecting, /data-sx-review-send="usr_mia"[^>]*disabled/, "sending back needs a reason");
+  assert.equal(View.reviewHtml({ boardId: "b", arbitrations: [{ userId: "u", name: "Lee", status: "drafting" }] }, {}), "", "nothing to answer while they choose");
 });

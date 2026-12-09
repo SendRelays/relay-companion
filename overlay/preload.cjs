@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld("relay", {
   // note, sources).
   sessionsBoardCreate: (input = {}) => ipcRenderer.invoke("relay:sessionsBoardCreate", input || {}),
   sessionsBoardInvites: () => ipcRenderer.invoke("relay:sessionsBoardInvites"),
+  sessionsLocalRepos: () => ipcRenderer.invoke("relay:sessionsLocalRepos"),
   sessionsBoardAction: (boardId, action, input = {}) => ipcRenderer.invoke("relay:sessionsBoardAction", String(boardId || ""), String(action || ""), input || {}),
   requestReviewSafety: (id) => ipcRenderer.invoke("relay:requestReviewSafety", String(id || "")),
   requestCompletionSend: (id) => ipcRenderer.invoke("relay:requestCompletionSend", String(id || "")),

@@ -10425,20 +10425,30 @@ ipcMain.handle("relay:sessionsPersonNote", (_e, input) => sessionBoardCall((c) =
 // person's, so the client names this app relay-app; only the fields each act
 // takes are passed on.
 ipcMain.handle("relay:sessionsBoardCreate", (_e, input) => sessionBoardCall((c) => c.createMandateBoard({
-  name: String(input?.name || "").trim().slice(0, 120),
-  mandate: String(input?.mandate || "").trim().slice(0, 4000),
+  // The New board picker: any of repositories, an organisation and a
+  // description; a sub-board names its organisation board (parentBoardId).
+  ...(String(input?.name || "").trim() ? { name: String(input.name).trim().slice(0, 120) } : {}),
+  ...(String(input?.mandate || "").trim() ? { mandate: String(input.mandate).trim().slice(0, 4000) } : {}),
   // A board for a whole organisation: every repository under it lands there.
   ...(String(input?.org || "").trim() ? { org: String(input.org).trim().slice(0, 300) } : {}),
+  ...(Array.isArray(input?.repos) && input.repos.length ? { repos: input.repos.slice(0, 50).map((repo) => String(repo || "").trim().slice(0, 500)).filter(Boolean) } : {}),
+  ...(String(input?.note || "").trim() ? { note: String(input.note).trim().slice(0, 4000) } : {}),
+  ...(String(input?.parentBoardId || "").trim() ? { parentBoardId: String(input.parentBoardId).trim().slice(0, 100) } : {}),
+  ...(input?.keepPrivate === true ? { keepPrivate: true } : {}),
 })));
+// The repositories sessions on this computer have worked in, for the picker.
+ipcMain.handle("relay:sessionsLocalRepos", () => sessionBoardCall((c) => c.sessionLocalRepos()));
 ipcMain.handle("relay:sessionsBoardInvites", () => sessionBoardCall((c) => c.boardInvites()));
 const withReason = (input) => (String(input?.reason || "").trim() ? { reason: String(input.reason).trim().slice(0, 1000) } : {});
 const sessionBoardActionPayload = (action, input) => {
   switch (action) {
     case "invites": {
       const recipient = input?.recipient || {};
-      if (recipient.contactId) return { recipient: { contactId: String(recipient.contactId) } };
-      if (recipient.relayUserId) return { recipient: { relayUserId: String(recipient.relayUserId) } };
-      return { recipient: { email: String(recipient.email || "").trim().slice(0, 320) } };
+      // An organisation board's invitation names the sub-boards that sync with it.
+      const subBoards = Array.isArray(input?.subBoards) ? { subBoards: input.subBoards.slice(0, 100).map((id) => String(id || "").slice(0, 100)).filter(Boolean) } : {};
+      if (recipient.contactId) return { recipient: { contactId: String(recipient.contactId) }, ...subBoards };
+      if (recipient.relayUserId) return { recipient: { relayUserId: String(recipient.relayUserId) }, ...subBoards };
+      return { recipient: { email: String(recipient.email || "").trim().slice(0, 320) }, ...subBoards };
     }
     case "answer":
       return input?.accept === true ? { accept: true, history: input?.history === "fresh" ? "fresh" : "merge" } : { accept: false };
@@ -10462,6 +10472,9 @@ const sessionBoardActionPayload = (action, input) => {
     // A shared board changes by majority vote: a vote on an open change (a no can say why), taking one back, and the history.
     case "vote": return { changeId: String(input?.changeId || "").slice(0, 100), vote: input?.vote === "no" ? "no" : "yes", ...withReason(input) };
     case "withdraw": return { changeId: String(input?.changeId || "").slice(0, 100) };
+    case "reply": return { changeId: String(input?.changeId || "").slice(0, 100), text: String(input?.text || "").trim().slice(0, 1000) };
+    // A sub-board of a shared organisation: synced with it, or kept to yourself.
+    case "sync": return { sync: input?.sync === true };
     case "changes": return {};
     default: return null;
   }

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "211a13baed2a6fd2427891a62a81271f978a6b8a",
+  "sourceSha": "9d2ba3f51f0ab42bb6d14a043b22836f158f7937",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -49,7 +49,7 @@
     "packages/companion/bootstrap/recovery-transaction.cjs": "243f844df3cdfff8041e0de95841fab8b50d9916",
     "packages/companion/bootstrap/relay-background-install.cjs": "bfb019d37371f724eccd63a44419b18bc39e9b34",
     "packages/companion/bootstrap/relay-host-lookup.cjs": "8f97059e94f551f3cf5acfdc590f0e3b9501f1bd",
-    "packages/companion/bootstrap/relay-rules-content.cjs": "61c0d6de4148a5709010509996d3030d3ec0ee00",
+    "packages/companion/bootstrap/relay-rules-content.cjs": "8f523009f5965d4834817cd7099acce260971af9",
     "packages/companion/bootstrap/relay-rules.cjs": "87ced88f82539ecf69d3017aa6d1abb1281149b5",
     "packages/companion/bootstrap/relay-setup.cjs": "7902cfce770408b997a2fe5cea2b9620ada2ac19",
     "packages/companion/bootstrap/relay-skill.cjs": "5a46830ed9e44038b55e4f930af94bd9a4e120fb",
@@ -66,7 +66,7 @@
     "packages/companion/overlay/fonts/newsreader-var.woff2": "8cd8effc477a72510cf1e0f8099a425dc87213cd",
     "packages/companion/overlay/fonts/plexmono-400.woff2": "52b6c7595dd5e2106676e7c52fcff18539607879",
     "packages/companion/overlay/fonts/plexmono-500.woff2": "3308bce2432c298817ed344eeac33007c83cecd0",
-    "packages/companion/overlay/inbox.html": "750d50f09ff08a405d45f6870dbee441d1a3b24e",
+    "packages/companion/overlay/inbox.html": "de5f00595511501e32b02eb0751700637bf5d159",
     "packages/companion/overlay/relay-anyone-tip.cjs": "ab5e5b2879a7e23f026df6867a01854610c3a8d4",
     "packages/companion/package.json": "6f038ec2b54770a384ef80fc341b9c1578b76958",
     "packages/companion/scripts/prepare-linux-electron-sandbox.mjs": "3034031ebe105a8e5e101fbf30b83a123c97630c",

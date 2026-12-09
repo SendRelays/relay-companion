@@ -283,10 +283,35 @@ export function verifyTarballIntegrity(bytes, integrity) {
   return true;
 }
 
-async function checkedFetch(fetchImpl, url, label) {
-  const response = await fetchImpl(url, { headers: { accept: "application/json" } });
-  if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}`);
-  return response;
+// A registry or CDN hiccup (one npm 503 failed the 2026-12-09 staging gate)
+// is not evidence about the release. Retry what a server or the network got
+// wrong; a 4xx answer such as 404 is a real answer and fails at once.
+export const FETCH_RETRY_DELAYS_MS = Object.freeze([2_000, 5_000, 10_000, 20_000]);
+
+function retryableStatus(status) {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+export async function checkedFetch(fetchImpl, url, label, {
+  delaysMs = FETCH_RETRY_DELAYS_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  log = (message) => console.error(message),
+} = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    let failure;
+    try {
+      const response = await fetchImpl(url, { headers: { accept: "application/json" } });
+      if (response.ok) return response;
+      failure = new Error(`${label} returned HTTP ${response.status}`);
+      if (!retryableStatus(response.status)) throw failure;
+    } catch (error) {
+      if (error === failure) throw error;
+      failure = new Error(`${label} request failed: ${error instanceof Error ? error.message : error}`);
+    }
+    if (attempt >= delaysMs.length) throw failure;
+    log(`${failure.message}; retrying in ${Math.round(delaysMs[attempt] / 1000)} s (${attempt + 1} of ${delaysMs.length})`);
+    await sleep(delaysMs[attempt]);
+  }
 }
 
 export function npmInvocation(args, { platform = process.platform, comspec = process.env.ComSpec } = {}) {

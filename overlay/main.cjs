@@ -10431,6 +10431,7 @@ ipcMain.handle("relay:sessionsBoardCreate", (_e, input) => sessionBoardCall((c) 
   ...(String(input?.org || "").trim() ? { org: String(input.org).trim().slice(0, 300) } : {}),
 })));
 ipcMain.handle("relay:sessionsBoardInvites", () => sessionBoardCall((c) => c.boardInvites()));
+const withReason = (input) => (String(input?.reason || "").trim() ? { reason: String(input.reason).trim().slice(0, 1000) } : {});
 const sessionBoardActionPayload = (action, input) => {
   switch (action) {
     case "invites": {
@@ -10454,10 +10455,14 @@ const sessionBoardActionPayload = (action, input) => {
     case "leave": return {};
     case "disable": return {};
     case "enable": return {};
-    case "mandate": return { mandate: String(input?.mandate ?? "").trim().slice(0, 4000) };
+    case "mandate": return { mandate: String(input?.mandate ?? "").trim().slice(0, 4000), ...withReason(input) };
     case "accept-terms": return { termsVersion: Number(input?.termsVersion) };
     case "note": return { note: String(input?.note ?? "").trim().slice(0, 4000) };
-    case "sources": return String(input?.org || "").trim() ? { org: String(input.org).trim().slice(0, 300) } : { repo: String(input?.repo || "").trim().slice(0, 500) };
+    case "sources": return { ...(String(input?.org || "").trim() ? { org: String(input.org).trim().slice(0, 300) } : { repo: String(input?.repo || "").trim().slice(0, 500) }), ...withReason(input) };
+    // A shared board changes by majority vote: a vote on an open change (a no can say why), taking one back, and the history.
+    case "vote": return { changeId: String(input?.changeId || "").slice(0, 100), vote: input?.vote === "no" ? "no" : "yes", ...withReason(input) };
+    case "withdraw": return { changeId: String(input?.changeId || "").slice(0, 100) };
+    case "changes": return {};
     default: return null;
   }
 };

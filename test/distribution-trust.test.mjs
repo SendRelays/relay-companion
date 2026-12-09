@@ -14,6 +14,7 @@ import { exactCompanionSpec, npmInstallArgs } from "../src/install.js";
 import {
   PUBLIC_REGISTRY,
   SLSA_PROVENANCE_V1,
+  checkedFetch,
   validateInstalledPackageShape,
   validateNpmAuditResult,
   npmInvocation,
@@ -2431,4 +2432,37 @@ test("Dev app updates download from the Dev API only when the caller names that 
   await assert.rejects(downloadVerifiedArtifact(url, path.join(root, "d"), refused,
     { origin: "https://dev-api.sendrelays.com", attempts: 1, get: () => { contacted = true; throw new Error("offline fixture"); } }));
   assert.equal(contacted, true, "the named Dev origin is trusted");
+});
+
+test("release provenance fetch retries a registry outage but not a real answer", async () => {
+  const noWait = { delaysMs: [1, 1, 1], sleep: async () => {}, log: () => {} };
+  const answers = (...statuses) => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      const status = statuses.shift();
+      if (status === "network") throw new Error("socket hang up");
+      return { ok: status === 200, status };
+    };
+    return { calls, fetchImpl };
+  };
+
+  const flaky = answers(503, "network", 200);
+  const response = await checkedFetch(flaky.fetchImpl, "https://registry.example/x", "npm release metadata", noWait);
+  assert.equal(response.status, 200);
+  assert.equal(flaky.calls.length, 3);
+
+  const missing = answers(404, 200);
+  await assert.rejects(
+    checkedFetch(missing.fetchImpl, "https://registry.example/x", "npm release metadata", noWait),
+    /npm release metadata returned HTTP 404/,
+  );
+  assert.equal(missing.calls.length, 1, "a 404 is the registry's answer, not an outage");
+
+  const down = answers(503, 502, 500, 503, 200);
+  await assert.rejects(
+    checkedFetch(down.fetchImpl, "https://registry.example/x", "npm release metadata", noWait),
+    /npm release metadata returned HTTP 503/,
+  );
+  assert.equal(down.calls.length, 4, "gives up after its last retry");
 });

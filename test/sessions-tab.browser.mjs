@@ -1,6 +1,7 @@
 // The Agents tab: each board as a feed of the work its sessions posted about,
-// with what the board covers and who is on it, invitations, changed terms and
-// a new board from a mandate, in the small card and in the expanded app. Real
+// with what the board covers and who is on it, invitations, changes by
+// majority vote and their history, Working now, the feed's filters and days,
+// and a new board from a mandate, in the small card and in the expanded app. Real
 // renderer in headless Chromium, in-memory IPC; never touches an installed app
 // or account. Run with RELAY_PLAYWRIGHT_MODULE pointing at an installed
 // Playwright module.
@@ -26,7 +27,7 @@ function fixtureScript() {
         now:{ needsMe:[asking], alerts:[], working:[session('m_work')], done:[] },
         today:[],
         boards:[
-          { boardId:'brd_relay', name:'relay', key:'repo:github.com/SendRelays/relay', kind:'repo', endeavour:'Relay', live:2, sessions:3, updatedAt:ago(1), shared:true, termsPending:true,
+          { boardId:'brd_relay', name:'relay', key:'repo:github.com/SendRelays/relay', kind:'repo', endeavour:'Relay', live:2, sessions:3, updatedAt:ago(1), shared:true, openChanges:[{ changeId:'chg_1', status:'open', proposedBy:'Sven Wellmann', votes:[{ name:'Sven Wellmann', vote:'yes' }], yes:1, people:2, needed:2, proposedAt:ago(20), description:{ from:'', to:'Only the release pipeline.' }, reason:'Mobile has its own board now.' }],
             people:[{ relayUserId:'usr_self', name:'Preview Person', state:'active', you:true }, { relayUserId:'usr_sven', name:'Sven Wellmann', state:'active', you:false }] },
           { boardId:'brd_other', name:'Other project', key:'folder:other', kind:'folder', endeavour:'', live:0, sessions:1, updatedAt:ago(600) },
         ],
@@ -39,8 +40,9 @@ function fixtureScript() {
       board:{
         board:{ boardId:'brd_relay', name:'relay', key:'repo:github.com/SendRelays/relay', kind:'repo', endeavour:'Relay', createdAt:ago(900),
           sources:[{ key:'repo:github.com/SendRelays/relay', kind:'repo', name:'relay' }, { key:'repo:github.com/SendRelays/relay-companion', kind:'repo', name:'relay-companion' }],
-          mandate:'', yourNote:'', termsVersion:3, termsPending:true, termsChangedBy:'Sven Wellmann', termsChangedAt:ago(20), shared:true, shareable:true,
-          people:[{ relayUserId:'usr_self', name:'Preview Person', state:'active', you:true }, { relayUserId:'usr_sven', name:'Sven Wellmann', state:'active', you:false, termsPending:true }] },
+          mandate:'', yourNote:'', termsVersion:3, shared:true, shareable:true,
+          openChanges:[{ changeId:'chg_1', status:'open', proposedBy:'Sven Wellmann', votes:[{ name:'Sven Wellmann', vote:'yes' }], yes:1, people:2, needed:2, proposedAt:ago(20), description:{ from:'', to:'Only the release pipeline.' }, reason:'Mobile has its own board now.' }],
+          people:[{ relayUserId:'usr_self', name:'Preview Person', state:'active', you:true }, { relayUserId:'usr_sven', name:'Sven Wellmann', state:'active', you:false }] },
         sessions:[
           session('m_work', { intents:[intent('int_live')], editedFiles:['packages/companion/overlay/inbox.html'], dirtyFiles:['a.js','b.js'],
             overlaps:[{ memberId:'m_other', label:'Other session', state:'working', goals:['Rewrite the tabs'], claimedPaths:['packages/companion/overlay/inbox.html'] }] }),
@@ -86,7 +88,12 @@ function fixtureScript() {
         window.fixture.overview.boards.push({ ...window.extraBoards.brd_new.board, live:0, sessions:0, updatedAt:ago(0) }); return {ok:true,result:{boardId:'brd_new',name:input.name,kind:'mandate',mandate:input.mandate}}; },
       sessionsBoardAction:async(id, action, input)=>{ record('action', id, action, input);
         const board = window.extraBoards[id]?.board || (id === 'brd_relay' ? window.fixture.board.board : null);
-        if (action === 'accept-terms') { delete board.termsPending; delete window.fixture.overview.boards[0].termsPending; return {ok:true,result:{boardId:id,acceptedTermsVersion:input.termsVersion}}; }
+        if (action === 'vote') { const change = board.openChanges.find(c => c.changeId === input.changeId);
+          Object.assign(change, { status:'passed', yes:2, decidedAt:ago(0), votes:[...change.votes, { name:'Preview Person', vote:input.vote, you:true }] });
+          board.mandate = change.description.to; board.lastChange = change; board.openChanges = []; window.fixture.overview.boards[0].openChanges = [];
+          window.changeHistory = [change]; return {ok:true,result:{change}}; }
+        if (action === 'changes') return {ok:true,result:{ changes:structuredClone(window.changeHistory || []), createdAt:ago(900) }};
+        if (action === 'sources') { board.sources = [...board.sources, { key:`repo:github.com/${input.repo}`, kind:'repo', name:input.repo }]; return {ok:true,result:{boardId:id,applied:true}}; }
         if (action === 'mandate') { board.mandate = input.mandate; return {ok:true,result:{boardId:id,mandate:input.mandate,termsVersion:4}}; }
         if (action === 'note') { board.yourNote = input.note; return {ok:true,result:{boardId:id,note:input.note}}; }
         if (action === 'invites') return {ok:true,result:{boardId:id,invited:{relayUserId:'usr_x',name:input.recipient.contactId === 'c_kiara' ? 'Kiara Moodley' : input.recipient.contactId === 'c_ana' ? 'Ana Pillay' : input.recipient.email}}};
@@ -146,10 +153,15 @@ try {
   assert.ok((await page.evaluate(() => window.calls.filter(c => c[0] === 'overview').map(c => c[1]))).every(value => value === tz), 'the overview is asked for in this computer\'s time zone');
   // Significant posts first: decisions, findings, questions and finished work.
   assert.deepEqual(await page.locator('.sx-feed > li').evaluateAll(items => items.map(item => item.id)), ['sx-post-pst_sven', 'sx-thread-th_1', 'sx-thread-th_2']);
-  assert.match(await page.locator('.sx-feed-filter').innerText(), /2 routine updates hidden/);
+  assert.deepEqual(await page.locator('.sx-filters .sx-filter').allInnerTexts(), ['Decisions & results', 'Plans', 'Everything']);
+  assert.equal(await page.locator('.sx-filter.on').innerText(), 'Decisions & results');
+  assert.ok((await page.locator('.sx-day-label').allInnerTexts()).every((label) => label === 'Today' || label === 'Yesterday'), 'the feed is grouped by day');
   // Another person's post carries their name.
   assert.match(await page.locator('#sx-post-pst_sven').innerText(), /Sven Wellmann · Session s_1/);
-  await page.locator('.sx-feed-filter [data-sx-show-all="1"]').click();
+  // Plans: only what sessions set out to do.
+  await page.locator('[data-sx-filter="plans"]').click();
+  assert.deepEqual(await page.locator('.sx-feed > li').evaluateAll(items => items.map(item => item.id)), ['sx-thread-th_1', 'sx-post-pst_loose']);
+  await page.locator('.sx-filters [data-sx-filter="all"]').click();
   await page.locator('#sx-post-pst_loose').waitFor();
   const text = await page.locator('#sessionsBody').innerText();
   for (const words of ['relay', 'Agents tab', 'In progress', 'Building the pill view', '2 posts from 2 sessions', 'A thought with no thread.', 'Old work', 'Finished', 'Other project']) {
@@ -157,19 +169,24 @@ try {
   }
   // Latest activity first: the other person's post, the thread with the newest post, then the loose post, then the finished thread.
   assert.deepEqual(await page.locator('.sx-feed > li').evaluateAll(items => items.map(item => item.id)), ['sx-post-pst_sven', 'sx-thread-th_1', 'sx-post-pst_loose', 'sx-thread-th_2']);
-  // The title row: the name, a card per source, Edit, Invite and Leave.
-  // Mandate, note and people stay behind Edit.
-  assert.deepEqual(await page.locator('.sx-board-title-row .sx-src-name').allInnerTexts(), ['SendRelays/relay', 'SendRelays/relay-companion']);
-  assert.equal(await page.locator('.sx-board-title-row [data-sx-leave="brd_relay"]').innerText(), 'Leave');
-  assert.ok(text.includes('With Sven Wellmann'), 'who else is on it, under the title');
+  // The header: what kind of board, its name, who it's synced with, what it
+  // covers, Edit and Invite. The two texts sit below; people and leaving stay behind Edit.
+  assert.equal(await page.locator('.sx-crumb').innerText(), 'Repository · Relay');
+  assert.deepEqual(await page.locator('.sx-covers .sx-src-chip').allInnerTexts(), ['SendRelays/relay', 'SendRelays/relay-companion']);
+  assert.equal(await page.locator('.sx-board-title-row [data-sx-invite]').innerText(), 'Invite to relay');
+  assert.equal(await page.locator('.sx-board-title-row [data-sx-leave]').count(), 0, 'leaving sits behind Edit');
+  assert.match(await page.locator('.sx-people-line').innerText(), /Synced with Sven Wellmann/);
   const boardText = await page.locator('.sx-board').innerText();
-  for (const gone of ['Covers', 'Mandate, shared with everyone on the board', 'Your note to your agents', 'What the sessions on this board are working on', 'refreshes every']) {
+  for (const words of ['Covers', 'Description', 'Sven Wellmann sees it', 'Private instruction', 'only your agents see it', 'History']) {
+    assert.ok(boardText.includes(words), `the board shows ${words}`);
+  }
+  for (const gone of ['What the sessions on this board are working on', 'refreshes every']) {
     assert.ok(!boardText.includes(gone), `${gone} stays out of sight`);
   }
   assert.equal(await page.evaluate(() => document.body.innerText.includes('refreshes every')), false, 'no refresh note');
   await page.locator('[data-sx-about-toggle]').click();
   const about = await page.locator('.sx-board-about').innerText();
-  for (const words of ['Mandate, shared with everyone on the board', 'Your note to your agents', 'People', 'Sven Wellmann', "hasn't accepted the latest change", 'Rename']) {
+  for (const words of ['People', 'Sven Wellmann', 'Rename', 'Leave this board']) {
     assert.ok(about.includes(words), `Edit shows ${words}`);
   }
   assert.ok(!/\bTopic/i.test(text), 'never Topic in copy');
@@ -178,6 +195,11 @@ try {
     assert.ok(!text.includes(gone), `the feed leaves out ${gone}`);
   }
   assert.equal(await page.locator('#sessionsBody .sx-card, #sessionsBody .sx-stats, #sessionsBody .sx-note').count(), 0);
+  // Working now, below the board: what asks the person first, then what's working here.
+  const workingNow = await page.locator('#sessionsBody .sx-working').innerText();
+  assert.match(workingNow, /Working now · 2/i);
+  assert.match(workingNow, /Asks you a question · Answer/);
+  assert.deepEqual(await page.locator('#sessionsBody .sx-working > *').evaluateAll(els => els.slice(1, 3).map(el => el.className)), ['sx-ask', 'sx-working-group'], 'the question comes first');
   // Everything is folded until opened.
   assert.equal(await page.locator('#sessionsBody details[open]').count(), 0, 'every card starts folded');
   assert.equal(await page.locator('#sx-post-pst_find').isVisible(), false, 'posts sit inside their folded thread');
@@ -267,24 +289,47 @@ try {
   await page.locator('[data-sx-session=""]').click();
   await page.locator('#sessionsBody .sx-feed').waitFor();
 
-  // Changed terms: who changed them, and Accept.
-  assert.match(await page.locator('.sx-terms').innerText(), /Sven Wellmann changed what this board covers[\s\S]*your agents stop reading from and posting to this board/);
-  await page.locator('[data-sx-accept-terms="brd_relay"]').click();
-  await page.waitForFunction(() => !document.querySelector('.sx-terms'));
-  assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'accept-terms').slice(1)), ['brd_relay', 'accept-terms', { termsVersion:3 }]);
+  // A proposed change: what it changes, who agreed, and the person's vote. Disagree asks why first.
+  const change = await page.locator('.sx-change').innerText();
+  for (const words of ['Sven Wellmann proposed a change to this board', 'more than half', 'Only the release pipeline.', 'Mobile has its own board now.', '1 of 2 agree, 2 needed', 'Sven Wellmann agreed']) {
+    assert.ok(change.includes(words), `the change shows ${words}`);
+  }
+  await page.locator('[data-sx-disagree="chg_1"]').click();
+  await page.locator('[data-sx-disagree-reason="chg_1"]').waitFor();
+  await page.locator('[data-sx-disagree-cancel]').click();
+  await page.locator('[data-sx-vote-yes="chg_1"]').click();
+  await page.waitForFunction(() => !document.querySelector('.sx-change') && document.querySelector('.sx-changed'));
+  assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'vote').slice(1)), ['brd_relay', 'vote', { changeId:'chg_1', vote:'yes', reason:'' }]);
+  assert.match(await page.locator('.sx-changed').innerText(), /Changed .*new description, proposed by Sven Wellmann, agreed by Sven Wellmann, you\./);
+  assert.equal(await page.locator('#sessionsBadge').textContent(), '2', 'the vote no longer waits on the person');
+  // History: every change, with how each person voted.
+  await page.locator('[data-sx-history]').click();
+  await page.locator('.sx-history-item').waitFor();
+  assert.match(await page.locator('.sx-history').innerText(), /Applied · proposed by Sven Wellmann[\s\S]*2 of 2 agree/);
+  await page.locator('[data-sx-history]').click();
+  assert.equal(await page.locator('.sx-history').count(), 0);
+  // Add a source: a repository, proposed to the others with a reason.
+  await page.locator('[data-sx-add-source]').click();
+  await page.locator('[data-sx-source-mode="repo"]').click();
+  await page.locator('[data-sx-source-input]').fill('SendRelays/relay-mobile');
+  assert.match(await page.locator('.sx-add-source').innerText(), /applies once more than half of you agree/);
+  await page.locator('[data-sx-source-save="repo"]').click();
+  await page.waitForFunction(() => !document.querySelector('.sx-add-source'));
+  assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'sources').slice(2)), ['sources', { repo:'SendRelays/relay-mobile', reason:'' }]);
 
   // The shared mandate and the private note are edited in place.
-  await page.locator('[data-sx-edit="mandate"]').click();
+  await page.locator('.sx-texts-links [data-sx-edit="both"]').click();
+  await page.locator('[data-sx-edit-text="note"]').waitFor();
   await page.locator('[data-sx-edit-text="mandate"]').fill('Only the release pipeline and deploys.');
-  assert.match(await page.locator('#sessionsBody').innerText(), /Everyone else on the board is asked to accept the new mandate/);
+  assert.match(await page.locator('#sessionsBody').innerText(), /This is proposed to everyone on the board/);
+  assert.equal(await page.locator('[data-sx-edit-save="mandate"]').innerText(), 'Save and propose');
   await page.locator('[data-sx-edit-save="mandate"]').click();
-  await page.waitForFunction(() => document.body.innerText.includes('Only the release pipeline and deploys.') && !document.querySelector('[data-sx-edit-text]'));
-  await page.locator('[data-sx-edit="note"]').click();
+  await page.waitForFunction(() => document.body.innerText.includes('Only the release pipeline and deploys.') && !document.querySelector('[data-sx-edit-text="mandate"]'));
   await page.locator('[data-sx-edit-text="note"]').fill("Don't post about mobile here.");
   await page.locator('[data-sx-edit-save="note"]').click();
   await page.waitForFunction(() => document.body.innerText.includes("Don't post about mobile here.") && !document.querySelector('[data-sx-edit-text]'));
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c[0] === 'action' && ['mandate', 'note'].includes(c[2])).map(c => c.slice(2))),
-    [['mandate', { mandate:'Only the release pipeline and deploys.' }], ['note', { note:"Don't post about mobile here." }]]);
+    [['mandate', { mandate:'Only the release pipeline and deploys.', reason:'' }], ['note', { note:"Don't post about mobile here." }]]);
 
   // Invite: pick several from the contact book, plus a typed email address.
   await page.locator('[data-sx-invite]').click();
@@ -346,10 +391,12 @@ try {
   await page.locator('.sx-board[data-sx-board="brd_design"]').waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.find(c => c[0] === 'action' && c[2] === 'answer').slice(1)), ['brd_design', 'answer', { accept:true, history:'fresh' }]);
   assert.equal(await page.locator('[data-sx-invite-card]').count(), 0, 'the answered invitation is gone');
-  assert.equal(await page.locator('.sx-board-title-row .sx-src-name').innerText(), 'Mandate', 'a mandate-only board shows a Mandate card');
+  assert.equal(await page.locator('.sx-crumb').innerText(), 'Board for described work');
+  assert.match(await page.locator('.sx-covers').innerText(), /Any project, when the work matches its description/);
   // A board nobody else is on is turned off, not left: it stays listed,
   // inactive, after the active boards, and can be turned back on.
-  assert.equal(await page.locator('[data-sx-leave="brd_design"]').innerText(), 'Turn off');
+  await page.locator('[data-sx-about-toggle]').click();
+  assert.equal(await page.locator('[data-sx-leave="brd_design"]').innerText(), 'Turn off this board');
   await page.locator('[data-sx-leave="brd_design"]').click();
   assert.match(await page.locator('.sx-board-head .sx-confirm').innerText(), /stays in your list/);
   await page.locator('[data-sx-disable-confirm="brd_design"]').click();
@@ -391,7 +438,9 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.locator('#wideSide #sessionsSide').isVisible(), true, 'the boards are the sidebar');
   assert.equal(await page.locator('#sessionsBody .sx-rail-chips').count(), 0, 'no chips beside the rail');
-  assert.equal(await page.locator('#sessionsSide [data-sx-open]').count(), 4, 'one row per board, and nothing else');
+  assert.equal(await page.locator('#sessionsSide [data-sx-open]').count(), 4, 'one row per board');
+  assert.match(await page.locator('#sessionsSide .sx-working').innerText(), /Working now/i, 'Working now sits under the boards');
+  assert.equal(await page.locator('#sessionsBody .sx-working').count(), 0, 'and not again beside the board');
   await page.locator('#sessionsSide [data-sx-open="brd_relay"]').click();
   await page.locator('.sx-board[data-sx-board="brd_relay"]').waitFor();
   assert.match(await page.evaluate(() => wideLitSelector), /sessionsSide/, 'the open board is lit in the rail');
@@ -413,7 +462,7 @@ try {
     assert.ok(short.addTop >= short.lastBottom - 1 && short.addTop - short.lastBottom < 24, `New board sits under the last board: ${JSON.stringify(short)}`);
     await page.evaluate(() => {
       const base = window.fixture.overview.boards[0];
-      window.fixture.overview.boards = [...window.fixture.overview.boards, ...Array.from({ length:30 }, (_, i) => ({ ...base, boardId:`brd_more_${i}`, name:`more-${i}`, termsPending:false, live:0 }))];
+      window.fixture.overview.boards = [...window.fixture.overview.boards, ...Array.from({ length:30 }, (_, i) => ({ ...base, boardId:`brd_more_${i}`, name:`more-${i}`, openChanges:[], live:0 }))];
       loadSessions();
     });
     await page.locator('#sessionsSide [data-sx-open="brd_more_29"]').waitFor({ state:'attached' });

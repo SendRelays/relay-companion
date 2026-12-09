@@ -3157,6 +3157,82 @@
   .sx-rail-new:hover { background:var(--wash-2); color:var(--ink); }
   .sx-rail-new:focus-visible { outline:none; box-shadow:var(--focus-ring); }
   .sx-rail-plus { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border:1px solid var(--edge); border-radius:999px; font:400 15px/1 var(--sans); }
+  /* The Agents layout (canvas "Agents page: the whole flow", 2026-12-09): boards as a tree, Working now, the board's header, texts, votes and day feed. */
+  .sx-tree { gap:0; }
+  .sx-tree-group { display:flex; flex-direction:column; padding:2px 8px; }
+  .sx-tree-group + .sx-tree-group { margin-top:4px; }
+  .sx-tree-row { appearance:none; display:flex; align-items:center; gap:7px; width:100%; min-width:0; padding:7px 8px; border:0; border-radius:var(--r-2); background:transparent; color:var(--ink); text-align:left; cursor:pointer; }
+  .sx-tree-row:hover { background:var(--wash); }
+  .sx-tree-row.on { background:var(--wash-2); }
+  .sx-tree-row:focus-visible { outline:none; box-shadow:inset var(--focus-ring); }
+  .sx-tree-row.child { padding:5px 8px 5px 22px; color:var(--ink-2); }
+  .sx-tree-row.off .sx-tree-name { color:var(--muted); }
+  .sx-tree-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:500 14.5px/1.3 var(--serif); }
+  .sx-tree-row.child .sx-tree-name { font:12.5px/1.35 var(--sans); }
+  .sx-tree-kind { color:var(--muted); font-size:10.5px; }
+  .sx-tree-note { flex:none; color:var(--muted); font-size:10px; }
+  .sx-tree-mark { flex:none; color:var(--muted-3); font-size:10.5px; white-space:nowrap; }
+  .sx-tree-mark.ok { color:var(--ok); }
+  .sx-tree-mark.warn { color:var(--warn); }
+  .sx-avatars { display:inline-flex; flex:none; }
+  .sx-avatar { display:inline-flex; align-items:center; justify-content:center; flex:none; width:20px; height:20px; border:2px solid var(--bg); border-radius:50%; color:var(--bg); font:600 8.5px/1 var(--sans); }
+  /* The same per-person colours as names in a conversation (.th-party). */
+  .sx-avatar.p0 { background:#4a6b5f; } .sx-avatar.p1 { background:#7a5540; } .sx-avatar.p2 { background:#53607d; } .sx-avatar.p3 { background:#75485f; }
+  .sx-avatar.p4 { background:#456a76; } .sx-avatar.p5 { background:#6b6142; } .sx-avatar.p6 { background:#7a4f4a; } .sx-avatar.p7 { background:#4f6748; }
+  :root[data-theme="dark"] .sx-avatar.p0 { background:#93bcab; } :root[data-theme="dark"] .sx-avatar.p1 { background:#c9a184; } :root[data-theme="dark"] .sx-avatar.p2 { background:#9dabce; } :root[data-theme="dark"] .sx-avatar.p3 { background:#c493ab; }
+  :root[data-theme="dark"] .sx-avatar.p4 { background:#8cb8c6; } :root[data-theme="dark"] .sx-avatar.p5 { background:#bcae7e; } :root[data-theme="dark"] .sx-avatar.p6 { background:#c9968e; } :root[data-theme="dark"] .sx-avatar.p7 { background:#9cb891; }
+  .sx-avatar.stack { margin-left:-7px; }
+  .sx-working { display:flex; flex-direction:column; padding:4px 8px 12px; }
+  .sx-working > .sx-rail-label { padding:12px 8px 6px; }
+  #sessionsBody .sx-working { margin-top:16px; padding:12px 0 0; border-top:1px solid var(--hair); }
+  #sessionsBody .sx-working > .sx-rail-label { padding:0 0 6px; }
+  .sx-ask { appearance:none; display:flex; flex-direction:column; gap:2px; width:100%; margin-bottom:4px; padding:7px 9px; border:1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius:var(--r-2); background:var(--wash); color:var(--ink); text-align:left; cursor:pointer; }
+  .sx-ask:hover { background:var(--wash-2); }
+  .sx-ask-title { display:flex; align-items:center; gap:7px; min-width:0; overflow:hidden; font-size:12.5px; font-weight:500; text-overflow:ellipsis; white-space:nowrap; }
+  .sx-ask-meta { padding-left:14px; color:var(--warn); font-size:11px; }
+  .sx-working-group { margin:8px 8px 2px; overflow:hidden; color:var(--muted); font:9.5px/1.4 var(--mono); letter-spacing:.06em; text-overflow:ellipsis; text-transform:uppercase; white-space:nowrap; }
+  .sx-working-row { appearance:none; display:flex; align-items:center; gap:7px; width:100%; min-width:0; padding:5px 8px; border:0; border-radius:var(--r-2); background:transparent; color:var(--ink); font-size:12.5px; text-align:left; cursor:pointer; }
+  .sx-working-row:hover { background:var(--wash); }
+  .sx-working-row.done { color:var(--ink-2); }
+  .sx-working-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sx-working-who { flex:none; color:var(--muted); font-size:10.5px; }
+  .sx-working-who.other { color:var(--accent); }
+  .sx-working-empty, .sx-working-done { padding:2px 8px; }
+  .sx-crumb { color:var(--muted); font-size:11px; }
+  .sx-crumb-link { appearance:none; padding:0; border:0; background:none; color:var(--ink-2); font:inherit; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+  .sx-people-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--ink-2); font-size:12px; }
+  .sx-covers { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:2px; }
+  .sx-src-chip { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:1px 7px; border:1px solid var(--hair); border-radius:var(--r-1); color:var(--ink); font:11px/1.6 var(--mono); overflow-wrap:anywhere; }
+  .sx-src-chip .sx-src-icon { flex:none; color:var(--muted); }
+  .sx-add-source { display:flex; flex-direction:column; gap:6px; margin-top:6px; padding:9px 10px; border:1px solid var(--hair); border-radius:var(--r-2); }
+  .sx-texts { display:flex; flex-direction:column; gap:8px; margin:4px 0 14px; }
+  .sx-texts-card { position:relative; display:flex; flex-wrap:wrap; gap:10px 18px; padding:10px 12px; border:1px solid var(--hair); border-radius:var(--r-3); }
+  .sx-texts-links { position:absolute; top:9px; right:12px; display:inline-flex; align-items:center; gap:4px; font-size:11px; }
+  .sx-text-col { display:flex; flex:1 1 220px; flex-direction:column; gap:4px; min-width:0; }
+  .sx-text-col + .sx-text-col { padding-left:18px; border-left:1px solid var(--hair); }
+  .sx-text-col.editing textarea.cv-input { width:100%; box-sizing:border-box; min-height:70px; resize:vertical; line-height:1.45; font-family:var(--sans); }
+  .sx-text-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; padding-right:90px; }
+  .sx-text-title .sx-label { font-weight:600; }
+  .sx-text-title .sx-faint { font-size:10.5px; }
+  .sx-text-body.was { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--muted-3); }
+  .sx-inline-link.quiet { color:var(--muted); }
+  .sx-inline-link.quiet:hover { color:var(--ink); }
+  .sx-changes { display:flex; flex-direction:column; gap:8px; margin-bottom:12px; }
+  .sx-change { display:flex; flex-direction:column; gap:6px; }
+  .sx-change.voted { border-left-color:var(--hair); }
+  .sx-changed { border-left-color:var(--ok); }
+  .sx-change-texts { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:6px 12px; }
+  .sx-change-sources { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+  .sx-change-reason { color:var(--ink-2); font-size:12px; }
+  .sx-history { display:flex; flex-direction:column; gap:6px; }
+  .sx-history-list { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+  .sx-history-item { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--hair); border-radius:var(--r-2); }
+  .sx-filters { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:10px; }
+  .sx-filter { appearance:none; padding:3px 10px; border:0; border-radius:var(--r-pill); background:transparent; color:var(--muted); font-size:11.5px; cursor:pointer; }
+  .sx-filter:hover { color:var(--ink); }
+  .sx-filter.on { background:var(--wash-2); color:var(--ink); }
+  .sx-day { display:flex; flex-direction:column; gap:6px; margin-bottom:12px; }
+  .sx-day-label { margin:0; color:var(--muted); font-size:11px; font-weight:600; }
   /* The sidebar carries New board in the expanded app; the header button is for the small card. */
   .card.wide .sx-top [data-sx-new-board] { display:none; }
   /* The room composer owns an opaque dock, not just an opaque capsule. Chat
@@ -10238,8 +10314,11 @@
     replying:null, wake:{}, errors:{}, armed:null, pending:new Set(),
     editingBoard:false, boardDraft:null, openDetails:new Set(),
     scrollToPost:null, lastBodyHtml:"",
-    // Boards showing every post, not only the significant ones.
-    showAll:new Set(),
+    // Each board's feed filter: "results" (the default), "plans" or "all".
+    feedFilters:new Map(),
+    // A board's change history while it is open { boardId, loading, changes, createdAt, error },
+    // the add-a-source form ("choose" | "repo" | "org"), and the open change being disagreed with.
+    history:null, addingSource:null, disagreeing:null,
     // The mandate or note being edited ("mandate" | "note"), the invite form,
     // drafts that outlive a repaint, and a line after a done invite.
     editing:null, inviting:false, drafts:{}, notices:{},
@@ -10267,11 +10346,11 @@
     return { result:res.result };
   }
   // The badge counts what waits on the person: sessions that need them,
-  // invitations, and boards whose changed terms they have not accepted.
+  // invitations, and boards with a change waiting for their vote.
   function syncSessionsBadge() {
     const overview = sessionsEnabled() ? sessionsState.overview : null;
     const count = overview
-      ? SessionsView.overviewCounts(overview).needsMe + (overview.invites || []).length + (overview.boards || []).filter((board) => board.termsPending).length
+      ? SessionsView.overviewCounts(overview).needsMe + (overview.invites || []).length + (overview.boards || []).filter((board) => SessionsView.needsYourVote(board)).length
       : 0;
     setBadge(sessionsBadgeEl, count);
   }
@@ -10318,7 +10397,7 @@
     const id = sessionsSelectedBoard();
     if (!id) return;
     const generation = ++sessionsState.boardGeneration;
-    if (sessionsState.boardId !== id) Object.assign(sessionsState, { board:null, boardId:id, boardError:"", aboutOpen:false });
+    if (sessionsState.boardId !== id) Object.assign(sessionsState, { board:null, boardId:id, boardError:"", aboutOpen:false, history:null, addingSource:null, disagreeing:null });
     const { result, error, status } = await sessionsCall(window.relay.sessionsBoard, id);
     if (generation !== sessionsState.boardGeneration || sessionsState.selected !== id) return;
     if (error) {
@@ -10333,7 +10412,7 @@
     const s = sessionsState;
     return { now:Date.now(), fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "", replying:s.replying, wake:s.wake, errors:s.errors,
       armed:s.armed, pending:s.pending, editingBoard:s.editingBoard, boardDraft:s.boardDraft, openDetails:s.openDetails, session:s.session,
-      showAll:s.showAll.has(s.selected), aboutOpen:s.aboutOpen, editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft,
+      feedFilter:s.feedFilters.get(s.selected) || "results", focusPost:s.scrollToPost, boards:s.overview?.boards || [], history:s.history, addingSource:s.addingSource, disagreeing:s.disagreeing, aboutOpen:s.aboutOpen, editing:s.editing, inviting:s.inviting, inviteContacts:s.inviteContacts, invitePicked:s.invitePicked, inviteFilter:s.inviteFilter, drafts:s.drafts, notices:s.notices, createDraft:s.createDraft,
       mappingDrafts:s.mappingDrafts, rejecting:s.rejecting };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
@@ -10420,7 +10499,8 @@
       content = SessionsView.messageHtml("Loading the board…");
     }
     if (s.session) return header + content;
-    return header + invites + (cloudFirst ? cloud : "") + rail + content + (cloudFirst ? "" : cloud);
+    const working = wide ? "" : SessionsView.workingHtml(s.overview, s.selected, ctx);
+    return header + invites + (cloudFirst ? cloud : "") + rail + content + working + (cloudFirst ? "" : cloud);
   }
   function sessionsEditing() {
     const el = document.activeElement;
@@ -10444,7 +10524,9 @@
   function renderSessions({ force = false } = {}) {
     if (!sessionsBodyEl || !SessionsView) return;
     const wide = wideLayoutActive();
-    const sideHtml = wide && sessionsEnabled() ? SessionsView.railHtml(sessionsState.overview, sessionsState.selected, { mode:"side" }) : "";
+    const sideHtml = wide && sessionsEnabled()
+      ? SessionsView.railHtml(sessionsState.overview, sessionsState.selected, { mode:"side" }) + SessionsView.workingHtml(sessionsState.overview, sessionsState.selected, sessionsCtx())
+      : "";
     if (sessionsSideEl.dataset.html !== sideHtml) {
       sessionsSideEl.dataset.html = sideHtml;
       sessionsSideEl.innerHTML = sideHtml;
@@ -10477,13 +10559,28 @@
     const next = target ? String(target) : null;
     const changed = next !== sessionsState.selected;
     Object.assign(sessionsState, { selected:next, session:null, armed:null, replying:null, editingBoard:false, boardDraft:null, scrollToPost:postId || null,
-      editing:null, inviting:false, drafts:{}, notices:{}, creating:false });
+      editing:null, inviting:false, drafts:{}, notices:{}, creating:false, history:null, addingSource:null, disagreeing:null });
     if (changed) Object.assign(sessionsState, { board:null, boardId:null, boardError:"" });
     renderSessions({ force:true });
     if (changed && !postId) scrollEl.scrollTop = 0;
     if (sessionsSelectedBoard()) {
       loadSessionBoard().then(() => renderSessions());
     }
+  }
+  // Stop editing one of the board's texts; with both open, the other stays.
+  function sessionsStopEditing(kind) {
+    const editing = sessionsState.editing;
+    if (editing === "both" && (kind === "mandate" || kind === "note")) sessionsState.editing = kind === "mandate" ? "note" : "mandate";
+    else sessionsState.editing = null;
+  }
+  async function loadBoardHistory(boardId) {
+    const keep = sessionsState.history?.boardId === boardId ? sessionsState.history : null;
+    sessionsState.history = { boardId, loading:!keep?.changes, changes:keep?.changes || null, createdAt:keep?.createdAt || "", error:"" };
+    renderSessions({ force:true });
+    const { result, error } = await sessionsCall(window.relay.sessionsBoardAction, boardId, "changes", {});
+    if (sessionsState.history?.boardId !== boardId) return;
+    sessionsState.history = error ? { boardId, loading:false, changes:null, error } : { boardId, loading:false, changes:result?.changes || [], createdAt:result?.createdAt || "", error:"" };
+    renderSessions({ force:true });
   }
   async function sessionsWrite(key, fn, ...args) {
     if (sessionsState.pending.has(key)) return null;
@@ -10536,7 +10633,7 @@
       const fold = el.getAttribute("data-sx-goto-fold");
       if (fold) sessionsState.openDetails.add(fold);
       const target = (sessionsState.board?.posts || []).find((post) => post.postId === el.getAttribute("data-sx-goto-post"));
-      if (target && !SessionsView.isSignificant(target)) sessionsState.showAll.add(sessionsState.selected);
+      if (target && !SessionsView.isSignificant(target)) sessionsState.feedFilters.set(sessionsState.selected, "all");
       Object.assign(sessionsState, { session:null, armed:null, replying:null, scrollToPost:el.getAttribute("data-sx-goto-post") || null });
       renderSessions({ force:true });
       return;
@@ -10609,9 +10706,23 @@
       }
       return;
     }
-    if ((el = hit("data-sx-show-all"))) {
-      const id = sessionsState.selected;
-      if (el.getAttribute("data-sx-show-all") === "1") sessionsState.showAll.add(id); else sessionsState.showAll.delete(id);
+    if ((el = hit("data-sx-filter"))) {
+      sessionsState.feedFilters.set(sessionsState.selected, el.getAttribute("data-sx-filter") || "results");
+      renderSessions({ force:true });
+      return;
+    }
+    // A session in Working now: open its board, then the session.
+    if ((el = hit("data-sx-open-session"))) {
+      const boardId = el.getAttribute("data-sx-session-board");
+      const memberId = el.getAttribute("data-sx-open-session");
+      if (boardId && boardId !== sessionsState.selected) selectSessions(boardId);
+      Object.assign(sessionsState, { session:memberId || null, armed:null, replying:null });
+      renderSessions({ force:true });
+      scrollEl.scrollTop = 0;
+      return;
+    }
+    if (hit("data-sx-finished")) {
+      if (sessionsState.openDetails.has("finished")) sessionsState.openDetails.delete("finished"); else sessionsState.openDetails.add("finished");
       renderSessions({ force:true });
       return;
     }
@@ -10692,10 +10803,70 @@
       loadSessions();
       return;
     }
-    if ((el = hit("data-sx-accept-terms"))) {
-      const boardId = el.getAttribute("data-sx-accept-terms");
-      const termsVersion = Number(el.getAttribute("data-sx-terms-version"));
-      if (await sessionsWrite("terms", window.relay.sessionsBoardAction, boardId, "accept-terms", { termsVersion })) {
+    if ((el = hit("data-sx-vote-yes")) || (el = hit("data-sx-disagree-send")) || (el = hit("data-sx-withdraw"))) {
+      const board = sessionsState.board?.board;
+      if (!board) return;
+      const withdraw = el.hasAttribute("data-sx-withdraw");
+      const yes = el.hasAttribute("data-sx-vote-yes");
+      const changeId = el.getAttribute(withdraw ? "data-sx-withdraw" : yes ? "data-sx-vote-yes" : "data-sx-disagree-send");
+      const reason = yes || withdraw ? "" : String(sessionsBodyEl.querySelector(`[data-sx-disagree-reason="${CSS.escape(changeId)}"]`)?.value || "").trim();
+      const done = withdraw
+        ? await sessionsWrite(`change:${changeId}`, window.relay.sessionsBoardAction, board.boardId, "withdraw", { changeId })
+        : await sessionsWrite(`change:${changeId}`, window.relay.sessionsBoardAction, board.boardId, "vote", { changeId, vote:yes ? "yes" : "no", reason });
+      if (done) {
+        sessionsState.disagreeing = null;
+        delete sessionsState.drafts[`disagree:${changeId}`];
+        if (sessionsState.history?.boardId === board.boardId) void loadBoardHistory(board.boardId);
+        await loadSessionBoard();
+        loadSessions();
+      }
+      return;
+    }
+    if ((el = hit("data-sx-disagree"))) {
+      sessionsState.disagreeing = el.getAttribute("data-sx-disagree");
+      renderSessions({ force:true });
+      sessionsBodyEl.querySelector("[data-sx-disagree-reason]")?.focus();
+      return;
+    }
+    if (hit("data-sx-disagree-cancel")) { sessionsState.disagreeing = null; renderSessions({ force:true }); return; }
+    if (hit("data-sx-history")) {
+      const board = sessionsState.board?.board;
+      if (!board) return;
+      if (sessionsState.history?.boardId === board.boardId) { sessionsState.history = null; renderSessions({ force:true }); return; }
+      void loadBoardHistory(board.boardId);
+      return;
+    }
+    if (hit("data-sx-add-source")) {
+      sessionsState.addingSource = "choose";
+      delete sessionsState.errors.source;
+      renderSessions({ force:true });
+      return;
+    }
+    if ((el = hit("data-sx-source-mode"))) {
+      sessionsState.addingSource = el.getAttribute("data-sx-source-mode") === "org" ? "org" : "repo";
+      renderSessions({ force:true });
+      sessionsBodyEl.querySelector("[data-sx-source-input]")?.focus();
+      return;
+    }
+    if (hit("data-sx-source-cancel")) {
+      sessionsState.addingSource = null;
+      delete sessionsState.drafts.source;
+      delete sessionsState.drafts.sourceReason;
+      renderSessions({ force:true });
+      return;
+    }
+    if ((el = hit("data-sx-source-save"))) {
+      const board = sessionsState.board?.board;
+      if (!board) return;
+      const value = String(sessionsBodyEl.querySelector("[data-sx-source-input]")?.value || "").trim();
+      const reason = String(sessionsBodyEl.querySelector("[data-sx-source-reason]")?.value || "").trim();
+      Object.assign(sessionsState.drafts, { source:value, sourceReason:reason });
+      if (!value) { sessionsState.errors.source = "Name the repository or organisation."; renderSessions({ force:true }); return; }
+      const input = el.getAttribute("data-sx-source-save") === "org" ? { org:value, reason } : { repo:value, reason };
+      if (await sessionsWrite("source", window.relay.sessionsBoardAction, board.boardId, "sources", input)) {
+        sessionsState.addingSource = null;
+        delete sessionsState.drafts.source;
+        delete sessionsState.drafts.sourceReason;
         await loadSessionBoard();
         loadSessions();
       }
@@ -10706,14 +10877,16 @@
       const board = sessionsState.board?.board;
       if (!board) return;
       sessionsState.editing = kind;
-      sessionsState.drafts[kind] = String((kind === "mandate" ? board.mandate : board.yourNote) || "");
-      delete sessionsState.errors[kind];
+      for (const each of kind === "both" ? ["mandate", "note"] : [kind]) {
+        sessionsState.drafts[each] = String((each === "mandate" ? board.mandate : board.yourNote) || "");
+        delete sessionsState.errors[each];
+      }
       renderSessions({ force:true });
-      const field = sessionsBodyEl.querySelector(`[data-sx-edit-text="${kind}"]`);
+      const field = sessionsBodyEl.querySelector(`[data-sx-edit-text="${kind === "both" ? "mandate" : kind}"]`);
       if (field) { field.focus({ preventScroll:true }); field.setSelectionRange(field.value.length, field.value.length); }
       return;
     }
-    if (hit("data-sx-edit-cancel")) { sessionsState.editing = null; renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-edit-cancel"))) { sessionsStopEditing(el.getAttribute("data-sx-edit-cancel")); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-edit-save"))) {
       const kind = el.getAttribute("data-sx-edit-save");
       const board = sessionsState.board?.board;
@@ -10725,9 +10898,11 @@
         renderSessions({ force:true });
         return;
       }
-      const input = kind === "mandate" ? { mandate:text } : { note:text };
+      const reason = String(sessionsBodyEl.querySelector(`[data-sx-edit-reason="${kind}"]`)?.value || "").trim();
+      const input = kind === "mandate" ? { mandate:text, reason } : { note:text };
       if (await sessionsWrite(kind, window.relay.sessionsBoardAction, board.boardId, kind, input)) {
-        sessionsState.editing = null;
+        sessionsStopEditing(kind);
+        if (sessionsState.history?.boardId === board.boardId) void loadBoardHistory(board.boardId);
         await loadSessionBoard();
         loadSessions();
       }
@@ -10804,8 +10979,8 @@
       return;
     }
     if (hit("data-sx-about-toggle")) {
-      const open = Boolean(sessionsState.aboutOpen || sessionsState.editing);
-      Object.assign(sessionsState, { aboutOpen:!open, editing:open ? null : sessionsState.editing, editingBoard:open ? false : sessionsState.editingBoard });
+      const open = Boolean(sessionsState.aboutOpen);
+      Object.assign(sessionsState, { aboutOpen:!open, editingBoard:open ? false : sessionsState.editingBoard });
       renderSessions({ force:true });
       return;
     }
@@ -10882,7 +11057,7 @@
   // A form's own buttons keep the focus in its field, so leaving the field
   // never repaints the button out from under the click.
   sessionsViewEl.addEventListener("mousedown", (event) => {
-    if (event.target.closest("[data-sx-invite-send], [data-sx-edit-save], [data-sx-create-save]")) event.preventDefault();
+    if (event.target.closest("[data-sx-invite-send], [data-sx-edit-save], [data-sx-create-save], [data-sx-source-save], [data-sx-disagree-send]")) event.preventDefault();
   });
   // The top row drags and folds the card; its refresh button must do neither.
   sessionsFreshEl?.addEventListener("mousedown", (event) => { if (event.target.closest("button")) event.stopPropagation(); });
@@ -10902,6 +11077,12 @@
     }
     const editKind = field?.getAttribute?.("data-sx-edit-text");
     if (editKind) sessionsState.drafts[editKind] = field.value;
+    const reasonKind = field?.getAttribute?.("data-sx-edit-reason");
+    if (reasonKind) sessionsState.drafts[`${reasonKind}Reason`] = field.value;
+    const disagree = field?.getAttribute?.("data-sx-disagree-reason");
+    if (disagree) sessionsState.drafts[`disagree:${disagree}`] = field.value;
+    if (field?.matches?.("[data-sx-source-input]")) sessionsState.drafts.source = field.value;
+    if (field?.matches?.("[data-sx-source-reason]")) sessionsState.drafts.sourceReason = field.value;
     if (field?.matches?.("[data-sx-create-name], [data-sx-create-mandate], [data-sx-create-org]")) {
       sessionsState.createDraft = {
         ...(sessionsState.createDraft || {}),

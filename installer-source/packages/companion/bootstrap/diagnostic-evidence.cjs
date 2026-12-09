@@ -12,8 +12,11 @@
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const PATTERNS = require("./diagnostic-scrub-patterns.cjs").map(([source, flags, replacement]) => [new RegExp(source, flags), replacement]);
 
+// NULs are dropped too: Postgres cannot store one, so a single NUL made the
+// server refuse every later report from that device (2026-12-08). Dropping them
+// here also cleans events already on disk, which are scrubbed on every read.
 function scrub(value) {
-  let text = String(value ?? "");
+  let text = String(value ?? "").replaceAll("\u0000", "");
   for (const [pattern, replacement] of PATTERNS) text = text.replace(pattern, replacement);
   return text;
 }

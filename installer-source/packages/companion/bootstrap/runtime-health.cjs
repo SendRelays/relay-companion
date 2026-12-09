@@ -29,6 +29,15 @@ function commandOk(result) {
   return Boolean(result && !result.error && result.status === 0);
 }
 
+// Text a child process wrote, readable. When powershell.exe itself fails it
+// writes part of its error in UTF-16, which a UTF-8 read turns into one NUL
+// after each letter ("W\0i\0n\0d\0o\0w\0s"); dropping the NULs restores
+// the words (2026-12-08). The output can mix both encodings, so it is not
+// re-decoded as a whole.
+function processText(value) {
+  return String(value ?? "").replaceAll("\u0000", "");
+}
+
 function defaultRun(command, args, options = {}) {
   return spawnSync(command, args, { encoding: "utf8", timeout: 30_000, windowsHide: true, ...options });
 }
@@ -170,7 +179,7 @@ function exactRuntimeHealth(target, {
     // Say why it was unavailable: a timeout, an exit code and its stderr.
     if (!commandOk(result)) {
       const queryError = result?.error?.code === "ETIMEDOUT" ? "timeout"
-        : scrub([result?.error?.message, Number.isInteger(result?.status) ? `exit ${result.status}` : null, String(result?.stderr || "").trim()].filter(Boolean).join(" | ")).slice(0, 600);
+        : scrub([result?.error?.message, Number.isInteger(result?.status) ? `exit ${result.status}` : null, processText(result?.stderr).trim()].filter(Boolean).join(" | ")).slice(0, 600);
       return { ok: false, known: false, reason: "service-process-query-failed", queryError, packageRoot: target.packageRoot };
     }
     observed = parseRuntimeProcessCommands(result.stdout, platform, userId);
@@ -698,6 +707,7 @@ async function restartInstalledRuntimeServices(target, { platform = process.plat
 }
 
 module.exports = {
+  processText,
   healthFacts,
   healthTally,
   restoreMissingPill,

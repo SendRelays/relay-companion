@@ -32,7 +32,7 @@ export async function collectFleetTelemetryInBackground(context, signal, {
       if (signal.aborted) reject(signal.reason);
       else if (error) {
         // Keep why the query failed: PowerShell's own error text, its exit code.
-        error.stderr = String(errorOutput || "").trim().slice(0, 1500);
+        error.stderr = runtimeHealth.processText(errorOutput).trim().slice(0, 1500);
         error.diagnosticEvidence = { exitCode: Number.isInteger(error.code) ? error.code : null, killed: error.killed === true,
           signal: error.signal || null, timedOut: queryTimedOut, stdoutBytes: Buffer.byteLength(String(output || "")) };
         reject(tagged(error, "process-query", queryTimedOut ? "timeout" : "service-process-query-failed"));

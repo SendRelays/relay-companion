@@ -66,6 +66,41 @@ test("RelayClient reads the overview and board, and names the Relay app on the p
   assert.deepEqual(seen[5].body, { toMemberId: "mem_1", message: "Wait", idempotencyKey: "k1" });
 });
 
+test("a shared board's votes, withdrawals and history go to the change routes, as the Relay app", async () => {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      seen.push({ method: req.method, url: req.url, client: req.headers["x-relay-client"], body: body ? JSON.parse(body) : undefined });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const client = new RelayClient({ url: `http://127.0.0.1:${server.address().port}`, token: "test-token" });
+    await client.sessionBoardAction("brd_1", "vote", { changeId: "chg 1", vote: "no", reason: "Not mobile" });
+    await client.sessionBoardAction("brd_1", "withdraw", { changeId: "chg_2" });
+    await client.sessionBoardAction("brd_1", "changes", {});
+    await client.sessionBoardAction("brd_1", "mandate", { mandate: "Only the server", reason: "Mobile moved" });
+  } finally {
+    server.close();
+    await closeRelayConnections();
+  }
+  assert.deepEqual(seen.map(({ method, url, client, body }) => [method, url, client, body]), [
+    ["POST", "/v1/session-boards/brd_1/changes/chg%201/vote", "relay-app", { vote: "no", reason: "Not mobile" }],
+    ["POST", "/v1/session-boards/brd_1/changes/chg_2/withdraw", "relay-app", {}],
+    ["GET", "/v1/session-boards/brd_1/changes", "relay-app", undefined],
+    ["PUT", "/v1/session-boards/brd_1/mandate", "relay-app", { mandate: "Only the server", reason: "Mobile moved" }],
+  ]);
+  for (const line of [
+    'case "vote": return { changeId: String(input?.changeId || "").slice(0, 100), vote: input?.vote === "no" ? "no" : "yes", ...withReason(input) };',
+    'case "withdraw": return { changeId: String(input?.changeId || "").slice(0, 100) };',
+    'case "changes": return {};',
+  ]) assert.ok(main.includes(line), line);
+});
+
 test("main proxies the six calls behind the sessionBoards row, with the server's error code", () => {
   assert.match(main, /const sessionBoardCall = async \(fn\) => \{\s*if \(currentProductFeatures\(\)\.sessionBoards !== true\)/);
   assert.match(main, /code = error && error\.body && typeof error\.body\.error === "string" \? error\.body\.error : ""/);

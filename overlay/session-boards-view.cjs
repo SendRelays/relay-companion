@@ -371,10 +371,34 @@
    * group per sub-board, then "Other boards". On a board for described work:
    * "Matching its description", then "Everything else".
    */
+  /**
+   * One row per AI session. A session that checked in to two boards (a
+   * repository's and an organisation's or described work's) comes back once
+   * per board; show it once, on the open board when it is one of them, else on
+   * a board inside another board, else on a repository's board.
+   */
+  function distinctSessions(sessions, boards, selected = "") {
+    const byId = new Map(list(boards).map((board) => [board.boardId, board]));
+    const rank = (session) => {
+      const board = byId.get(session.boardId || "");
+      if (selected && session.boardId === selected) return 0;
+      if (board?.parentBoardId) return 1;
+      return board?.kind === "repo" && !String(board.key || "").startsWith("org:") ? 2 : 3;
+    };
+    const kept = new Map();
+    for (const session of list(sessions)) {
+      const key = session.aiSessionId || session.memberId;
+      const held = kept.get(key);
+      if (!held || rank(session) < rank(held)) kept.set(key, session);
+    }
+    const keep = new Set(kept.values());
+    return list(sessions).filter((session) => keep.has(session));
+  }
+
   function workingNow(overview, selected, now = Date.now()) {
     const boards = list(overview?.boards);
-    const asks = list(overview?.now?.needsMe);
-    const working = list(overview?.now?.working).filter((session) => session.state === "working");
+    const asks = distinctSessions(overview?.now?.needsMe, boards, selected || "");
+    const working = distinctSessions(list(overview?.now?.working).filter((session) => session.state === "working"), boards, selected || "");
     const tree = boardTree(boards);
     const parentId = new Map();
     for (const node of tree) for (const child of node.children) parentId.set(child.boardId, node.board.boardId);
@@ -1694,7 +1718,7 @@
     const scope = boardId ? boardFamily(boards, boardId) : null;
     const nameOf = (id, fallback = "") => boards.find((board) => board.boardId === id)?.name ?? fallback;
     const items = [];
-    for (const session of list(overview?.now?.needsMe)) {
+    for (const session of distinctSessions(overview?.now?.needsMe, boards, boardId || "")) {
       if (scope && !scope.has(session.boardId || "")) continue;
       const where = scope ? "" : nameOf(session.boardId, session.boardName || "");
       items.push({ kind: "question", key: `q:${session.memberId}`, boardId: session.boardId || "", title: session.label,
@@ -1725,7 +1749,7 @@
     const boards = list(overview?.boards);
     const scope = boardId ? boardFamily(boards, boardId) : null;
     const groups = new Map();
-    for (const session of list(overview?.now?.working)) {
+    for (const session of distinctSessions(overview?.now?.working, boards, boardId || "")) {
       if (session.state !== "working") continue;
       const id = session.boardId || "";
       if (scope && !scope.has(id)) continue;
@@ -1740,7 +1764,7 @@
   /** What the board menu says beside a board (frame P4): "● 2 · 2 need you", "2 today", "just you" or "quiet". */
   function compactPickerMeta(overview, board) {
     const family = boardFamily(list(overview?.boards), board.boardId);
-    const working = list(overview?.now?.working).filter((session) => session.state === "working" && family.has(session.boardId || "")).length;
+    const working = distinctSessions(overview?.now?.working, overview?.boards, board.boardId).filter((session) => session.state === "working" && family.has(session.boardId || "")).length;
     const asks = compactAsks(overview, board.boardId).filter((item) => item.boardId === board.boardId).length;
     if (working || asks) return { text: [working ? `● ${working}` : "", asks ? `${asks} need${asks === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · "), tone: asks ? "amber" : "green" };
     const today = postsToday(overview, board.boardId);
@@ -1958,6 +1982,6 @@
     proposalHtml, changeDiffHtml, openPostOf, postPanelHtml,
     treeHtml, chipsHtml, workingRailHtml, boardPageHtml, sessionPageHtml, invitationHtml, chooseWhatSyncsHtml, reviewHtml, dialogHtml, mainHtml, agentsHtml,
     freshHtml, messageHtml,
-    compactHtml, compactAsks, compactWorking, compactPickerMeta,
+    compactHtml, compactAsks, compactWorking, compactPickerMeta, distinctSessions,
   };
 });

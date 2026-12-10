@@ -288,3 +288,16 @@ test("observed facts and declared lines stay apart, and the first run is the boa
   assert.match(first, /Follow a whole GitHub organisation/);
   assert.match(first, /Follow work that matches a description/);
 });
+
+test("the small card shows a session on two boards once, on the more specific board", () => {
+  const at = new Date().toISOString();
+  const overview = { boards: [{ boardId: "org", name: "Squench Studios", key: "org:github.com/squenchstudios", kind: "repo" }, { boardId: "repo", name: "dustup", key: "repo:github.com/squenchstudios/dustup", kind: "repo" }],
+    invites: [], now: { needsMe: [], done: [], working: [
+      { memberId: "m1", aiSessionId: "a1", label: "DustUp", state: "working", lastActivityAt: at, boardId: "org" },
+      { memberId: "m2", aiSessionId: "a1", label: "DustUp", state: "working", lastActivityAt: at, boardId: "repo" },
+      { memberId: "m3", label: "Other", state: "working", lastActivityAt: at, boardId: "org" }] } };
+  const { groups, count } = view.compactWorking(overview, null);
+  assert.equal(count, 2);
+  assert.deepEqual(groups.map((group) => `${group.label}:${group.sessions.map((session) => session.memberId).join(",")}`), ["dustup:m2", "Squench Studios:m3"]);
+  assert.equal(view.compactWorking(overview, "org").count, 2, "an open board keeps its own copy");
+});

@@ -306,9 +306,14 @@ the caller stopped the read. Do not retry a send as a remedy for a failed read.
 An attachment with `revises` is a new version of the earlier file with that
 fileId, as the sender said; fetch both when asked what changed. When you send
 back an edited copy of a file in the conversation, set `revises` on it.
-Relay keeps a sent file for a time set by its size: up to 5 MB indefinitely,
-up to 25 MB for 3 months, up to 250 MB for 30 days, up to 1 GB for 7 days,
-and larger files for 1 hour. A file with `expiresAt` is deleted from Relay
+Files have no size limit, so never split a file or send it in parts or
+across several Relays. Instead Relay keeps a sent file for a time set by its
+size: up to 5 MB indefinitely, up to 25 MB for 3 months, up to 250 MB for
+30 days, up to 1 GB for 7 days, and larger files for 1 hour. Companion and
+the helper upload large files given by path themselves. Over HTTP, send a
+small file inline (contentBase64, about 18 MB per request in all); upload
+anything larger first with POST /v1/uploads and pass its uploadId on the
+attachment. A file with `expiresAt` is deleted from Relay
 then; `expiredAt` means it is already gone, and fetching it answers 410
 `attachment_expired`. `downloadedAt`, on a file you received, is when
 you first downloaded it. When the person may need a file that is about to

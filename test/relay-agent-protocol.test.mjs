@@ -130,7 +130,7 @@ test("an installed direct helper reports bounded managed-skill identity and inte
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const skillRoot = path.join(root, "custom", "relay");
   fs.cpSync(fileURLToPath(new URL("../skill/relay", import.meta.url)), skillRoot, { recursive: true });
-  const ownedFiles = ["SKILL.md", "references/what-relay-is.md", "references/setup.md", "references/update-health.md", "references/transport.md", "agents/openai.yaml", "scripts/relay-protocol.mjs", "scripts/relay-local.mjs", "scripts/relay-attachments.mjs"];
+  const ownedFiles = ["SKILL.md", "references/what-relay-is.md", "references/setup.md", "references/update-health.md", "references/transport.md", "agents/openai.yaml", "scripts/relay-protocol.mjs", "scripts/relay-local.mjs", "scripts/relay-attachments.mjs", "scripts/relay-upload.mjs"];
   fs.writeFileSync(path.join(skillRoot, ".relay-managed.json"), JSON.stringify({
     schemaVersion: 1,
     name: "relay",

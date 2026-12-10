@@ -8,6 +8,7 @@ export const REQUIRED_RUNTIME_CAPABILITIES = {
   agentProtocol: {
     "skill/relay/scripts/relay-protocol.mjs": ["prepareOrdinaryRelayAttachments", "localRequest", 'command === "destinations"', 'command === "tools"', 'command === "call"'],
     "skill/relay/scripts/relay-attachments.mjs": ["export async function prepareOrdinaryRelayAttachments"],
+    "skill/relay/scripts/relay-upload.mjs": ["export async function uploadLocalFile"],
     "skill/relay/scripts/relay-local.mjs": ["export function localRequest"],
     "src/agent-local-server.js": ["export async function startAgentLocalServer", "createOutbox", "/local/tools/call", "toolCatalogVersion"],
     "src/agent-tool-surface.js": ["export function createAgentToolSurface", "toolsForAccount", "handleCall"],

@@ -645,6 +645,25 @@ export class RelayClient {
     });
   }
 
+  // Upload a file straight to storage before sending it, so its size is not
+  // bound by a request body (POST /v1/uploads). relay-upload.mjs drives these.
+  startUpload(payload) {
+    return this.#req("POST", "/v1/uploads", payload);
+  }
+
+  signUploadParts(uploadId, partNumbers) {
+    return this.#req("POST", `/v1/uploads/${encodeURIComponent(uploadId)}/parts`, { partNumbers });
+  }
+
+  completeUpload(uploadId, payload = {}) {
+    // Assembling thousands of parts and checking the object can take a while.
+    return this.#req("POST", `/v1/uploads/${encodeURIComponent(uploadId)}/complete`, payload, { timeoutMs: 120_000 });
+  }
+
+  abortUpload(uploadId) {
+    return this.#req("DELETE", `/v1/uploads/${encodeURIComponent(uploadId)}`);
+  }
+
   /** Forward a plaintext relay the account sent or received; the server copies its content. */
   forwardRelay(relayId, payload) {
     return this.#req("POST", `/v1/relays/${encodeURIComponent(relayId)}/forward`, payload);

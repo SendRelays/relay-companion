@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { prepareOrdinaryRelayAttachments } from "./relay-attachments.mjs";
+import { uploadApiOver } from "./relay-upload.mjs";
 import { readLocalDescriptor, localRequest, LOCAL_TOOL_TIMEOUT_MS } from "./relay-local.mjs";
 import { spawnSync } from "node:child_process";
 
@@ -47,6 +48,9 @@ const SAFE_POST = [
   /^\/v1\/invite-link$/,
   /^\/v1\/invites-v2\/link$/,
   /^\/v1\/share-links$/,
+  // Upload a file before sending it; there is no size limit.
+  /^\/v1\/uploads$/,
+  /^\/v1\/uploads\/[A-Za-z0-9_-]+\/(parts|complete)$/,
 ];
 // A person may correct a message they sent, or take back a link they minted
 // or a message they sent, from the same conversation. Both are sender-only on
@@ -57,6 +61,7 @@ const SAFE_PATCH = [
 ];
 const SAFE_DELETE = [
   /^\/v1\/share-links\/[A-Za-z0-9_-]+$/,
+  /^\/v1\/uploads\/[A-Za-z0-9_-]+$/,
   /^\/v1\/messages\/[A-Za-z0-9_-]+$/,
 ];
 
@@ -526,7 +531,7 @@ async function configureFromResponse(input, { expectedApiUrl } = {}) {
 async function prepareSendBody(body) {
   if (!body || typeof body !== "object") throw new Error("Relay send requires a message body.");
   const { files, trustedLocalRoot, ...rest } = body;
-  return { ...rest, attachments: await prepareOrdinaryRelayAttachments({ ...body, trustedLocalRoot: "" }) };
+  return { ...rest, attachments: await prepareOrdinaryRelayAttachments({ ...body, trustedLocalRoot: "" }, { upload: uploadApiOver(request) }) };
 }
 
 function sendBodyHash(body) {
@@ -827,7 +832,7 @@ async function directToolCommand(command, body, config) {
     value = await request("POST", `/v1/relays/${relayId}/forward`, forward);
   } else if (name === "relay_message_edit") {
     const { relayId, longForHumanConfirmed, files, attachments, removeAttachmentIds, ...edit } = args;
-    const added = await prepareOrdinaryRelayAttachments({ files, attachments, idempotencyKey: edit.idempotencyKey, trustedLocalRoot: "" });
+    const added = await prepareOrdinaryRelayAttachments({ files, attachments, idempotencyKey: edit.idempotencyKey, trustedLocalRoot: "" }, { upload: uploadApiOver(request) });
     if (added.length) edit.attachments = added;
     if (Array.isArray(removeAttachmentIds) && removeAttachmentIds.length) edit.removeAttachmentIds = removeAttachmentIds.map(String);
     if (edit.forHuman === undefined && edit.forAgent === undefined && edit.nature === undefined && edit.asks === undefined && !edit.attachments && !edit.removeAttachmentIds) {

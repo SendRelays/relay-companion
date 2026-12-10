@@ -250,12 +250,14 @@ export function validateInstalledPackageShape(packageRoot, { version, distributi
       throw new Error("Thin installer bootstrap contents do not match the reviewed shape");
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, "skill", "manifest.json"), "utf8"));
-    const expectedSkillFiles = ["SKILL.md", "agents/openai.yaml", "references/setup.md", "references/transport.md", "references/update-health.md", "references/what-relay-is.md", "scripts/relay-attachments.mjs", "scripts/relay-local.mjs", "scripts/relay-protocol.mjs"];
+    const earlierSkillFiles = ["SKILL.md", "agents/openai.yaml", "references/setup.md", "references/transport.md", "references/update-health.md", "references/what-relay-is.md", "scripts/relay-attachments.mjs", "scripts/relay-local.mjs", "scripts/relay-protocol.mjs"];
+    // Skill 1.1.93 adds the uploader that removes the attachment size limit (2026-12-10).
+    const uploaderSkillFiles = [...earlierSkillFiles, "scripts/relay-upload.mjs"].sort();
     if (manifest?.schemaVersion !== 1 || manifest?.name !== "relay" || !Array.isArray(manifest.files)) {
       throw new Error("Thin installer skill manifest is invalid");
     }
     const listed = manifest.files.map((entry) => String(entry?.path || "")).sort();
-    if (JSON.stringify(listed) !== JSON.stringify(expectedSkillFiles)) {
+    if (![earlierSkillFiles, uploaderSkillFiles].some((shape) => JSON.stringify(listed) === JSON.stringify(shape))) {
       throw new Error("Thin installer skill contents do not match the reviewed shape");
     }
     for (const entry of manifest.files) {

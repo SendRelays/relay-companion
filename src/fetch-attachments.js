@@ -3,7 +3,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { storeDir } from "./host-paths.js";
 
-const MAX_BYTES = 200 * 1024 * 1024;
+// No size limit: files stream to disk and are hashed as they arrive. A
+// download fails only when it stalls, never because it is long.
+const IDLE_TIMEOUT_MS = 60_000;
 
 function failure(code) { return Object.assign(new Error(code), { code }); }
 
@@ -23,7 +25,6 @@ export async function fetchAttachments(client, fileIds, { root = path.join(store
   const directory = await fs.mkdtemp(path.join(root, "download-"));
   const results = new Array(ids.length);
   let next = 0;
-  let reserved = 0;
   await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
     while (next < ids.length) {
       const index = next++;
@@ -34,8 +35,6 @@ export async function fetchAttachments(client, fileIds, { root = path.join(store
         let metadata = await client.fileDownload(fileId);
         const file = metadata.file;
         if (!file || !Number.isSafeInteger(file.sizeBytes) || file.sizeBytes < 0) throw failure("invalid_file_metadata");
-        if (reserved + file.sizeBytes > MAX_BYTES) throw failure("download_limit_exceeded");
-        reserved += file.sizeBytes;
         const localPath = path.join(directory, safeName(file.filename, index));
         temporary = `${localPath}.partial`;
         let completed = false;
@@ -45,8 +44,19 @@ export async function fetchAttachments(client, fileIds, { root = path.join(store
           if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
             throw failure("invalid_download_url");
           }
-          const response = await fetchImpl(url, { signal: AbortSignal.timeout(60_000), redirect: "error" });
+          const idle = new AbortController();
+          let idleTimer = setTimeout(() => idle.abort(failure("download_stalled")), IDLE_TIMEOUT_MS);
+          const stillMoving = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => idle.abort(failure("download_stalled")), IDLE_TIMEOUT_MS); };
+          let response;
+          try {
+            response = await fetchImpl(url, { signal: idle.signal, redirect: "error" });
+          } catch (error) {
+            clearTimeout(idleTimer);
+            throw error;
+          }
+          stillMoving();
           if (!response.ok) {
+            clearTimeout(idleTimer);
             await response.body?.cancel();
             if (attempt === 0 && (response.status === 403 || response.status >= 500)) {
               metadata = await client.fileDownload(fileId);
@@ -55,18 +65,19 @@ export async function fetchAttachments(client, fileIds, { root = path.join(store
             }
             throw failure(`download_http_${response.status}`);
           }
-          if (!response.body) throw failure("empty_download_response");
+          if (!response.body) { clearTimeout(idleTimer); throw failure("empty_download_response"); }
           const hash = createHash("sha256");
           let bytes = 0;
           const handle = await fs.open(temporary, "wx", 0o600);
           try {
             for await (const chunk of response.body) {
+              stillMoving();
               bytes += chunk.length;
               if (bytes > file.sizeBytes) throw failure("size_mismatch");
               hash.update(chunk);
               await handle.writeFile(chunk);
             }
-          } finally { await handle.close(); }
+          } finally { clearTimeout(idleTimer); await handle.close(); }
           const sha256 = hash.digest("hex");
           if (bytes !== file.sizeBytes) throw failure("size_mismatch");
           if (file.sha256 && sha256 !== file.sha256.toLowerCase()) throw failure("checksum_mismatch");

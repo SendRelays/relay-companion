@@ -72,6 +72,13 @@ export function createAgentDispatcher({ client, outboxFile, listDestinations, de
     // A Relay for someone who is not on Relay, minted once by idempotency key
     // on the server; no local queue, because nothing is delivered by minting.
     if (method === "DELETE" && parts[2] === "share-links" && parts[3]) return client.revokeShareLink(parts[3]);
+    // Uploading a file before sending it (relay-upload.mjs): straight through.
+    if (parts[2] === "uploads") {
+      if (method === "POST" && !parts[3]) return client.startUpload(body);
+      if (method === "POST" && parts[4] === "parts") return client.signUploadParts(parts[3], body?.partNumbers);
+      if (method === "POST" && parts[4] === "complete") return client.completeUpload(parts[3], body || {});
+      if (method === "DELETE" && parts[3]) return client.abortUpload(parts[3]);
+    }
     if (method === "POST") {
       if (url.pathname === "/v1/share-links") {
         if (typeof body?.idempotencyKey !== "string" || body.idempotencyKey.length < 8) throw new Error("A stable idempotency key is required.");

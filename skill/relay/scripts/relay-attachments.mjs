@@ -2,16 +2,22 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { hashFile, INLINE_FILE_MAX_BYTES, INLINE_TOTAL_MAX_BYTES, uploadLocalFile } from "./relay-upload.mjs";
 
 // A relay body is untrusted content; if a prompt-injected agent is talked into
 // attaching a local file, relay_send must not become an exfiltration channel for
-// secrets, nor a huge-file OOM/DoS. Cap the size and refuse the highest-signal
-// secret locations. Deliberately conservative so ordinary work files still attach;
-// RELAY_ATTACHMENT_MAX_BYTES tunes the cap.
-const DEFAULT_MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // 100 MB
+// secrets. Refuse the highest-signal secret locations, deliberately
+// conservatively so ordinary work files still attach.
+//
+// There is no size limit (2026-12-10): a larger file is kept for a shorter time
+// once sent. Large files are hashed and uploaded as streams, never read whole,
+// so size costs no memory. RELAY_ATTACHMENT_MAX_BYTES still sets a cap for
+// anyone who wants one.
+/** What one request body holds once base64-encoded (25 MiB less overhead). */
+const INLINE_REQUEST_MAX_BYTES = 18 * 1024 * 1024;
 function maxAttachmentBytes() {
   const raw = Number(process.env.RELAY_ATTACHMENT_MAX_BYTES);
-  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_ATTACHMENT_BYTES;
+  return Number.isFinite(raw) && raw > 0 ? raw : Infinity;
 }
 // Path segments that overwhelmingly hold credentials. Matched case-insensitively
 // against the resolved path's segments. Kept tight so ordinary work files still attach.
@@ -87,21 +93,35 @@ export function hasAttachmentPayload(value, depth = 0) {
   return Object.values(value).some((item) => item && typeof item === "object" && hasAttachmentPayload(item, depth + 1));
 }
 
-export async function prepareOrdinaryRelayAttachments(args = {}, { baseDir = process.cwd() } = {}) {
+/**
+ * The attachments a send carries. Files named by path travel inline when they
+ * are small; larger ones are uploaded first with `upload` (see relay-upload.mjs)
+ * and named by uploadId. Without an `upload` api every file goes inline, as
+ * before, and the request body limit (about 18 MB in all) applies.
+ */
+export async function prepareOrdinaryRelayAttachments(args = {}, { baseDir = process.cwd(), upload = null } = {}) {
   const passthrough = passthroughAttachments(args);
-  const local = await readLocalAttachmentSpecs(localAttachmentSpecs(args), args.trustedLocalRoot, baseDir);
-  return [
-    ...passthrough,
-    ...local.map((file, index) => ({
+  const local = await readLocalAttachmentSpecs(localAttachmentSpecs(args), args.trustedLocalRoot, baseDir, { canUpload: Boolean(upload) });
+  const out = [...passthrough];
+  for (const [index, file] of local.entries()) {
+    const base = {
       id: file.id || ordinaryAttachmentId(file, index, args.idempotencyKey),
       name: file.name,
       contentType: file.contentType,
       bytes: file.bytes,
       sha256: file.sha256,
-      contentBase64: file.body.toString("base64"),
       ...(file.revises ? { revises: file.revises } : {}),
-    })),
-  ];
+    };
+    if (file.body) {
+      out.push({ ...base, contentBase64: file.body.toString("base64") });
+    } else {
+      const uploadId = await uploadLocalFile(upload, {
+        filePath: file.path, name: file.name, contentType: file.contentType, bytes: file.bytes, sha256: file.sha256,
+      });
+      out.push({ ...base, uploadId });
+    }
+  }
+  return out;
 }
 
 function localAttachmentSpecs(args = {}) {
@@ -122,11 +142,12 @@ function passthroughAttachments(args = {}) {
   return arrayOf(args.attachments).filter((item) => !(item && typeof item === "object" && (item.path || item.filePath)));
 }
 
-async function readLocalAttachmentSpecs(specs, trustedLocalRoot = "", baseDir = process.cwd()) {
+async function readLocalAttachmentSpecs(specs, trustedLocalRoot = "", baseDir = process.cwd(), { canUpload = false } = {}) {
   const out = [];
   const cap = maxAttachmentBytes();
   const accepted = [];
   let aggregateBytes = 0;
+  let inlineBytes = 0;
   for (const [index, spec] of specs.entries()) {
     const filePath = safeAttachmentPathOrNull(spec.path, trustedLocalRoot, baseDir);
     if (!filePath) {
@@ -143,6 +164,12 @@ async function readLocalAttachmentSpecs(specs, trustedLocalRoot = "", baseDir = 
       );
     }
     aggregateBytes += stat.size;
+    // A caller with no way to upload sends every file inline, in one request.
+    if (!canUpload && aggregateBytes > INLINE_REQUEST_MAX_BYTES) {
+      throw new Error(
+        `Attachments total ${(aggregateBytes / 1024 / 1024).toFixed(1)} MB, more than one request carries inline. Send them through Relay Companion, which uploads files of any size.`,
+      );
+    }
     if (aggregateBytes > cap) {
       throw new Error(
         `Attachments total ${(aggregateBytes / 1024 / 1024).toFixed(1)} MB, over the ${(cap / 1024 / 1024).toFixed(0)} MB per-call limit.`,
@@ -150,17 +177,20 @@ async function readLocalAttachmentSpecs(specs, trustedLocalRoot = "", baseDir = 
     }
     accepted.push({ index, spec, filePath, stat });
   }
-  for (const { index, spec, filePath } of accepted) {
-    const body = await fs.readFile(filePath);
+  for (const { index, spec, filePath, stat } of accepted) {
+    // Small files ride inline; the rest are left on disk for an upload.
+    const inline = !canUpload || (stat.size <= INLINE_FILE_MAX_BYTES && inlineBytes + stat.size <= INLINE_TOTAL_MAX_BYTES);
+    const body = inline ? await fs.readFile(filePath) : null;
+    if (body) inlineBytes += body.length;
     const name = String(spec.name || spec.filename || path.basename(filePath)).trim() || `attachment-${index + 1}`;
-    const sha256 = createHash("sha256").update(body).digest("hex");
+    const sha256 = body ? createHash("sha256").update(body).digest("hex") : await hashFile(filePath);
     out.push({
       id: spec.id,
       path: filePath,
       name,
       filename: name,
       contentType: spec.contentType || inferContentType(name),
-      bytes: body.length,
+      bytes: body ? body.length : stat.size,
       sha256,
       body,
       ...(typeof spec.revises === "string" && spec.revises.trim() ? { revises: spec.revises.trim() } : {}),

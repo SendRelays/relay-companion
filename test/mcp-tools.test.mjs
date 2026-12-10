@@ -1935,24 +1935,54 @@ test("a mint runs the 120-word review before it reads a single file", async () =
   assert.equal(minted, 1);
 });
 
-test("attachments over the inline budget are refused with the remedy, before the network", async () => {
+test("a share link of any size uploads its large files first and names them by uploadId", async () => {
+  const http = await import("node:http");
   const nineteenMb = 19 * 1024 * 1024;
-  const file = path.join(os.tmpdir(), `relay-share-budget-${process.pid}.bin`);
-  await fs.writeFile(file, Buffer.alloc(nineteenMb));
-  let called = false;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "relay-share-upload-"));
+  const big = path.join(dir, "recording.bin");
+  const small = path.join(dir, "notes.txt");
+  await fs.writeFile(big, Buffer.alloc(nineteenMb, 3));
+  await fs.writeFile(small, "the notes\n");
+  let stored = 0;
+  const server = http.createServer((req, res) => {
+    req.on("data", (chunk) => { stored += chunk.length; });
+    req.on("end", () => { res.writeHead(200, { etag: '"e1"' }); res.end(); });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const calls = { start: [], complete: [], mint: null };
+  const fakeClient = {
+    async startUpload(body) {
+      calls.start.push(body);
+      return {
+        uploadId: "upl_share_1",
+        strategy: "single",
+        single: { url: `http://127.0.0.1:${server.address().port}/put`, method: "PUT", headers: {}, expiresAt: new Date(Date.now() + 600_000).toISOString() },
+        keptFor: "for 30 days",
+      };
+    },
+    async completeUpload(uploadId, body) { calls.complete.push({ uploadId, body }); return { uploadId }; },
+    async abortUpload() { assert.fail("a successful upload is not aborted"); },
+    async mintShareLink(body) { calls.mint = body; return { relayId: "relay_share_upload_1", url: "https://sendrelays.com/r/abc" }; },
+  };
   try {
-    await assert.rejects(
-      handleCall({ async mintShareLink() { called = true; return {}; } }, "relay_share_link", {
-        files: [file],
-        forHuman: "The recording is attached.",
-        idempotencyKey: "idem_share_budget_1",
-      }),
-      /Attachments total 19\.0 MB\. A share link carries its files inline/,
-    );
+    await handleCall(fakeClient, "relay_share_link", {
+      files: [big, small],
+      forHuman: "The recording is attached.",
+      idempotencyKey: "idem_share_upload_1",
+    });
   } finally {
-    await fs.rm(file, { force: true });
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
   }
-  assert.equal(called, false);
+  assert.equal(calls.start.length, 1, "only the large file is uploaded");
+  assert.equal(calls.start[0].bytes, nineteenMb);
+  assert.equal(stored, nineteenMb, "every byte went to storage, not into the mint request");
+  assert.deepEqual(calls.complete, [{ uploadId: "upl_share_1", body: {} }]);
+  const [uploaded, inline] = calls.mint.attachments;
+  assert.equal(uploaded.uploadId, "upl_share_1");
+  assert.equal("contentBase64" in uploaded, false);
+  assert.equal(uploaded.bytes, nineteenMb);
+  assert.equal(Buffer.from(inline.contentBase64, "base64").toString(), "the notes\n");
 });
 
 test("a managed account is told the one path it has, on both actions", async () => {

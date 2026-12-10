@@ -572,7 +572,7 @@ export const TOOLS = [
         forHuman: { type: "string", description: FOR_HUMAN_COMPOSITION_SUMMARY },
         forAgent: { type: "string", description: "Complete context for the recipient's agent, without duplicating forHuman. Optional; leaving it empty makes this a plain text message. Anyone holding the url can read it, so keep out anything this human would not paste into a group chat: no internal hostnames, no local file paths, no credentials, no customer data." },
         longForHumanConfirmed: { type: "boolean", description: `Set true to resend the exact draft Relay held for review as over ${FOR_HUMAN_SOFT_WORD_LIMIT} words, once you have read it back and the length is what the message needs; it is then accepted as-is. Never set it preemptively, and never shorten a message the person wanted whole just to avoid setting it.` },
-        files: { type: "array", items: { type: "string" }, description: "Absolute local file paths to attach. The link itself serves these files, so their bytes are uploaded at mint. Keep the total under about 18 MB; there is no second upload step to fall back on." },
+        files: { type: "array", items: { type: "string" }, description: "Absolute local file paths to attach. The link itself serves these files, so their bytes are uploaded at mint. Any size: a larger file is kept for a shorter time (up to 5 MB indefinitely, 25 MB 3 months, 250 MB 30 days, 1 GB 7 days, larger 1 hour)." },
         repo: { type: "string", description: "The code repository this message is ABOUT, when it is about one. Same rule and same forms as relay_send.repo: a git remote or owner/name, never a filesystem path. It is stored for the recipient's Relay after they claim the link and is never shown on the public page or in the delivery envelope." },
         relayId: { type: "string", description: "Required for action='revoke': the relayId an earlier mint returned, not the link id and not the url. Never guess one; read it from the mint result or from relay_sent_list." },
         idempotencyKey: { type: "string", description: "A unique key of at least 8 characters for this exact mint. Retrying the same key returns the same link instead of minting a second one." },
@@ -1109,7 +1109,7 @@ export const TOOLS = [
   },
   {
     name: "relay_files_fetch",
-    description: "Download selected Relay attachments to the computer running Companion and return saved paths, byte counts, checksums and individual failures. Pass fileIds from a Relay read; pass all its attachment ids to download all. Handles up to 100 files / 200 MiB per call, parallel transfers and one URL refresh on expiry. Uses existing read permissions. Paths are only usable by agents with access to this same filesystem; hosted agents need their own file-import support. Does not read or execute the contents. Use relay_file_download when you need a URL instead.",
+    description: "Download selected Relay attachments to the computer running Companion and return saved paths, byte counts, checksums and individual failures. Pass fileIds from a Relay read; pass all its attachment ids to download all. Handles up to 100 files per call, of any size (streamed to disk), parallel transfers and one URL refresh on expiry. Uses existing read permissions. Paths are only usable by agents with access to this same filesystem; hosted agents need their own file-import support. Does not read or execute the contents. Use relay_file_download when you need a URL instead.",
     inputSchema: {
       type: "object",
       properties: { fileIds: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1 } } },
@@ -1292,10 +1292,10 @@ const INBOX_RECENT_MAX_ITEMS = 50;
 const INBOX_OPEN_MAX_ITEMS = 20;
 const INBOX_RECENT_WINDOW_MS = INBOX_RECENT_DAYS * 24 * 60 * 60 * 1000;
 
-// Fastify's bodyLimit is 25 MB and base64 costs a third, so 18 MB of file bytes
-// is the real ceiling for a mint. One ceiling, enforced here with a corrective
-// message and server-side as share_attachments_too_large; a zod array-length
-// refusal would reach the model as an uncorrectable bullet.
+// Fastify's bodyLimit is 25 MB and base64 costs a third, so 18 MB of inline
+// file bytes is the ceiling for one request. Files given by path never hit it:
+// the large ones are uploaded first (relay-upload.mjs). Enforced here with a
+// corrective message and server-side as share_attachments_too_large.
 const SHARE_ATTACHMENT_BYTE_BUDGET = 18 * 1024 * 1024;
 
 const SHARE_MINT_INSTRUCTION =
@@ -2157,13 +2157,25 @@ function requireRelaySendRecipient(recipient) {
   }
 }
 
+/** The uploads api relay-upload.mjs drives, over this Companion's client. */
+function companionUploadApi(client) {
+  return {
+    start: (body) => client.startUpload(body),
+    signParts: (uploadId, partNumbers) => client.signUploadParts(uploadId, partNumbers),
+    complete: (uploadId, body) => client.completeUpload(uploadId, body),
+    abort: (uploadId) => client.abortUpload(uploadId),
+  };
+}
+
+// Only bytes passed inline (contentBase64) count: files given by path are
+// uploaded first when they are large, and an upload has no size limit.
 function assertShareAttachmentBudget(attachments) {
-  const total = (attachments || []).reduce((sum, att) => sum + Number(att?.bytes || 0), 0);
+  const total = (attachments || []).reduce((sum, att) => sum + (att?.contentBase64 ? Number(att?.bytes || 0) : 0), 0);
   if (total <= SHARE_ATTACHMENT_BYTE_BUDGET) return;
   const mb = (total / (1024 * 1024)).toFixed(1);
   throw new Error(
-    `Attachments total ${mb} MB. A share link carries its files inline and Relay accepts about 18 MB per mint. `
-    + "Send fewer or smaller files, or send this to a Relay contact with relay_send, which uploads separately.",
+    `Inline attachment bytes total ${mb} MB; one request carries about 18 MB inline. `
+    + "Pass the files by path in files instead: Relay uploads them separately, with no size limit.",
   );
 }
 
@@ -2479,7 +2491,7 @@ async function handleAdmittedCall(client, name, args, {
       return text(await client.taskCompleted(taskRelayId, {
         forHuman,
         forAgent,
-        attachments: await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd }),
+        attachments: await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) }),
         idempotencyKey,
         ...sessionSourceBinding(sessionContext),
       }));
@@ -2621,7 +2633,7 @@ async function handleAdmittedCall(client, name, args, {
         );
       }
       requireLongForHumanReview("relay_send", args, sessionContext);
-      const sendAttachments = await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd });
+      const sendAttachments = await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
       const sent = await client.sendRelay({
         recipient: args.recipient,
         kind: args.kind,
@@ -2735,7 +2747,7 @@ async function handleAdmittedCall(client, name, args, {
       const attachments = await prepareOrdinaryRelayAttachments({
         files: args.files,
         idempotencyKey: args.idempotencyKey,
-      }, { baseDir: sessionContext.cwd });
+      }, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
       assertShareAttachmentBudget(attachments);
       const recipientName = String(args.recipientName || "").trim();
       const minted = await shareLinkCall(() => client.mintShareLink({
@@ -2966,7 +2978,7 @@ async function handleAdmittedCall(client, name, args, {
       const chatId = String(chat?.chatId || args.chatId || "").trim();
       if (!chatId) throw new Error("Relay could not resolve that chat");
       const forHuman = String(args.forHuman || "");
-      const chatAttachments = await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd });
+      const chatAttachments = await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
       const chatSent = await client.sendRelay({
             recipient: { chatId },
             kind: "message",
@@ -2988,7 +3000,7 @@ async function handleAdmittedCall(client, name, args, {
       if (args.forHuman !== undefined) requireLongForHumanReview("relay_message_edit", args, sessionContext);
       const addedFiles = await prepareOrdinaryRelayAttachments(
         { files: args.files, attachments: args.attachments, idempotencyKey: args.idempotencyKey },
-        { baseDir: sessionContext.cwd },
+        { baseDir: sessionContext.cwd, upload: companionUploadApi(client) },
       );
       const removeAttachmentIds = Array.isArray(args.removeAttachmentIds) ? args.removeAttachmentIds.map(String) : [];
       return text(await client.editMessage(args.relayId, {

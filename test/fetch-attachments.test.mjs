@@ -59,7 +59,7 @@ test("expired URLs are refreshed once; other files survive a checksum or size fa
   assert.equal((await fs.readdir(result.directory)).length, 1, "no partial or corrupt files retained");
 });
 
-test("access failures, oversize files and absent checksums are reported honestly", async t => {
+test("access failures, large files and absent checksums are reported honestly", async t => {
   const root = await directory(t);
   const result = await fetchAttachments({ fileDownload: async id => {
     if (id === "forbidden") throw new Error("secret URL should not escape");
@@ -69,7 +69,8 @@ test("access failures, oversize files and absent checksums are reported honestly
     return data;
   } }, ["forbidden", "huge", "legacy"], { root, fetchImpl: async () => new Response(body) });
   assert.equal(result.failed, 2);
-  assert.equal(result.files[1].code, "download_limit_exceeded");
+  // No size limit: a large file is fetched, and this fake body is short of it.
+  assert.equal(result.files[1].code, "size_mismatch");
   assert.equal(result.files[2].verification, "size_only_no_source_checksum");
   assert.doesNotMatch(JSON.stringify(result), /secret URL/);
 });

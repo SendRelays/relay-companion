@@ -240,6 +240,7 @@ const ALREADY_REPORTED_ELSEWHERE = [
   "proven.json", "cooldown.json", // release-health (read beside the failure files)
   "application-owner.json", // x-relay-application-telemetry
   "action.json", // copied into application-update.json (application-update.cjs), reported there
+  "last-run.json", // the diagnostics reporter's previous outcome: snapshot reporterPreviousStatus/Since
 ];
 // Records that can hold a failure but are not reported yet. Keep this empty:
 // add a source to fleet-problems.js instead.

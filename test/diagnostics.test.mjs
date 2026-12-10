@@ -116,10 +116,39 @@ test("server refusal invalidates only the same authorization and never deletes h
   assert.equal(result.status, "authorization-expired"); assert.equal(fs.existsSync(reporter.files(f.homeDir).auth), false);
   assert.equal(d.events(f.homeDir, d.configIdentity(f.homeDir).scope).length, 1);
 });
-test("explicit Quit prevents independent diagnostic network activity", async t => {
+// Sven, 2026-12-04: a Quit stopped every report, so the server saw only
+// silence from a Mac that was in fact running. Reporting continues while quit
+// and says who stopped Relay and when (Shane, 2026-12-10).
+test("a Quit does not stop reporting; the report says who stopped Relay and when", async t => {
   const f = fixture(t); auth(f.homeDir);
-  f.write(".relay/recovery/intent.json", { stopped: true });
-  assert.equal((await reporter.report({ ...f, fetchImpl: () => assert.fail("Quit must be respected") })).status, "intentionally-stopped");
+  const quitAt = Date.now() - 60000;
+  f.write(".relay/recovery/intent.json", { schema: 1, stopped: true, at: quitAt, by: "quit-relay" });
+  let sent;
+  const result = await reporter.report({ ...f, fetchImpl: async (_url, options) => { sent = JSON.parse(options.body); return new Response("{}"); } });
+  assert.equal(result.status, "uploaded");
+  assert.equal(sent.snapshot.pausedBy, "quit-relay");
+  assert.equal(sent.snapshot.pausedAt, new Date(quitAt).toISOString());
+  fs.unlinkSync(path.join(f.homeDir, ".relay/recovery/intent.json"));
+  assert.equal(d.snapshot(f).pausedBy, null);
+  assert.equal(d.snapshot(f).pausedAt, null);
+});
+test("the next report carries what the reporter's earlier runs found, and since when", async t => {
+  const f = fixture(t);
+  let clock = Date.parse("2026-12-04T15:30:00Z");
+  const now = () => clock;
+  const noNetwork = async () => assert.fail("no authorization, no network");
+  assert.equal((await reporter.report({ ...f, now, fetchImpl: noNetwork })).status, "unauthorized");
+  clock += 3600000;
+  assert.equal((await reporter.report({ ...f, now, fetchImpl: noNetwork })).status, "unauthorized");
+  auth(f.homeDir);
+  clock = Date.now();
+  let sent;
+  await reporter.report({ ...f, fetchImpl: async (_url, options) => { sent = JSON.parse(options.body); return new Response("{}"); } });
+  assert.equal(sent.snapshot.reporterPreviousStatus, "unauthorized");
+  assert.equal(sent.snapshot.reporterPreviousSince, "2026-12-04T15:30:00.000Z", "since the first run of the streak");
+  // A cooldown is a routine wait, not an outcome: it does not replace "uploaded".
+  assert.equal((await reporter.report({ ...f, fetchImpl: noNetwork })).status, "cooldown");
+  assert.equal(d.snapshot(f).reporterPreviousStatus, "uploaded");
 });
 test("authorization provisioning cannot bind a response after an account switch", async t => {
   const f = fixture(t); let respond;

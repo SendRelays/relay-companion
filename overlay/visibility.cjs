@@ -153,34 +153,6 @@ function sentRefreshDelayMs({ testMode = false, engaged = false, showActive = fa
   return engaged || showActive ? 5000 : 30000;
 }
 
-// The tray's "Quit Relay": one detached shell that stops BOTH background
-// services. Order matters — the daemon first, the pill's own service LAST,
-// because the second bootout kills the process that spawned the shell.
-// launchctl bootout (not kickstart/stop) is the verb that beats KeepAlive;
-// the jobs return at next login (RunAtLoad) or via `relay pill`.
-function quitRelayCommand({ platform = process.platform, uid = 501 } = {}) {
-  if (platform === "win32") {
-    return [
-      "cmd",
-      ["/c", 'schtasks /End /TN "Relay Companion Daemon" & schtasks /End /TN "Relay Companion Pill"'],
-    ];
-  }
-  if (platform === "linux") {
-    return [
-      "/bin/sh",
-      ["-c", "systemctl --user stop work.relay.companion.service work.relay.companion.pill.service"],
-    ];
-  }
-  return [
-    "/bin/sh",
-    [
-      "-c",
-      `/bin/launchctl bootout gui/${uid}/work.relay.companion 2>/dev/null; ` +
-        `/bin/launchctl bootout gui/${uid}/work.relay.companion.pill 2>/dev/null`,
-    ],
-  ];
-}
-
 // The overlay-prefs.json keys this version writes. main.cjs rebuilds the file
 // from them on every write, so a key of this version's that is missing from
 // its writer is erased within seconds: any new durable pref must be listed
@@ -204,7 +176,6 @@ function overlayPrefsNotOwned(source) {
 }
 
 module.exports = {
-  quitRelayCommand,
   hostPollDelayMs,
   sentRefreshDelayMs,
   overlayWanted,

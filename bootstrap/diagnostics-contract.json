@@ -29,7 +29,8 @@
     "report",
     "connection",
     "event-loop",
-    "dns"
+    "dns",
+    "quit"
   ],
   "outcomes": [
     "started",

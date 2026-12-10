@@ -712,6 +712,15 @@ export function createAutoUpdater({
   useFailureBackoff = true,
   log = () => {},
   explicitRepair = false,
+  // Quit Relay: nothing starts again until Relay is opened on purpose or the
+  // computer restarts (Shane, 2026-12-10). An update restarts the background
+  // service and the pill, so the automatic one waits. Sven, 2026-12-08: an
+  // update brought both back days after he quit, while Relay still believed
+  // it was quit, which kept recovery and diagnostics off. Injected in tests.
+  quitByPerson = () => {
+    try { return createRequire(import.meta.url)("../bootstrap/recovery-intent.cjs").stopped(); }
+    catch { return false; }
+  },
   releasePolicy = recoveryPolicy({ now }),
   slept = () => sleepClock.sleptMs(),
 } = {}) {
@@ -1166,6 +1175,10 @@ export function createAutoUpdater({
     // verified restart path: launchd, Scheduled Tasks, or a Linux systemd user
     // unit. Anything else remains fail-closed.
     if (!["darwin", "win32", "linux"].includes(platform)) return { status: "unsupported-platform" };
+    // An update the person asked for (`relay update`, the pill's Update now)
+    // has already lifted the quit in runUpdateOnce; nothing else may restart
+    // a Relay the person quit.
+    if (!explicitRepair && quitByPerson()) return { status: "intentionally-stopped" };
     const t = now();
     const discovery = await checkForRelease(t);
     let canonical = null;
@@ -1548,6 +1561,11 @@ export async function runUpdateOnce({
   // `relay update` is user intent — never make the human wait out fleet politeness.
   // useFailureBackoff false: likewise never make them wait out a backoff they are
   // very likely retrying precisely because they just repaired the cause.
+  // Asking for an update is asking for Relay to run: it restarts the
+  // background service and the pill. So it lifts a Quit, the way opening Relay
+  // does, instead of leaving Relay running while it still reads as quit (Sven,
+  // 2026-12-08). An installer's setup that holds the pause keeps it.
+  try { createRequire(import.meta.url)("../bootstrap/recovery-intent.cjs").resumeUnlessHeld(undefined, { by: "relay-update" }); } catch {}
   const updater = createAutoUpdater({
     env: { ...process.env, RELAY_ALLOW_SANDBOX_AUTHORIZATION: "1" },
     checkIntervalMs: 0,
@@ -1558,6 +1576,9 @@ export async function runUpdateOnce({
   });
   const result = await updater.tick();
   switch (result.status) {
+    case "intentionally-stopped":
+      log("Relay was quit; open Relay to update it.");
+      break;
     case "updating":
       log(`updating ${result.current} -> ${result.latest}; the pill and daemon will restart shortly.`);
       break;

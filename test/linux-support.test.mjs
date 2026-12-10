@@ -42,7 +42,7 @@ const {
   linuxTerminalInvocation,
   terminalCandidates,
 } = require("../overlay/linux-terminal.cjs");
-const { quitRelayCommand } = require("../overlay/visibility.cjs");
+const { stopServiceCommand } = require("../overlay/quit-relay.cjs");
 
 test("Linux release identity covers x64 and arm64 and rejects unsupported architectures", () => {
   assert.equal(releasePlatform("linux", "x64"), "linux-x64");
@@ -469,7 +469,7 @@ test("Linux opens forged Claude and Codex sessions through an available terminal
   assert.deepEqual(calls[0].args, ["-e", "codex", "resume", "thread-7"]);
   assert.equal(calls[0].options.cwd, "/work/project");
   assert.deepEqual(calls[0].options.env, {});
-  assert.match(quitRelayCommand({ platform: "linux" })[1][1], /systemctl --user stop/);
+  assert.deepEqual(stopServiceCommand({ platform: "linux", which: "pill" })[1].slice(0, 2), ["--user", "stop"]);
 
   const child = new EventEmitter();
   child.unref = () => {};

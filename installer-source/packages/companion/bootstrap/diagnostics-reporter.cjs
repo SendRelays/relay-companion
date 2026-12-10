@@ -11,7 +11,22 @@ const { logExtract } = require("./diagnostic-evidence.cjs");
 const FAILURE_LOGS_MIN_INTERVAL_MS = 60 * 60000;
 const ORIGINS = ["https://api.sendrelays.com", "https://dev-api.sendrelays.com", "https://staging-api.sendrelays.com"];
 function origin(value) { try { const u = new URL(value); return ORIGINS.includes(u.origin) && !u.username && !u.password && u.pathname === "/" && !u.search && !u.hash ? u.origin : null; } catch { return null; } }
-const files = homeDir => ({ root: path.join(homeDir, ".relay", "diagnostics"), auth: path.join(homeDir, ".relay", "diagnostics", "authorization.json") });
+const files = homeDir => ({ root: path.join(homeDir, ".relay", "diagnostics"), auth: path.join(homeDir, ".relay", "diagnostics", "authorization.json"),
+  lastRun: path.join(homeDir, ".relay", "diagnostics", "last-run.json") });
+// What the reporter's runs found, kept for the next report. Until 2026-12 only
+// a run that got as far as uploading left a record, so a device whose reports
+// stopped (Sven's Mac, 2026-12-04) showed the server only silence. Routine
+// waits (cooldown, another upload running) are not outcomes and are not kept.
+const ROUTINE = new Set(["cooldown", "busy"]);
+function rememberRun(homeDir, status, now) {
+  if (ROUTINE.has(status)) return;
+  try {
+    const { root, lastRun } = files(homeDir), at = new Date(now()).toISOString();
+    const previous = d.read(lastRun);
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    atomicFile(lastRun, JSON.stringify({ status, at, since: previous?.status === status && typeof previous.since === "string" ? previous.since : at }));
+  } catch {}
+}
 const validExpiry = (value, now) => typeof value === "string" && Number.isFinite(Date.parse(value)) && Date.parse(value) > now && Date.parse(value) <= now + 31 * 86400000;
 function saveAuthorization(value, identity, { homeDir = os.homedir(), now = Date.now } = {}) {
   try {
@@ -23,11 +38,18 @@ function saveAuthorization(value, identity, { homeDir = os.homedir(), now = Date
     return true;
   } catch { return false; }
 }
-async function report({ homeDir = os.homedir(), now = Date.now, fetchImpl = fetch, immediate = false } = {}) {
+async function report(options = {}) {
+  const result = await reportOnce(options);
+  rememberRun(options.homeDir || os.homedir(), result.status, options.now || Date.now);
+  return result;
+}
+async function reportOnce({ homeDir = os.homedir(), now = Date.now, fetchImpl = fetch, immediate = false } = {}) {
   const { root, auth } = files(homeDir), lock = path.join(root, "upload.lock");
   let lease, stateFile, state;
   try {
-    if (require("./recovery-intent.cjs").stopped(homeDir)) return { status: "intentionally-stopped" };
+    // A Quit does not stop reporting: this only uploads, and "quit since 4
+    // December" is what the server needs to tell a quit computer from a broken
+    // one. The snapshot says who stopped Relay and when (diagnostics.cjs).
     // The person turned diagnostics off (Settings › Send diagnostics; src/relay-settings.cjs).
     if (d.read(path.join(homeDir, ".relay", "settings.json"))?.diagnosticsOff === true) return { status: "turned-off" };
     const identity = d.configIdentity(homeDir), authorization = d.read(auth);

@@ -107,11 +107,11 @@ test("opening Relay on purpose ends the pause; a pill started at login or by rec
 });
 
 test("Quit Relay puts the pill away like ✕, so a restart brings it back hidden", () => {
-  const quit = between(main, "function quitRelayCompletely() {", "app.quit();");
-  assert.match(quit, /console\.error\(`\[overlay\] \$\{new Date\(\)\.toISOString\(\)\} Quit Relay:/);
+  const quit = between(main, "async function quitRelayCompletely() {", "\n}\n");
+  assert.match(main, /function quitLog\(message\) \{\n  console\.error\(`\[overlay\] \$\{new Date\(\)\.toISOString\(\)\} Quit Relay:/);
   assert.match(quit, /setDismissed\(true\);/);
-  assert.ok(quit.indexOf("setDismissed(true)") < quit.indexOf("quitRelayCommand("), "persisted before the pill is stopped");
-  assert.ok(quit.indexOf("Quit Relay:") < quit.indexOf('setStopped(true, undefined, { by: "quit-relay" })'));
+  assert.ok(quit.indexOf("setDismissed(true)") < quit.indexOf("stopBackgroundService("), "persisted before the pill is stopped");
+  assert.ok(quit.indexOf("quitLog(") < quit.indexOf('setStopped(true, undefined, { by: "quit-relay" })'));
   // A deliberate open revokes the dismissal, on a running pill or a fresh one.
   assert.match(between(main, "function showFromTray(", "\n}\n"), /setDismissed\(false\);/);
   assert.match(main, /if \(pendingReopenNonce\) requestExternalReopen\(pendingReopenNonce\);/);
@@ -129,4 +129,23 @@ test("a transaction lock gates the pill's repair only while its owner lives", ()
   const gate = between(main, "function updateTransactionOpen() {", "\n}\n");
   assert.match(gate, /pillLiveness\.transactionLockOpen\(\{ exists: true, owner, lockAgeMs: Date\.now\(\) - stat\.mtimeMs, ownerAlive \}\)/);
   assert.match(gate, /recovery-launcher\.cjs"\)\.processAlive\(owner\?\.pid\)/, "kill(pid, 0), cheap enough for a 5 s tick");
+});
+
+// Sven, 2026-12-04 (macOS): Quit closed the pill at once and left both
+// bootouts to a detached shell; launchd started the pill again 12 s later and
+// Relay ran for days while it read as quit. The pill now hides, stays alive
+// until the background service is confirmed gone, and only then stops its own
+// service; every way out exits 0, which KeepAlive {SuccessfulExit=false} and
+// systemd's Restart=on-failure never restart.
+test("Quit hides the pill, stops the background service first, then its own service, and exits 0", () => {
+  const quit = between(main, "async function quitRelayCompletely() {", "\n}\n");
+  const at = (text) => { const i = quit.indexOf(text); assert.notEqual(i, -1, `missing: ${text}`); return i; };
+  assert.ok(at('setStopped(true, undefined, { by: "quit-relay" })') < at("window.hide()"), "recovery and updates stand down first");
+  assert.ok(at("window.hide()") < at("await quit.stopBackgroundService("), "gone from the screen at once");
+  assert.ok(at("await quit.stopBackgroundService(") < at('which: "pill"'), "the background service is confirmed gone before the pill stops itself");
+  assert.doesNotMatch(quit, /app\.quit\(\)/, "the pill no longer closes itself before the work is done");
+  assert.match(quit, /process\.on\("SIGTERM", \(\) => app\.exit\(0\)\)/, "being stopped by its own service is a clean exit");
+  assert.match(quit, /app\.exit\(0\);/, "and so is leaving after the grace period");
+  assert.match(quit, /stage: "quit", outcome: "failed"/, "a Quit that could not stop the service is reported");
+  assert.match(quit, /if \(quittingRelay\) return;/, "a second click does not start a second Quit");
 });

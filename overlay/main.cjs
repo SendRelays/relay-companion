@@ -175,7 +175,6 @@ const {
   recoverInterruptedAttentionPrefs,
   restoredDismissSnooze,
   overlayPrefsNotOwned,
-  quitRelayCommand,
   hostPollDelayMs,
   sentRefreshDelayMs,
 } = require("./visibility.cjs");
@@ -9199,31 +9198,85 @@ function syncTray() {
   } catch {}
 }
 
-// "Quit Relay" from the tray: stop the daemon and the pill's own service via a
-// DETACHED shell (the second bootout kills this process, so the shell must
-// outlive us), then quit the app immediately for instant visual feedback.
-function quitRelayCompletely() {
+// "Quit Relay" from the tray: the background service and the pill stay off
+// until Relay is opened on purpose or the computer restarts (overlay/quit-relay.cjs
+// says why the pill no longer closes before the work is done). The person sees
+// Relay disappear at once; the pill stays alive, hidden, until the background
+// service is confirmed gone, then stops its own service, and every way out of
+// this process exits 0 so neither launchd nor systemd starts it again.
+let quittingRelay = false;
+const QUIT_OWN_SERVICE_GRACE_MS = 10_000;
+function quitLog(message) {
+  console.error(`[overlay] ${new Date().toISOString()} Quit Relay: ${message}`);
+}
+function runForQuit(cmd, args) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 30_000, windowsHide: true }, (error, stdout, stderr) => {
+      const status = error ? (typeof error.code === "number" ? error.code : null) : 0;
+      resolve({ status, stdout: String(stdout || ""), stderr: String(stderr || ""), ...(error && status === null ? { error } : {}) });
+    });
+  });
+}
+async function quitRelayCompletely() {
+  if (quittingRelay) return;
+  quittingRelay = true;
   viewTelemetry.stop("quit");
-  // The only trace a Quit leaves: the daemon has no SIGTERM line and the
-  // recovery pause is overwritten once Relay starts again.
-  console.error(`[overlay] ${new Date().toISOString()} Quit Relay: stopping the background service and the pill; recovery paused until Relay is opened or the computer restarts`);
+  quitLog("stopping the background service and the pill; both stay off until Relay is opened or the computer restarts");
+  // From here on, being stopped is the Quit succeeding, never a crash to restart.
+  process.exitCode = 0;
+  process.on("SIGTERM", () => app.exit(0));
   // Put away like ✕: a restart brings the background service back
   // (bootstrap/recovery-intent.cjs) and this pill with it, hidden. Opening
   // Relay on purpose shows it again (showFromTray).
   setDismissed(true);
+  const quit = require("./quit-relay.cjs");
+  const platform = process.platform;
+  const uid = typeof process.getuid === "function" ? process.getuid() : 501;
   try {
+    // Recorded first, so recovery and the updater leave the services alone
+    // while they are being stopped.
     require("../bootstrap/recovery-intent.cjs").setStopped(true, undefined, { by: "quit-relay" });
-    const uid = typeof process.getuid === "function" ? process.getuid() : 501;
-    const [cmd, args] = quitRelayCommand({ platform: process.platform, uid });
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
-    child.on("error", (error) => console.error(`[overlay] ${new Date().toISOString()} quit spawn failed:`, error && error.message));
+  } catch (error) {
+    quitLog(`could not record the quit: ${error && error.message}`);
+  }
+  // Gone from the screen now; the rest happens out of sight.
+  try { for (const window of BaseWindow.getAllWindows()) { if (!window.isDestroyed()) window.hide(); } } catch {}
+  try { preserveMacTrayPositionForExit(); } catch {}
+  try { if (tray) { tray.destroy(); tray = null; trayAvailable = false; } } catch {}
+  try {
+    const stopped = await quit.stopBackgroundService({ platform, uid, run: runForQuit, log: quitLog });
+    if (!stopped.ok) {
+      quitLog(`FAILED: the background service is still running after ${stopped.attempts} attempts: ${stopped.detail}`);
+      try {
+        require("../bootstrap/diagnostics.cjs").record({ component: "daemon", stage: "quit", outcome: "failed",
+          code: "service-process-stop-failed", error: `Quit Relay could not stop the background service: ${stopped.detail}`,
+          version: pillVersion() });
+      } catch {}
+    }
+  } catch (error) {
+    quitLog(`stopping the background service threw: ${error && error.message}`);
+  }
+  // Last chance for reads the person made to be saved, as before an update.
+  try {
+    flushAckSideEffectsForExit();
+    await waitForStateAcksToDrainWithin(3500);
+    stopStateAckWorker();
+  } catch {}
+  // Stopping the pill's own service ends this process. It runs detached so it
+  // finishes after this process is gone. If this process is still here after
+  // the grace period, leave anyway: exit 0 is never restarted.
+  try {
+    const [cmd, args] = quit.stopServiceCommand({ platform, uid, which: "pill" });
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", (error) => quitLog(`stopping the pill's own service failed to start: ${error && error.message}`));
     child.unref();
   } catch (error) {
-    console.error(`[overlay] ${new Date().toISOString()} quit failed:`, error && error.message);
+    quitLog(`stopping the pill's own service threw: ${error && error.message}`);
   }
-  try {
-    app.quit();
-  } catch {}
+  setTimeout(() => {
+    quitLog("pill leaving with exit 0");
+    app.exit(0);
+  }, platform === "win32" ? 1000 : QUIT_OWN_SERVICE_GRACE_MS);
 }
 
 

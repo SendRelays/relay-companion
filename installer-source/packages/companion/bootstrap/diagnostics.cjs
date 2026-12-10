@@ -187,6 +187,7 @@ function requestLogs(homeDir, scope, { reason = null, attemptId = null, at = Dat
     atomicFile(file, JSON.stringify({ trigger, reason: errorCode(reason), attemptId: id(attemptId), at: new Date(at).toISOString() }));
   } catch {}
 }
+const REPORTER_STATUSES = ["uploaded", "upload-rejected", "upload-failed", "authorization-expired", "unauthorized", "turned-off", "account-changed"];
 function snapshot({ homeDir = os.homedir(), now = Date.now, env = process.env } = {}) {
   const root = path.join(homeDir, ".relay"), identity = configIdentity(homeDir);
   const current = read(path.join(root, "runtime", "current.json"));
@@ -195,6 +196,10 @@ function snapshot({ homeDir = os.homedir(), now = Date.now, env = process.env } 
   const progress = read(path.join(root, "recovery", "daemon-progress.json"));
   const crash = read(path.join(root, "recovery", "daemon-crash.json"));
   const update = read(path.join(homeDir, ".relay-companion", "update-state.json"));
+  const lastRun = read(path.join(root, "diagnostics", "last-run.json"));
+  let pause = { stopped: false };
+  // stopped() first: it ends a pause the computer restarting already ended.
+  try { const intent = require("./recovery-intent.cjs"); if (intent.stopped(homeDir)) pause = intent.describe(homeDir, now()); } catch {}
   const processAlive = pid => {
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
     try { process.kill(pid, 0); return true; } catch (error) { return error.code === "ESRCH" ? false : null; }
@@ -249,6 +254,13 @@ function snapshot({ homeDir = os.homedir(), now = Date.now, env = process.env } 
       count: Number.isFinite(update[slot].count) ? Math.min(1000000, Math.max(0, Math.floor(update[slot].count))) : 0,
     }] : []),
     discoveryError: errorCode(recovery?.discoveryError),
+    // Who stopped Relay and when (Quit Relay, an installer's setup, uninstall).
+    pausedBy: pause.stopped ? pick(["quit-relay", "setup", "uninstall"], pause.by) : null,
+    pausedAt: pause.stopped ? iso(pause.at) : null,
+    // The reporter's last outcome before this report, and since when: a run of
+    // "unauthorized" or "upload-failed" explains a gap in the reports.
+    reporterPreviousStatus: pick(REPORTER_STATUSES, lastRun?.status, null),
+    reporterPreviousSince: typeof lastRun?.since === "string" && Number.isFinite(Date.parse(lastRun.since)) ? iso(Date.parse(lastRun.since)) : null,
   };
 }
 module.exports = { record, snapshot, events, configIdentity, read, errorCode, classifyFailure, version, contract, MAX_EVENTS, MAX_AGE_MS, FAILURE_MAX_AGE_MS, requestLogs, logRequestFile, seriousFailure };

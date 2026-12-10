@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "58071f4a7c7e5666b2f30e414f07db6c9c8d202f",
+  "sourceSha": "e0fc3c7463e560b233a560929ab3162895b8efe4",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -16,9 +16,9 @@
     "packages/companion/bootstrap/daemon-progress.cjs": "a07414a5c0562d6a74d1ea4dadebbfbc5b919162",
     "packages/companion/bootstrap/diagnostic-evidence.cjs": "116cb3b67232f6f0a26ed642d55a845f86933cad",
     "packages/companion/bootstrap/diagnostic-scrub-patterns.cjs": "391053fdd49386f6dedc66a57bd11641e2628d1f",
-    "packages/companion/bootstrap/diagnostics-contract.json": "4bbf27a5f09c749cd6157c75385f8917a33c29ff",
-    "packages/companion/bootstrap/diagnostics-reporter.cjs": "3d8ea9e45158cb92e02fc90dfb0161e5a486f9de",
-    "packages/companion/bootstrap/diagnostics.cjs": "eead44172bb2eb95244f72d56d01e278689afbbe",
+    "packages/companion/bootstrap/diagnostics-contract.json": "0a5489cbca2fb3f45a4bf6b5248e1385d7d1d27a",
+    "packages/companion/bootstrap/diagnostics-reporter.cjs": "4a6c92f8cc48dc5fbbe28e4666da754297b63d8f",
+    "packages/companion/bootstrap/diagnostics.cjs": "f36a69996edd5b14fca27ace564c28ba295843bb",
     "packages/companion/bootstrap/electron-as-node.cjs": "6738c14aa18662fdeca5f9e18be5e5ebb5dc9203",
     "packages/companion/bootstrap/installation-health-worker.cjs": "6542c137474d7f63584c9a79cf88d489d6378c57",
     "packages/companion/bootstrap/installation-health.cjs": "28dd7b3f18360aa4fc072d69ae0f84ec005915d9",

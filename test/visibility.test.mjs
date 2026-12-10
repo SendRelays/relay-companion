@@ -277,20 +277,57 @@ test("sentRefreshDelayMs: tight while engaged or a card is on stage, slow at res
   assert.equal(sentRefreshDelayMs({}), 30000);
 });
 
-test("quitRelayCommand stops the daemon BEFORE the pill's own service (macOS) and both scheduled tasks (Windows)", async () => {
-  const { quitRelayCommand } = await import("../overlay/visibility.cjs");
-  const [sh, args] = quitRelayCommand({ platform: "darwin", uid: 501 });
-  assert.equal(sh, "/bin/sh");
-  const script = args[1];
-  const daemonAt = script.indexOf("gui/501/work.relay.companion ");
-  const pillAt = script.indexOf("gui/501/work.relay.companion.pill");
-  assert.ok(daemonAt !== -1 && pillAt !== -1, "boots out both services");
-  assert.ok(daemonAt < pillAt, "daemon first: the pill's own bootout kills the spawning process");
-  assert.match(script, /bootout/, "bootout (not stop/kickstart) is what beats KeepAlive");
-  const [cmd, winArgs] = quitRelayCommand({ platform: "win32" });
-  assert.equal(cmd, "cmd");
-  assert.match(winArgs[1], /Relay Companion Daemon/);
-  assert.match(winArgs[1], /Relay Companion Pill/);
+test("Quit stops each service with the verb that beats its supervisor", async () => {
+  const { stopServiceCommand } = await import("../overlay/quit-relay.cjs");
+  assert.deepEqual(stopServiceCommand({ platform: "darwin", uid: 501, which: "daemon" }), ["/bin/launchctl", ["bootout", "gui/501/work.relay.companion"]]);
+  assert.deepEqual(stopServiceCommand({ platform: "darwin", uid: 501, which: "pill" }), ["/bin/launchctl", ["bootout", "gui/501/work.relay.companion.pill"]]);
+  assert.deepEqual(stopServiceCommand({ platform: "win32", which: "daemon" }), ["schtasks.exe", ["/End", "/TN", "Relay Companion Daemon"]]);
+  assert.deepEqual(stopServiceCommand({ platform: "win32", which: "pill" }), ["schtasks.exe", ["/End", "/TN", "Relay Companion Pill"]]);
+  assert.deepEqual(stopServiceCommand({ platform: "linux", which: "daemon" }), ["systemctl", ["--user", "stop", "work.relay.companion.service"]]);
+  assert.deepEqual(stopServiceCommand({ platform: "linux", which: "pill" }), ["systemctl", ["--user", "stop", "work.relay.companion.pill.service"]]);
+  assert.equal(stopServiceCommand({ platform: "aix", which: "daemon" }), null);
+});
+
+test("Quit keeps stopping the background service until launchd no longer has it", async () => {
+  const { stopBackgroundService } = await import("../overlay/quit-relay.cjs");
+  const calls = [];
+  let prints = 0;
+  const run = async (cmd, args) => {
+    calls.push([cmd, ...args].join(" "));
+    if (args[0] === "print") return { status: ++prints < 3 ? 0 : 113 };
+    return { status: 0 };
+  };
+  const result = await stopBackgroundService({ platform: "darwin", uid: 501, run, sleep: async () => {} });
+  assert.deepEqual(result, { ok: true, attempts: 3 });
+  assert.deepEqual(calls, [
+    "/bin/launchctl bootout gui/501/work.relay.companion", "/bin/launchctl print gui/501/work.relay.companion",
+    "/bin/launchctl bootout gui/501/work.relay.companion", "/bin/launchctl print gui/501/work.relay.companion",
+    "/bin/launchctl bootout gui/501/work.relay.companion", "/bin/launchctl print gui/501/work.relay.companion",
+  ]);
+});
+
+test("Quit reports a background service it could not stop, and a query that cannot answer is not success", async () => {
+  const { stopBackgroundService } = await import("../overlay/quit-relay.cjs");
+  const stuck = await stopBackgroundService({ platform: "linux", run: async () => ({ status: 0 }), sleep: async () => {}, attempts: 2 });
+  assert.equal(stuck.ok, false);
+  assert.equal(stuck.attempts, 2);
+  assert.match(stuck.detail, /still active in systemd/);
+  const blind = await stopBackgroundService({ platform: "darwin", run: async (cmd, args) => (args[0] === "print" ? { status: null, error: new Error("spawn EAGAIN") } : { status: 0 }), sleep: async () => {}, attempts: 1 });
+  assert.equal(blind.ok, false);
+  assert.match(blind.detail, /launchctl print failed: spawn EAGAIN/);
+});
+
+test("on Windows, Quit stops a daemon process the task's /End left behind, until none is left", async () => {
+  const { stopBackgroundService } = await import("../overlay/quit-relay.cjs");
+  const outputs = ["4242\r\n", ""];
+  const calls = [];
+  const run = async (cmd, args) => {
+    calls.push(cmd);
+    return cmd === "powershell.exe" ? { status: 0, stdout: outputs.shift() } : { status: 0 };
+  };
+  const result = await stopBackgroundService({ platform: "win32", run, sleep: async () => {} });
+  assert.deepEqual(result, { ok: true, attempts: 2 });
+  assert.deepEqual(calls, ["schtasks.exe", "powershell.exe", "schtasks.exe", "powershell.exe"]);
 });
 
 // ---- overlay-prefs keys a newer pill wrote survive a rollback ----

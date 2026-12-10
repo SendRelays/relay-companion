@@ -39,7 +39,9 @@ const {
 // No Relay calls are running unless a test says so. The default reads the real
 // ~/.relay call markers, which other test files running in parallel create, so
 // on a busy runner an update read as "waiting for calls" (CI, 2026-11-28).
-const createAutoUpdater = options => createAutoUpdaterImpl({ releasePolicy: { failure() {}, decision() { return { blocked: false }; } }, runningCalls: () => [], ...options });
+// The machine running the tests may have quit its own Relay: read no
+// ~/.relay quit mark unless a test sets one.
+const createAutoUpdater = options => createAutoUpdaterImpl({ releasePolicy: { failure() {}, decision() { return { blocked: false }; } }, runningCalls: () => [], quitByPerson: () => false, ...options });
 const autoUpdateModule = await import("../src/auto-update.js");
 const { recoveryPolicy } = await import("../bootstrap/recovery-policy.cjs");
 const { startAutoUpdateLoop } = await import("../src/task-daemon.js");
@@ -103,6 +105,28 @@ const DEV_ROOT = "/Users/dev/src/relay/packages/companion";
 const WIN_GLOBAL_ROOT = "C:\\Users\\x\\AppData\\Roaming\\npm\\node_modules\\relay-companion";
 const WIN_GLOBAL_PREFIX = "C:\\Users\\x\\AppData\\Roaming\\npm";
 const WIN_LOCAL_ROOT = "C:\\Users\\x\\.relay\\lib\\node_modules\\relay-companion";
+
+// Sven, 2026-12-08: an update brought the background service and the pill back
+// days after he quit Relay, while Relay still read as quit. After a Quit
+// nothing starts again until Relay is opened or the computer restarts.
+test("the automatic updater does nothing while Relay is quit; an update the person asks for still runs", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-quit-update-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const packageRoot = path.join(os.homedir(), ".relay", "runtime", "releases", "test", "node_modules", "relay-companion");
+  let spawned = 0;
+  const build = (options) => createAutoUpdater({
+    platform: "darwin", packageRoot, now: () => 100000,
+    getCurrentVersion: () => "1.0.0", getCurrentChannel: () => "stable",
+    getCanonicalRuntime: () => ({ packageRoot, version: "1.0.0" }), getCanonicalRuntimeState: () => null,
+    getLatestVersion: async () => "1.0.1", updateStatePath: path.join(root, "update-state.json"),
+    spawnUpdate: () => { spawned += 1; return { status: "admitted", requestId: "quit-test", requestPath: "fake-request" }; },
+    inspectRequest: () => ({ state: "admitted" }),
+    checkIntervalMs: 0, restartCooldownMs: 0, quitByPerson: () => true, ...options,
+  });
+  assert.equal((await build().tick()).status, "intentionally-stopped");
+  assert.equal(spawned, 0, "nothing was downloaded or restarted");
+  assert.notEqual((await build({ explicitRepair: true }).tick()).status, "intentionally-stopped", "relay update / Update now lifted the quit first");
+});
 
 test("parseVersion accepts x.y.z (with optional v / suffix), rejects junk", () => {
   assert.deepEqual(parseVersion("0.1.21"), [0, 1, 21]);

@@ -10476,6 +10476,12 @@ const sessionBoardActionPayload = (action, input) => {
     // A sub-board of a shared organisation: synced with it, or kept to yourself.
     case "sync": return { sync: input?.sync === true };
     case "changes": return {};
+    // One edit as one change: the description and the sources to add and remove, together.
+    case "edit": {
+      const add = (Array.isArray(input?.add) ? input.add : []).slice(0, 20).map((item) => (String(item?.org || "").trim() ? { org: String(item.org).trim().slice(0, 300) } : { repo: String(item?.repo || "").trim().slice(0, 500) })).filter((item) => item.org || item.repo);
+      const remove = (Array.isArray(input?.remove) ? input.remove : []).slice(0, 50).map((key) => String(key || "").slice(0, 600)).filter(Boolean);
+      return { ...(input?.mandate !== undefined && input?.mandate !== null ? { mandate: String(input.mandate).trim().slice(0, 4000) } : {}), add, remove, ...withReason(input) };
+    }
     default: return null;
   }
 };

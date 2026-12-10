@@ -286,8 +286,8 @@
   function boardSources(board) {
     if (Array.isArray(board?.sources)) return board.sources;
     const key = String(board?.key || "");
-    if (key.startsWith("org:")) return [{ key, kind: "org", name: board.name }];
-    if (board?.kind === "repo" || board?.kind === "folder") return [{ key, kind: board.kind, name: board.name }];
+    if (key.startsWith("org:")) return [{ key, kind: "org", name: "" }];
+    if (board?.kind === "repo" || board?.kind === "folder") return [{ key, kind: board.kind, name: board.kind === "folder" ? board.name : "" }];
     return [];
   }
 
@@ -493,7 +493,10 @@
 
   /** The short name of a source: "relay" for github.com/sendrelays/relay. */
   function shortSource(source) {
-    const name = String(source?.name || source?.key || "").replace(/^(repo|org|folder):/, "");
+    // A repository is owner/name and an organisation its owner, from the key:
+    // never the board's name standing in for the repository it covers.
+    const match = /^(repo|org):(.+)$/.exec(String(source?.key || ""));
+    const name = match ? match[2].split("/").slice(1).join("/") || match[2] : String(source?.name || source?.key || "").replace(/^(repo|org|folder):/, "");
     return name.split("/").filter(Boolean).pop() ?? name;
   }
 
@@ -540,7 +543,10 @@
     return `<span class="ag-chip"><span class="ag-chip-icon">${icon(kind)}</span><span class="ag-chip-text">${esc(text)}</span></span>`;
   }
   function sourceChip(source, short = false) {
-    const name = String(source?.name || source?.key || "").replace(/^(repo|org|folder):/, "");
+    // A repository is owner/name and an organisation its owner, read from the key:
+    // never the board's name standing in for the repository it covers.
+    const match = /^(repo|org):(.+)$/.exec(String(source?.key || ""));
+    const name = match ? match[2].split("/").slice(1).join("/") || match[2] : String(source?.name || source?.key || "").replace(/^folder:/, "");
     return chipHtml(short ? shortSource(source) : name, source?.kind === "org" || source?.kind === "folder" || source?.kind === "mandate" ? source.kind : "repo");
   }
 
@@ -719,11 +725,22 @@
   // ---------------------------------------------------------------------------
   // Working now: what asks this person something, then every working session.
 
-  function railRowHtml(session, now, on, finished = false) {
+  /** A board's short name for a row's grey line: "relay", not "sendrelays/relay". */
+  function shortBoardName(name) {
+    return String(name || "").split("/").filter(Boolean).pop() || "";
+  }
+
+  /**
+   * One session in Working now, on two lines (Shane, 2026-12-10): its words, up to two
+   * lines, then a grey line with the board (for another board's session), who, how long
+   * ago and, on this board, which AI.
+   */
+  function railItemHtml(session, now, on, { board = "", provider = false, finished = false } = {}) {
     const title = session.overviewLine || session.label;
-    return `<button type="button" class="ag-rail-row${on ? " on" : ""}" data-sx-open-session="${esc(session.memberId)}" data-sx-session-board="${esc(session.boardId || "")}" title="${esc(title)}">
-      <span class="ag-rail-dot${finished ? " done" : ""}" aria-hidden="true"></span><span class="ag-rail-title">${esc(title)}</span>
-      <span class="ag-rail-who${session.person ? " other" : ""}">${esc(`${firstName(session.person)} · ${shortAgo(finished ? (session.endedAt || session.lastActivityAt) : session.lastActivityAt, now)}`)}</span></button>`;
+    const age = shortAgo(finished ? (session.endedAt || session.lastActivityAt) : session.lastActivityAt, now);
+    const meta = [board ? esc(board) : "", `<span class="${session.person ? "ag-rail-person" : ""}">${esc(firstName(session.person))}</span>`, esc(age), provider && session.provider ? esc(providerLabel(session.provider)) : ""].filter(Boolean).join(" · ");
+    return `<button type="button" class="ag-rail-item${on ? " on" : ""}" data-sx-open-session="${esc(session.memberId)}" data-sx-session-board="${esc(session.boardId || "")}" title="${esc(title)}">
+      <span class="ag-rail-dot${finished ? " done" : ""}" aria-hidden="true"></span><span class="ag-rail-body"><span class="ag-rail-text">${esc(title)}</span><span class="ag-rail-meta">${meta}</span></span></button>`;
   }
 
   function askCardHtml(session, selected, on) {
@@ -735,19 +752,77 @@
       <span class="ag-ask-line">${esc(where)} · Answer</span></button>`;
   }
 
+  /** The post opened from the feed, when it is on the board being shown. */
+  function openPostOf(overview, ctx) {
+    const id = ctx?.openPost;
+    const detail = ctx?.detail;
+    if (!id || !detail || detail.board?.boardId !== ctx?.boardSelected) return null;
+    const posts = list(detail.posts);
+    const post = posts.find((item) => item.postId === id);
+    if (!post) return null;
+    const boards = list(overview?.boards);
+    const boardOf = boards.find((item) => item.boardId === post.boardId);
+    const thread = post.threadId ? posts.filter((item) => item.threadId === post.threadId).sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt)) : [post];
+    return { post, boardName: post.fromBoardName || boardOf?.name || detail.board?.name || "", boardKey: boardOf?.key || detail.board?.key || "", thread };
+  }
+
+  function fullTime(at) {
+    return new Date(at).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
+  /** A post opened from the feed, in the right-hand column in place of Working now. */
+  function postPanelHtml(open, overview, ctx) {
+    const now = ctx?.now ?? Date.now();
+    const { post, boardName, boardKey, thread } = open;
+    const kind = postKind(post);
+    const links = proofLinks(post.proof, boardKey);
+    const live = overview?.now || {};
+    const author = post.memberId ? [...list(live.needsMe), ...list(live.working), ...list(live.done)].find((row) => row.memberId === post.memberId) : null;
+    const edited = post.editedAt ? ` · edited ${postAge(post.editedAt, now)}${post.revisions ? `, ${post.revisions} earlier ${post.revisions === 1 ? "version" : "versions"}` : ""}` : "";
+    return `<section class="ag-working ag-postpanel" aria-label="Post">
+      <div class="ag-row nowrap"><h2 class="ag-working-head ag-fill">Post</h2><button type="button" class="ag-src-x big" data-sx-post-close title="Back to Working now" aria-label="Close the post and show Working now">×</button></div>
+      <p class="ag-post-meta ${kind.tone}">${esc(`${kind.label} · ${boardName}`)}</p>
+      <h3 class="ag-postpanel-title">${esc(post.title)}</h3>
+      <p class="ag-small ag-muted">${esc(`${post.person ? firstName(post.person) : "You"} · ${fullTime(post.createdAt)} · ${postAge(post.createdAt, now)}${edited}`)}</p>
+      ${author ? `<button type="button" class="ag-postpanel-session" data-sx-open-session="${esc(author.memberId)}" data-sx-session-board="${esc(author.boardId || post.boardId)}"><span class="ag-rail-dot${author.state === "working" ? "" : " done"}" aria-hidden="true"></span><span class="ag-rail-title">${esc(author.overviewLine || author.label)}</span><span class="ag-small ag-muted">Session</span></button>` : ""}
+      ${post.overviewLine && post.overviewLine !== post.title ? `<p class="ag-soft ag-postpanel-text">${esc(post.overviewLine)}</p>` : ""}
+      ${post.forHuman ? `<p class="ag-postpanel-text">${esc(post.forHuman)}</p>` : ""}
+      ${links.length ? `<p class="ag-row">${links.map((link) => (link.href ? `<button type="button" class="ag-proof" data-sx-link="${esc(link.href)}" title="${esc(link.href)}">${esc(link.label)}</button>` : `<span class="ag-proof plain">${esc(link.label)}</span>`)).join("")}</p>` : ""}
+      ${post.forAgent ? `<div class="ag-col gap6">${sectionLabel("For agents")}<p class="ag-postpanel-agent">${esc(post.forAgent)}</p></div>` : ""}
+      ${thread.length > 1 ? `<div class="ag-col gap4">${sectionLabel(esc(`In this thread · ${thread.length}`))}${thread.map((item) => {
+        const itemKind = postKind(item);
+        const current = item.postId === post.postId;
+        return `<button type="button" class="ag-postpanel-thread${current ? " on" : ""}" data-sx-post="${esc(item.postId)}" data-sx-post-keep${current ? " disabled" : ""}><span class="ag-tiny ${itemKind.tone}">${esc(`${itemKind.label} · ${postAge(item.createdAt, now)}`)}</span><span class="ag-rail-title">${esc(item.title)}</span></button>`;
+      }).join("")}</div>` : ""}
+    </section>`;
+  }
+
   function workingRailHtml(overview, ctx) {
+    const open = openPostOf(overview, ctx);
+    if (open) return postPanelHtml(open, overview, ctx);
     const now = ctx?.now ?? Date.now();
     const selected = ctx?.boardSelected || null;
     const session = ctx?.session || null;
     const rail = workingNow(overview, selected, now);
     const show = Boolean(ctx?.showFinished);
+    const byId = new Map(list(overview?.boards).map((board) => [board.boardId, board]));
+    const boardOf = (item) => shortBoardName(byId.get(item.boardId)?.name || item.boardName);
+    // The approved rail (Shane, 2026-12-10): "Working now" over a rule, this board's sessions
+    // in a tinted panel, then a ruled "Other boards" divider and every other session as a
+    // two-line row with its board in the grey line.
+    const mine = selected ? rail.groups.filter((group) => group.key !== "family" && group.key !== "others") : [];
+    const rest = rail.groups.filter((group) => !mine.includes(group)).flatMap((group) => group.sessions);
+    const here = mine.flatMap((group) => group.sessions);
+    const hereName = byId.get(selected)?.name || "";
+    const panel = here.length ? `<div class="ag-rail-group ag-rail-here"><p class="ag-rail-label">${esc(`${hereName} · this board`)}</p>${here.map((item) => railItemHtml(item, now, item.memberId === session, { board: item.boardId !== selected ? boardOf(item) : "", provider: true })).join("")}</div>` : "";
+    const others = rest.length ? `<div class="ag-rail-group ag-rail-rest">${selected ? '<p class="ag-rail-divider"><span>Other boards</span></p>' : ""}${rest.map((item) => railItemHtml(item, now, item.memberId === session, { board: boardOf(item) })).join("")}</div>` : "";
     return `<section class="ag-working" aria-label="Working now">
-      <h2 class="ag-working-head">Working now${rail.count ? ` · ${rail.count}` : ""}</h2>
+      <div class="ag-working-top"><h2 class="ag-working-head">Working now</h2>${rail.count ? `<span class="ag-working-count">${esc(`${rail.count} ${rail.count === 1 ? "session" : "sessions"}`)}</span>` : ""}</div>
       ${rail.asks.map((ask) => askCardHtml(ask, selected, ask.memberId === session)).join("")}
-      ${rail.groups.map((group) => `<div class="ag-rail-group"><p class="ag-rail-label">${esc(group.label)}</p>${group.sessions.map((item) => railRowHtml(item, now, item.memberId === session)).join("")}</div>`).join("")}
+      ${panel}${others}
       ${rail.count ? "" : '<p class="ag-rail-empty">Nothing is running. When a Claude Code or Codex session starts work in one of your repositories, it shows here.</p>'}
       <span class="ag-rail-fill"></span>
-      ${rail.finished.length ? `<div class="ag-rail-group">${show ? rail.finished.map((item) => railRowHtml(item, now, item.memberId === session, true)).join("") : ""}
+      ${rail.finished.length ? `<div class="ag-rail-group ag-rail-rest">${show ? rail.finished.map((item) => railItemHtml(item, now, item.memberId === session, { board: boardOf(item), finished: true })).join("") : ""}
         <p class="ag-rail-done">Finished in the last hour: ${rail.finished.length} · <button type="button" class="ag-link" data-sx-finished aria-expanded="${show ? "true" : "false"}">${show ? "Hide" : "Show"}</button></p></div>` : ""}
     </section>`;
   }
@@ -775,6 +850,23 @@
     return "";
   }
 
+  const PENCIL = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.7l2.5 2.5-7.6 7.6-3.1.6.6-3.1z M9.4 4.1l2.5 2.5"/></svg>';
+
+  /** The board's name, with a small pencil beside it that renames it in place. Each person keeps their own name for a shared board. */
+  function boardNameHtml(board, ctx) {
+    const draft = ctx?.drafts?.rename;
+    if (draft?.boardId !== board.boardId) {
+      return `<h1 class="ag-h1" style="display:flex;align-items:center;gap:8px;min-width:0"><span style="min-width:0;overflow-wrap:anywhere">${esc(board.name)}</span><button type="button" class="ag-btn quiet" style="padding:6px;line-height:0;flex-shrink:0" title="Rename" aria-label="${esc(`Rename ${board.name}`)}" data-sx-rename="${esc(board.boardId)}">${PENCIL}</button></h1>`;
+    }
+    const name = String(draft.name ?? "");
+    const shared = otherPeople(board.people).some((person) => person.state === "active");
+    return `<div class="ag-stack">
+      ${field({ value: name, bind: "rename.name", autofocus: true, extra: { "data-sx-enter": "rename-save", maxlength: "120", "aria-label": "Board name" } })}
+      ${row(`${btn("primary", pending(ctx, "rename") ? "Saving…" : "Save", { "data-sx-rename-save": board.boardId }, pending(ctx, "rename") || !name.trim())}${btn("quiet", "Cancel", { "data-sx-rename-cancel": true })}${errorText(ctx, "rename")}`)}
+      ${shared ? `<p class="ag-small ag-muted">Only you see this name. Everyone else on the board keeps their own.</p>` : ""}
+    </div>`;
+  }
+
   function boardHeaderHtml(board, parent, ctx) {
     const now = ctx?.now ?? Date.now();
     const kind = isOrg(board) ? "Organisation" : board.kind === "mandate" && !parent ? "Board for described work" : parent ? "sub-board" : board.kind === "folder" ? "Folder" : "Repository";
@@ -787,7 +879,7 @@
     return `<div class="ag-head">
       <div class="ag-head-main">
         <p class="ag-crumb">${crumb}</p>
-        <h1 class="ag-h1">${esc(board.name)}</h1>
+        ${boardNameHtml(board, ctx)}
         ${line ? `<p class="ag-people">${people.length > 1 ? people.map((person, index) => avatar(person.name, { overlap: index > 0 })).join("") : ""}<span>${line}</span>${parent && board.synced === false ? textLink(pending(ctx, syncKey) ? "Syncing…" : "Sync it", { "data-sx-sync": board.boardId, "data-sx-sync-on": "true" }) : ""}</p>` : ""}
         <div class="ag-covers"><span class="ag-covers-label">Covers</span>${board.kind === "mandate" && !list(board.sources).length ? chipHtml("any project", "mandate") : sources.map((source) => sourceChip(source)).join("")}${newToday ? tag("new today", "green") : textLink(board.kind === "mandate" && !parent ? "+ Limit it to a repository or organisation" : "+ Add a source", { "data-sx-modal": "edit" }, "small")}</div>
         ${errorText(ctx, syncKey)}
@@ -831,9 +923,27 @@
     </div>`;
   }
 
-  function changeDiffHtml(change) {
+  /**
+   * What a change does, in full: the board's sources with the ones it adds (+)
+   * and takes off (−, struck through) among those that stay, and the
+   * description as the old text (−) and the new (+). Shane, 2026-12-10: the
+   * cards have to show the change itself, in the + and − style.
+   */
+  function changeDiffHtml(change, sources = []) {
     const adds = list(change.addSources);
-    return `${adds.length ? diffRow("Covers", adds.map((source) => `<span class="ag-add"><span class="ag-green">+</span>${sourceChip(source)}</span>`).join("")) : ""}${change.description ? diffRow("Description", textDiff(change.description.from, change.description.to)) : ""}`;
+    const removes = list(change.removeSources);
+    const touched = new Set([...adds, ...removes].map((source) => source.key));
+    const kept = list(sources).filter((source) => !touched.has(source.key))
+      .map((source) => `<span class="ag-add" title="Stays on the board"><span class="ag-diff-mark"></span>${sourceChip(source)}</span>`);
+    const removed = (source) => `<span class="ag-add ag-remove" title="Taken off the board"><span class="ag-red">−</span>${sourceChip(source).replace('<span class="ag-chip">', '<span class="ag-chip" style="text-decoration:line-through;opacity:.7">')}</span>`;
+    const covers = adds.length || removes.length
+      ? [...kept, ...adds.map((source) => `<span class="ag-add" title="Added to the board"><span class="ag-green">+</span>${sourceChip(source)}</span>`), ...removes.map(removed)]
+      : [];
+    const from = String(change.description?.from || "");
+    const to = String(change.description?.to || "");
+    const description = !change.description ? ""
+      : `<span class="ag-desc-diff">${from ? `<span class="ag-desc-line" title="The description now"><span class="ag-red">−</span><s class="ag-red ag-struck">${esc(from)}</s></span>` : ""}${to ? `<span class="ag-desc-line" title="The description proposed"><span class="ag-green">+</span><span class="ag-green">${esc(to)}</span></span>` : '<span class="ag-muted">No description</span>'}</span>`;
+    return `${covers.length ? diffRow("Covers", covers.join("")) : ""}${description ? diffRow("Description", description) : ""}`;
   }
 
   function voteChipHtml(name, label, state, tone) {
@@ -855,16 +965,26 @@
       const state = vote ? `${vote.vote}${proposed ? " · proposed it" : ""}${vote.reason ? `: “${vote.reason}”` : ""}` : "not voted";
       return voteChipHtml(person.name, person.you ? "You" : firstName(person.name), state, vote ? (vote.vote === "yes" ? "green" : "red") : "muted");
     }).join("");
-    const replies = list(change.replies).map((reply) => diffRow(reply.you ? "You replied" : `${firstName(reply.name)} replied`, esc(`“${reply.text}”`))).join("");
+    // Comments, under the votes: anyone on the board, with no vote attached. The pill posts them
+    // with the "reply" write, so the mode keeps that name.
+    const comments = list(change.replies).map((reply) => diffRow(reply.you ? "You" : firstName(reply.name), `<span class="ag-text">${esc(`“${reply.text}”`)}</span><span class="ag-small ag-muted">${esc(shortAgo(reply.at, ctx?.now ?? Date.now()))}</span>`)).join("");
+    const comment = btn(change.yours ? "line" : "quiet", "Comment", { "data-sx-proposal-mode": "reply", "data-sx-change": change.changeId }, busy);
+    // Your own proposal has your yes already: you comment on it or withdraw it, never vote against it.
+    const choices = change.yours
+      ? `${comment}${btn("quiet", "Withdraw it", { "data-sx-withdraw": change.changeId }, busy)}`
+      : `${change.yourVote !== "yes" ? btn("primary", "Agree", { "data-sx-vote-yes": change.changeId }, busy) : ""}${change.yourVote !== "no" ? btn("line", "Disagree", { "data-sx-proposal-mode": "no", "data-sx-change": change.changeId }, busy) : ""}${comment}`;
     const actions = mode
-      ? `<div class="ag-stack">${field({ value: text, rows: 2, autofocus: true, bind: "proposal.text", placeholder: mode === "no" ? "Why not? Everyone on the board sees it (optional)" : `Write to ${proposer}` })}
-          ${row(`${btn("primary", mode === "no" ? "Disagree" : "Send", { "data-sx-proposal-send": change.changeId }, busy || (mode === "reply" && !text.trim()))}${btn("quiet", "Cancel", { "data-sx-proposal-cancel": change.changeId })}${errorText(ctx, key)}`)}</div>`
-      : row(`${change.yourVote !== "yes" ? btn("primary", "Agree", { "data-sx-vote-yes": change.changeId }, busy) : ""}${change.yourVote !== "no" ? btn("line", "Disagree", { "data-sx-proposal-mode": "no", "data-sx-change": change.changeId }, busy) : ""}${change.yours ? btn("quiet", "Withdraw it", { "data-sx-withdraw": change.changeId }, busy) : btn("quiet", esc(`Reply to ${proposer}`), { "data-sx-proposal-mode": "reply", "data-sx-change": change.changeId })}${errorText(ctx, key)}`, "top4");
+      ? `<div class="ag-stack">${field({ value: text, rows: 2, autofocus: true, bind: "proposal.text", placeholder: mode === "no" ? "Why not? Everyone on the board sees it (optional)" : "Add a comment. Everyone on the board sees it" })}
+          ${row(`${btn("primary", mode === "no" ? "Disagree" : "Comment", { "data-sx-proposal-send": change.changeId }, busy || (mode !== "no" && !text.trim()))}${btn("quiet", "Cancel", { "data-sx-proposal-cancel": change.changeId })}${errorText(ctx, key)}`)}</div>`
+      : row(`${choices}${errorText(ctx, key)}`, "top4");
     const ago = shortAgo(change.proposedAt, ctx?.now ?? Date.now()).replace(/m$/, " minutes").replace(/h$/, " hours").replace(/d$/, " days");
-    return callout(esc(`${change.yours ? "You propose" : `${proposer} proposes`} a change to ${board.name}`),
-      esc(`${ago} ago. It applies once more than half of ${board.name}’s people agree. Until then everyone’s agents keep following the current description and sources.`),
-      { extra: `<div class="ag-callout-extra">${changeDiffHtml(change)}${change.reason ? diffRow("Why", esc(`“${change.reason}”`)) : ""}${replies}
-        <p class="ag-votes">${votes}<span class="ag-votes-count">${esc(`${change.yes} of ${change.people} · needs ${change.needed}, more than half`)}</span></p>${actions}</div>` });
+    // Whoever still has to vote: the proposer sees who the change waits for.
+    const waitingFor = people.filter((person) => !person.you && !voteOf(person)).map((person) => firstName(person.name));
+    const head = change.yours ? `Your change to ${board.name}${waitingFor.length ? ` is waiting for ${listNames(waitingFor)}` : " is waiting"}` : `${proposer} proposes a change to ${board.name}`;
+    return callout(`${esc(head)} ${tag(change.yours || change.yourVote ? "Pending approval" : "Needs your vote")}`,
+      esc(`${change.yours ? "Nothing has changed yet. " : ""}Proposed ${ago} ago. It applies once more than half of ${board.name}’s people agree. Until then everyone’s agents keep following the current description and sources.`),
+      { extra: `<div class="ag-callout-extra">${changeDiffHtml(change, boardSources(board))}${change.reason ? diffRow("Why", esc(`“${change.reason}”`)) : ""}
+        <p class="ag-votes">${votes}<span class="ag-votes-count">${esc(`${change.yes} of ${change.people} · needs ${change.needed}, more than half`)}</span></p>${comments ? `<div class="ag-stack">${comments}</div>` : ""}${actions}</div>` });
   }
 
   function changedHtml(board, change, ctx) {
@@ -873,7 +993,7 @@
     const agreed = change.people === 2 && change.yes === 2 ? "you both agreed" : `${change.yes} of ${change.people} agreed`;
     return callout(esc(`${board.name} changed at ${clock(change.decidedAt || change.proposedAt)}`),
       esc(`${who} proposal passed: ${agreed}. Every agent on ${board.name} was told at its next read, and the board now says so wherever it shows the description.`),
-      { tone: "neutral", extra: `<div class="ag-callout-extra">${changeDiffHtml(change)}<p class="ag-small top4">${textLink("See the change history", { "data-sx-modal": "history" })} <span class="ag-muted">·</span> <button type="button" class="ag-quietlink" data-sx-dismiss="changed.${esc(change.changeId)}">Dismiss</button></p></div>` });
+      { tone: "neutral", extra: `<div class="ag-callout-extra">${changeDiffHtml(change, boardSources(board))}<p class="ag-small top4">${textLink("See the change history", { "data-sx-modal": "history" })} <span class="ag-muted">·</span> <button type="button" class="ag-quietlink" data-sx-dismiss="changed.${esc(change.changeId)}">Dismiss</button></p></div>` });
   }
 
   function joinedHtml(change, ctx) {
@@ -957,14 +1077,14 @@
     return shortAgo(at, now).replace(/^(\d+)m$/, "$1 min");
   }
 
-  function postCardHtml(post, boardName, boardKey, now) {
+  function postCardHtml(post, boardName, boardKey, now, open = false) {
     const kind = postKind(post);
     const body = post.forHuman || (post.overviewLine !== post.title ? post.overviewLine : "");
     const links = proofLinks(post.proof, boardKey);
     const linkHtml = links.map((link) => (link.href
       ? `<button type="button" class="ag-proof" data-sx-link="${esc(link.href)}" title="${esc(link.href)}">${esc(link.label)}</button>`
       : `<span class="ag-proof plain">${esc(link.label)}</span>`)).join("");
-    return `<li class="ag-post" id="sx-post-${esc(post.postId)}">
+    return `<li class="ag-post${open ? " on" : ""}" id="sx-post-${esc(post.postId)}" data-sx-post="${esc(post.postId)}" role="button" tabindex="0" aria-pressed="${open ? "true" : "false"}">
       <span class="ag-post-meta ${kind.tone}">${esc(`${kind.label} · ${boardName} · ${post.person ? firstName(post.person) : "You"} · ${postAge(post.createdAt, now)}`)}</span>
       <span class="ag-post-title">${esc(post.title)}</span>
       ${body || links.length ? `<span class="ag-post-body">${esc(body || "")}${linkHtml}</span>` : ""}
@@ -980,7 +1100,7 @@
     const days = feedDays(shown.map((post) => ({ post, at: timeOf(post.createdAt) })), now);
     const pills = FEED_FILTERS.map((item) => `<button type="button" class="ag-pill${filter === item.key ? " on" : ""}" data-sx-filter="${item.key}" aria-pressed="${filter === item.key ? "true" : "false"}">${esc(item.label)}</button>`).join("");
     return `<div class="ag-row"><div class="ag-pills" role="group" aria-label="Show">${pills}</div>${note ? `<span class="ag-feed-note">${esc(note)}</span>` : ""}</div>
-      ${days.map((day) => `<section class="ag-day"><h2 class="ag-day-label">${esc(day.label)}</h2><ol class="ag-feed">${day.items.map(({ post }) => postCardHtml(post, post.fromBoardName || nameOf.get(post.boardId) || board.name, keyOf.get(post.boardId) || board.key, now)).join("")}</ol></section>`).join("")}
+      ${days.map((day) => `<section class="ag-day"><h2 class="ag-day-label">${esc(day.label)}</h2><ol class="ag-feed">${day.items.map(({ post }) => postCardHtml(post, post.fromBoardName || nameOf.get(post.boardId) || board.name, keyOf.get(post.boardId) || board.key, now, post.postId === ctx?.openPost)).join("")}</ol></section>`).join("")}
       ${days.length ? "" : `<p class="ag-muted">${filter === "results" ? "No decisions or results yet. Plans and updates are under Plans and Everything." : filter === "plans" ? "No plans posted yet." : "Nothing posted yet. Your agents post here as they work."}</p>`}`;
   }
 
@@ -1058,7 +1178,7 @@
       ${boardHeaderHtml(board, parent, ctx)}
       ${reviewing ? reviewHtml(board, ctx) : descriptionsHtml(board, parent, ctx)}
       ${open.map((change) => proposalHtml(board, change, ctx)).join("")}
-      ${!open.length && recent && last?.status === "passed" && (last.description || list(last.addSources).length) && !last.joined ? changedHtml(board, last, ctx) : ""}
+      ${!open.length && recent && last?.status === "passed" && (last.description || list(last.addSources).length || list(last.removeSources).length) && !last.joined ? changedHtml(board, last, ctx) : ""}
       ${!open.length && recent && last?.joined ? joinedHtml(last, ctx) : ""}
       ${isOrg(board) ? subBoardCardsHtml(board, boards, ctx) : ""}
       ${feed}
@@ -1337,6 +1457,39 @@
       ${row(`${btn("primary", esc(pickedNames.length === 1 ? `Invite ${pickedNames[0]}` : pickedNames.length ? `Invite ${pickedNames.length} people` : "Invite"), { "data-sx-invite-send": board.boardId }, pending(ctx, key) || !pickedNames.length)}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, key)}`)}`);
   }
 
+  /** What someone typed into "Add": an organisation (owner), a repository (owner/name, a URL or a git remote) or a folder path. */
+  function classifySource(input) {
+    const raw = String(input || "").trim();
+    if (!raw) return null;
+    if (/^[./~]/.test(raw) || /^[a-z]:[\\/]/i.test(raw) || raw.includes("\\")) return { kind: "folder", address: raw, key: `folder:${raw}`, label: raw };
+    let rest = raw.replace(/^@/, "");
+    const scp = /^([^/@]+@)?([^/:]+):(?!\/)(.+)$/.exec(rest);
+    if (scp && !/^[a-z][a-z0-9+.-]*:\/\//i.test(rest)) rest = `${scp[2]}/${scp[3]}`;
+    else rest = rest.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+    let parts = rest.replace(/\.git\/?$/i, "").split("/").map((part) => part.trim()).filter(Boolean);
+    let host = (parts[0] || "").replace(/^.*@/, "").replace(/:\d+$/, "").toLowerCase();
+    if (host.includes(".") || host === "localhost") parts = parts.slice(1);
+    else host = "github.com";
+    if (host === "www.github.com") host = "github.com";
+    if (!parts.length) return null;
+    const owner = parts[0].toLowerCase();
+    if (parts.length === 1) return { kind: "org", address: `${host}/${owner}`, key: `org:${host}/${owner}`, label: owner };
+    const repo = `${owner}/${parts.slice(1).join("/").toLowerCase()}`;
+    return { kind: "repo", address: `${host}/${repo}`, key: `repo:${host}/${repo}`, label: repo };
+  }
+
+  /** The Edit dialog's sources as they stand: what's typed, whether it can be added, and whether a source is left. */
+  function editPlan(board, draft) {
+    const sources = boardSources(board);
+    const added = list(draft?.added).filter((item) => item && typeof item === "object");
+    const removed = list(draft?.removed);
+    const typed = classifySource(draft?.adding);
+    const problem = !typed ? "" : typed.kind === "folder" ? "Folders can’t be added here: a folder joins when a session works in it."
+      : sources.some((source) => source.key === typed.key) || added.some((item) => item.key === typed.key) ? `${typed.label} is already here.` : "";
+    const left = sources.length - removed.length + added.length + (typed && !problem ? 1 : 0);
+    return { sources, added, removed, typed, problem, emptied: board.kind !== "mandate" && left < 1 };
+  }
+
   function editDialogHtml(board, boards, ctx) {
     const parent = parentBoard(boards, board);
     const others = otherPeople(board.people).filter((person) => person.state === "active");
@@ -1344,24 +1497,43 @@
     const who = names(others);
     let draft = ctx?.drafts?.edit;
     if (!draft || draft.boardId !== board.boardId) {
-      draft = { boardId: board.boardId, name: board.name || "", adding: "", added: [], mandate: board.mandate || "", note: board.yourNote || "" };
+      draft = { boardId: board.boardId, name: board.name || "", adding: "", added: [], removed: [], mandate: board.mandate || "", note: board.yourNote || "" };
       if (ctx?.drafts) ctx.drafts.edit = draft;
     }
-    const sources = boardSources(board);
+    const plan = editPlan(board, draft);
+    const { sources, added, removed, typed, problem } = plan;
     const kind = isOrg(board) ? "Organisation" : parent ? `${parent.name} › sub-board` : board.kind === "mandate" ? "Board for described work" : "Repository";
+    const xBtn = (label, attrMap, undo = false) => `<button type="button" class="ag-src-x${undo ? " undo" : ""}" title="${esc(label)}" aria-label="${esc(label)}"${attrs(attrMap)}>${undo ? "↺" : "×"}</button>`;
+    const have = (source) => {
+      const off = removed.includes(source.key);
+      return `<span class="ag-src${off ? " off" : ""}">${off ? '<span class="ag-red">−</span>' : ""}<span class="ag-src-chip">${sourceChip(source)}</span>${xBtn(off ? `Keep ${shortSource(source)}` : `Remove ${shortSource(source)}`, { "data-sx-edit-remove": source.key }, off)}</span>`;
+    };
+    const fresh = (item) => `<span class="ag-src"><span class="ag-green">+</span>${chipHtml(item.label, item.kind)}${xBtn(`Don’t add ${item.label}`, { "data-sx-edit-unadd": item.key })}</span>`;
+    const gitRow = (label, list1, list2, none) => `<div class="ag-git-row"><span class="ag-git-label">${esc(label)}</span><span class="ag-git-items">${list1.map(have).join("")}${list2.map(fresh).join("")}${list1.length || list2.length ? "" : `<span class="ag-small ag-faint">${esc(none)}</span>`}</span></div>`;
+    const folders = sources.filter((source) => source.kind === "folder");
+    const hint = problem ? `<p class="ag-small ag-red">${esc(problem)}</p>`
+      : typed?.kind === "org" ? `<p class="ag-small ag-muted">Organisation <span class="ag-mono ag-soft">${esc(typed.address)}</span>: every repository under it lands on this board.</p>`
+      : typed?.kind === "repo" ? `<p class="ag-small ag-muted">Repository <span class="ag-mono ag-soft">${esc(typed.address)}</span>.</p>`
+      : '<p class="ag-small ag-muted">An organisation (owner) or one repository (owner/name), as a name, URL or git remote.</p>';
+    const addLabel = typed?.kind === "org" && !problem ? "Add organisation" : typed?.kind === "repo" && !problem ? "Add repository" : "Add";
+    const removedNames = sources.filter((source) => removed.includes(source.key)).map(shortSource);
     return dialog(700, `Edit ${board.name}`, `<div class="ag-row baseline gap12">${h2(esc(`Edit ${board.name}`))}<span class="ag-small ag-muted">${esc(`${kind}${shared ? ` · synced with ${who}` : ""}`)}</span></div>
       ${field({ label: esc(shared ? `Your name for it · only you see it, and ${who} names it whatever they like` : "Name"), value: draft.name, bind: "edit.name" })}
-      <div class="ag-col gap8">${sectionLabel("Covers")}
-        ${row(`${board.kind === "mandate" && !list(board.sources).length ? chipHtml("any project", "mandate") : sources.map((source) => sourceChip(source)).join("")}${list(draft.added).map((value) => `<span class="ag-add"><span class="ag-green">+</span>${chipHtml(value)}</span>`).join("")}`)}
-        <div class="ag-row nowrap"><input class="ag-field mono pick tight" data-sx-field="edit.adding" data-sx-enter="edit-add" value="${esc(draft.adding || "")}" placeholder="github.com/owner/repository" />${btn("line", "Add", { "data-sx-edit-add": true }, !String(draft.adding || "").trim())}</div>
-        <p class="ag-small ag-muted">A repository, a whole organisation or a folder.</p></div>
+      <div class="ag-col gap10">${sectionLabel("Git")}
+        ${gitRow("Organisations", sources.filter((source) => source.kind === "org"), added.filter((item) => item.kind === "org"), "None: add one and every repository under it lands here")}
+        ${gitRow("Repositories", sources.filter((source) => source.kind === "repo"), added.filter((item) => item.kind === "repo"), board.kind === "mandate" && !sources.length ? "None: any project that matches the description" : "None")}
+        ${folders.length ? gitRow("Folders", folders, [], "") : ""}
+        <div class="ag-row nowrap"><input class="ag-field mono pick tight" data-sx-field="edit.adding" data-sx-enter="edit-add" value="${esc(draft.adding || "")}" placeholder="github.com/owner  or  github.com/owner/repository" />${btn("line", addLabel, { "data-sx-edit-add": true }, !typed || Boolean(problem))}</div>
+        ${hint}
+        ${removedNames.length ? `<p class="ag-small ag-soft"><span class="ag-red">−</span> ${esc(`${listNames(removedNames)}: ${shared ? "removed if the change passes" : "removed when you save"}. Sessions working there find a board of their own again.`)}</p>` : ""}
+        ${plan.emptied ? '<p class="ag-small ag-red">Keep at least one organisation or repository, or add another first.</p>' : ""}</div>
       <div class="ag-col gap6">${sectionLabel(esc(`Description${shared ? ` · ${who} ${others.length > 1 ? "see" : "sees"} it` : ""}`))}
         ${parent?.mandate ? `<p class="ag-textline"><span class="ag-textline-from">${esc(parent.name)}</span><span class="ag-textline-text">${esc(parent.mandate)}</span></p><p class="ag-tiny ag-faint pullup">${esc(`From ${parent.name}: change it there.`)}</p>` : ""}
         ${field({ value: draft.mandate, rows: 2, bind: "edit.mandate", placeholder: "What belongs on this board" })}</div>
       ${shared ? `<div class="ag-col gap6">${sectionLabel("Private instruction · only your agents see it")}${field({ value: draft.note, bind: "edit.note", placeholder: "For example: say which branch you’re on in every post" })}
         ${parent ? `<p class="ag-small">${textLink(esc(`+ Add one for all of ${parent.name}`), { "data-sx-modal-close": true, "data-sx-open": parent.boardId })}</p>` : ""}</div>` : ""}
       ${shared ? callout(esc(`${who} ${others.length > 1 ? "vote" : "votes"} on the source and the description`), esc(`They apply once more than half of ${possessive(board.name)} people agree${others.length === 1 ? ": with two of you, that’s both" : ""}. Until then the current ones stay. Your private instruction saves now.`), { tone: "neutral" }) : ""}
-      <div class="ag-row ag-foot">${btn("primary", shared ? "Save and propose" : "Save", { "data-sx-edit-save": board.boardId }, pending(ctx, "edit"))}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, "edit")}<span class="ag-fill"></span>${shared ? btn("danger", esc(parent ? `Stop syncing ${board.name}` : `Leave ${board.name}`), { "data-sx-modal": "leave" }) : ""}</div>`);
+      <div class="ag-row ag-foot">${btn("primary", shared ? "Save and propose" : "Save", { "data-sx-edit-save": board.boardId }, pending(ctx, "edit") || plan.emptied)}${btn("quiet", "Cancel", { "data-sx-modal-close": true })}${errorText(ctx, "edit")}<span class="ag-fill"></span>${shared ? btn("danger", esc(parent ? `Stop syncing ${board.name}` : `Leave ${board.name}`), { "data-sx-modal": "leave" }) : ""}</div>`);
   }
 
   function historyDate(at) {
@@ -1373,7 +1545,10 @@
   function historySummary(change) {
     const who = change.yours ? "You" : firstName(change.proposedBy);
     const adds = list(change.addSources).map(shortSource);
+    const removes = list(change.removeSources).map(shortSource);
+    if (adds.length && removes.length) return `${who} proposed adding ${listNames(adds)} and removing ${listNames(removes)}`;
     if (adds.length) return `${who} proposed adding ${listNames(adds)}`;
+    if (removes.length) return `${who} proposed removing ${listNames(removes)}`;
     if (change.description) return `${who} proposed a new description`;
     return `${who} proposed a change`;
   }
@@ -1388,12 +1563,16 @@
       if (change.joined) return entry(historyDate(change.proposedAt), "Synced", "muted", `${firstName(change.joined)} joined${change.via ? ` through ${change.via}` : ""}`, "", "Changes need a majority from here on.");
       const status = change.status === "passed" ? ["Passed", "green"] : change.status === "failed" ? ["Didn’t pass", "red"] : change.status === "withdrawn" ? ["Withdrawn", "muted"] : ["Open", "amber"];
       const votes = list(change.votes).map((vote) => `${vote.you ? "You" : firstName(vote.name)} ${vote.vote}${vote.reason ? `: “${vote.reason}”` : ""}`);
-      return entry(historyDate(change.decidedAt || change.proposedAt), status[0], status[1], historySummary(change), changeDiffHtml(change), [...votes, `${change.yes} of ${change.people}`].join(" · "));
+      const comments = list(change.replies).map((reply) => diffRow(reply.you ? "You" : firstName(reply.name), esc(`“${reply.text}”`))).join("");
+      return entry(historyDate(change.decidedAt || change.proposedAt), status[0], status[1], historySummary(change), `${changeDiffHtml(change)}${comments}`, [...votes, `${change.yes} of ${change.people}`].join(" · "));
     }).join("");
     let created = "";
     if (history?.createdAt) {
-      const added = new Set(changes.filter((change) => change.status === "passed").flatMap((change) => list(change.addSources).map((source) => source.key)));
-      const first = boardSources(board).filter((source) => !added.has(source.key));
+      const passed = changes.filter((change) => change.status === "passed");
+      const added = new Set(passed.flatMap((change) => list(change.addSources).map((source) => source.key)));
+      // What it covered when it was made: today's sources, less the ones changes added, plus the ones they took off.
+      const taken = passed.flatMap((change) => list(change.removeSources)).filter((source, index, all) => all.findIndex((other) => other.key === source.key) === index);
+      const first = [...boardSources(board), ...taken.filter((source) => !boardSources(board).some((other) => other.key === source.key))].filter((source) => !added.has(source.key));
       created = entry(historyDate(history.createdAt), "Created", "muted", `${list(board.people).find((person) => person.you) ? "You" : "Someone"} created ${board.name}`, first.length ? diffRow("Covers", first.map((source) => sourceChip(source)).join("")) : "");
     }
     const state = !history || history.loading ? para("Loading…", "muted") : history.error ? `<p class="ag-red">${esc(history.error)}</p>` : "";
@@ -1476,6 +1655,287 @@
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // The small card (approved "Small pill" canvas page, 2026-12-10, frames
+  // P1–P7): what needs you, who is working, answering a question, voting,
+  // picking one board and its latest few results. Everything else (new board,
+  // invite, edit, descriptions, history, joining, the full feed, a session's
+  // plan and files) is on the full Agents page, which ↗ opens at the same spot.
+
+  const C_ARROW = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6 3.5h6.5V10M12.5 3.5l-8 8"/></svg>';
+  const C_CHEVRON = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>';
+  const C_CHECK = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+  const C_FIRST = '<svg viewBox="0 0 40 40" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="6" y="8" width="28" height="24" rx="4"/><path d="M12 16h10M12 21h16M12 26h7"/><circle class="agc-first-dot" cx="29" cy="16" r="2" stroke="none"/></svg>';
+  const C_STATE = {
+    needs_input: ["Waiting for your answer", "amber"], working: ["Working now", "green"], idle: ["Idle", "muted"],
+    dormant: ["Quiet for a while", "muted"], failed: ["Stopped with an error", "red"], ended: ["Finished", "muted"],
+  };
+
+  /** A board and the boards inside it in the tree (an organisation's repositories). */
+  function boardFamily(boards, boardId) {
+    const ids = new Set(boardId ? [boardId] : []);
+    const node = boardTree(boards).find((item) => item.board.boardId === boardId);
+    for (const child of node ? node.children : []) ids.add(child.boardId);
+    return ids;
+  }
+
+  function openChangeFor(change) {
+    return change && !["passed", "failed", "withdrawn"].includes(change.status) && !change.yours && !change.yourVote;
+  }
+
+  /**
+   * What waits on the person, newest kinds first as on frame P1: a session's
+   * question, a proposal they have not voted on, someone waiting for them to
+   * confirm what syncs, an invitation. One board narrows it to that board and
+   * the boards inside it; invitations show only under All boards.
+   */
+  function compactAsks(overview, boardId, now = Date.now()) {
+    const boards = list(overview?.boards);
+    const scope = boardId ? boardFamily(boards, boardId) : null;
+    const nameOf = (id, fallback = "") => boards.find((board) => board.boardId === id)?.name ?? fallback;
+    const items = [];
+    for (const session of list(overview?.now?.needsMe)) {
+      if (scope && !scope.has(session.boardId || "")) continue;
+      const where = scope ? "" : nameOf(session.boardId, session.boardName || "");
+      items.push({ kind: "question", key: `q:${session.memberId}`, boardId: session.boardId || "", title: session.label,
+        detail: ["Asks you a question", where, shortAgo(session.lastActivityAt, now)].filter(Boolean).join(" · "), screen: `session:${session.memberId}` });
+    }
+    for (const board of boards) {
+      if (scope && !scope.has(board.boardId)) continue;
+      for (const change of list(board.openChanges)) {
+        if (!openChangeFor(change)) continue;
+        items.push({ kind: "vote", key: `v:${change.changeId}`, boardId: board.boardId, title: `${firstName(change.proposedBy)} proposes a change to ${board.name}`,
+          detail: `Your vote · ${change.yes || 0} of ${change.people || 0} agree so far`, screen: `change:${board.boardId}:${change.changeId}` });
+      }
+      for (const item of list(board.arbitrations)) {
+        if (item.status !== "proposed") continue;
+        items.push({ kind: "review", key: `r:${board.boardId}:${item.userId}`, boardId: board.boardId, title: `${firstName(item.name)} wants to join ${board.name}`,
+          detail: "Confirm what syncs, on the full page", full: board.boardId });
+      }
+    }
+    if (!scope) for (const invite of list(overview?.invites)) {
+      items.push({ kind: "invite", key: `i:${invite.boardId}`, boardId: invite.boardId, title: `${firstName(invite.invitedBy)} invited you to ${invite.name}`,
+        detail: `Invitation · ${shortAgo(invite.invitedAt, now)}`, screen: `invite:${invite.boardId}` });
+    }
+    return items;
+  }
+
+  /** Sessions working now, by board (frame P1); on one board its own come first, unlabelled (frame P5). */
+  function compactWorking(overview, boardId) {
+    const boards = list(overview?.boards);
+    const scope = boardId ? boardFamily(boards, boardId) : null;
+    const groups = new Map();
+    for (const session of list(overview?.now?.working)) {
+      if (session.state !== "working") continue;
+      const id = session.boardId || "";
+      if (scope && !scope.has(id)) continue;
+      const key = boardId && id === boardId ? "here" : `board:${id}`;
+      if (!groups.has(key)) groups.set(key, { key, label: key === "here" ? "" : boards.find((board) => board.boardId === id)?.name ?? session.boardName ?? "Another board", sessions: [] });
+      groups.get(key).sessions.push(session);
+    }
+    const ordered = [...groups.values()].sort((a, b) => (a.key === "here" ? -1 : b.key === "here" ? 1 : 0));
+    return { groups: ordered, count: ordered.reduce((total, group) => total + group.sessions.length, 0) };
+  }
+
+  /** What the board menu says beside a board (frame P4): "● 2 · 2 need you", "2 today", "just you" or "quiet". */
+  function compactPickerMeta(overview, board) {
+    const family = boardFamily(list(overview?.boards), board.boardId);
+    const working = list(overview?.now?.working).filter((session) => session.state === "working" && family.has(session.boardId || "")).length;
+    const asks = compactAsks(overview, board.boardId).filter((item) => item.boardId === board.boardId).length;
+    if (working || asks) return { text: [working ? `● ${working}` : "", asks ? `${asks} need${asks === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" · "), tone: asks ? "amber" : "green" };
+    const today = postsToday(overview, board.boardId);
+    if (today) return { text: `${today} today`, tone: "muted" };
+    if (board.inactive) return { text: "off", tone: "muted" };
+    return { text: otherPeople(board.people).some((person) => person.state === "active") ? "quiet" : "just you", tone: "muted" };
+  }
+
+  function compactSession(overview, memberId) {
+    const now = overview?.now || {};
+    return [...list(now.needsMe), ...list(now.working), ...list(now.done)].find((session) => session.memberId === memberId) || null;
+  }
+
+  function cAttrs(map) { return attrs(map); }
+  function cFull(label, target, extra = {}, cls = "agc-full") {
+    return `<button type="button" class="${cls}"${cAttrs({ "data-sx-cfull": target, ...extra })}>${label}${C_ARROW}</button>`;
+  }
+  function cHead(text, tone = "") { return `<h2 class="agc-head${tone ? ` ${tone}` : ""}">${text}</h2>`; }
+
+  function compactAskHtml(item) {
+    const act = item.full ? { "data-sx-cfull": item.full } : { "data-sx-cscreen": item.screen };
+    return `<button type="button" class="agc-ask"${cAttrs(act)}><span class="agc-ask-top"><span class="agc-dot amber" aria-hidden="true"></span><span class="agc-ask-title">${esc(item.title)}</span></span><span class="agc-ask-detail">${esc(item.detail)}</span></button>`;
+  }
+
+  function compactWorkingRowHtml(session, now) {
+    const who = firstName(session.person);
+    return `<button type="button" class="agc-row" data-sx-cscreen="session:${esc(session.memberId)}"><span class="agc-dot green" aria-hidden="true"></span><span class="agc-row-title">${esc(session.label)}</span><span class="agc-row-meta${session.person ? " person" : ""}">${esc(who)} · ${esc(shortAgo(session.lastActivityAt, now))}</span></button>`;
+  }
+
+  function compactMenuHtml(overview, ctx) {
+    const selected = ctx?.compact?.board || null;
+    const item = (label, { board = "", child = false, serif = false, meta = null, on = false } = {}) =>
+      `<button type="button" role="menuitem" class="agc-menu-item${child ? " child" : ""}${on ? " on" : ""}" data-sx-cboard="${esc(board)}"><span class="agc-menu-name${serif ? " serif" : ""}">${esc(label)}</span>${meta ? `<span class="agc-menu-meta ${meta.tone}">${esc(meta.text)}</span>` : ""}${on ? `<span class="agc-menu-check">${C_CHECK}</span>` : ""}</button>`;
+    const rows = [item("All boards", { on: !selected })];
+    for (const node of boardTree(list(overview?.boards))) {
+      rows.push(item(node.board.name, { board: node.board.boardId, serif: true, meta: compactPickerMeta(overview, node.board), on: selected === node.board.boardId }));
+      for (const child of node.children) rows.push(item(child.name, { board: child.boardId, child: true, meta: compactPickerMeta(overview, child), on: selected === child.boardId }));
+    }
+    return `<div class="agc-menu" role="menu" aria-label="Boards">${rows.join("")}<span class="agc-menu-rule" aria-hidden="true"></span>${cFull("New board, invite, edit: full page", selected || "", { role: "menuitem" }, "agc-menu-full")}</div>`;
+  }
+
+  function compactHomeHtml(overview, ctx) {
+    const now = ctx?.now || Date.now();
+    const compact = ctx?.compact || {};
+    const boards = list(overview?.boards);
+    const boardId = boards.some((board) => board.boardId === compact.board) ? compact.board : null;
+    const board = boardId ? boards.find((item) => item.boardId === boardId) : null;
+    const parent = boardId ? parentBoard(boards, boardId) : null;
+    const asks = compactAsks(overview, boardId, now);
+    const { groups, count } = compactWorking(overview, boardId);
+    const finished = list(overview?.now?.done).filter((session) => now - timeOf(session.endedAt || session.lastActivityAt) <= FINISHED_WINDOW_MS);
+    const label = board ? `${parent ? `<span class="agc-filter-parent">${esc(parent.name)} ›</span>` : ""}${esc(board.name)}` : "All boards";
+    let body = `<div class="agc-filter"><button type="button" class="agc-filter-btn${board ? " on" : ""}" data-sx-cpick aria-haspopup="menu" aria-expanded="${compact.picker ? "true" : "false"}">${label}${C_CHEVRON}</button><span class="agc-grow"></span><span class="agc-filter-count">${count} working</span></div>`;
+    if (asks.length) body += `${cHead(`Needs you · ${asks.length}`, "amber")}<div class="agc-asks">${asks.map(compactAskHtml).join("")}</div>`;
+    body += cHead(`Working now · ${count}`, asks.length ? "gap" : "");
+    if (!count) body += `<p class="agc-quiet">No session is working right now.</p>`;
+    for (const group of groups) body += `${group.label ? `<p class="agc-group">${esc(group.label)}</p>` : ""}${group.sessions.map((session) => compactWorkingRowHtml(session, now)).join("")}`;
+    if (board) {
+      const posts = compact.posts && compact.postsFor === boardId ? feedPosts(compact.posts, "results").slice(0, 3) : [];
+      if (posts.length) {
+        body += `${cHead("Latest", "gap")}${posts.map((post, index) => {
+          const kind = postKind(post);
+          return `<button type="button" class="agc-post${index === posts.length - 1 ? " last" : ""}" data-sx-cfull="${esc(boardId)}" data-sx-cfull-post="${esc(post.postId)}"><span class="agc-post-meta ${kind.tone}">${esc(`${kind.label} · ${firstName(post.person)} · ${postAge(post.createdAt, now)}`)}</span><span class="agc-post-title">${esc(post.title)}</span></button>`;
+        }).join("")}`;
+      }
+    } else if (compact.finished && finished.length) {
+      body += `${cHead("Finished this hour", "gap")}${finished.map((session) => `<button type="button" class="agc-row done" data-sx-cscreen="session:${esc(session.memberId)}"><span class="agc-dot done" aria-hidden="true"></span><span class="agc-row-title">${esc(session.label)}</span><span class="agc-row-meta">${esc(`${firstName(session.person)} · ${shortAgo(session.endedAt || session.lastActivityAt, now)}`)}</span></button>`).join("")}`;
+    }
+    let foot;
+    if (board) {
+      const people = list(board.people).filter((person) => person.state === "active");
+      const others = otherPeople(people);
+      const synced = others.length ? `Synced with ${listNames(others.map((person) => firstName(person.name)))}` : "Just you";
+      foot = `<span class="agc-foot-text">${others.length ? `<span class="agc-avs">${people.slice(0, 3).map((person, index) => `<span class="agc-av av${avatarIndex(person.name)}${index ? " overlap" : ""}">${esc(initials(person.name))}</span>`).join("")}</span>` : ""}${esc(synced)}</span><span class="agc-grow"></span>${cFull(`Open ${esc(board.name)}`, boardId)}`;
+    } else {
+      foot = `<span class="agc-foot-text">Finished this hour: ${finished.length}${finished.length ? ` · <button type="button" class="agc-link" data-sx-cfinished>${compact.finished ? "Hide" : "Show"}</button>` : ""}</span><span class="agc-grow"></span>${cFull("Full page", "")}`;
+    }
+    return { body, foot, menu: compact.picker ? compactMenuHtml(overview, ctx) : "" };
+  }
+
+  function compactBackHtml(right = "") {
+    return `<div class="agc-back"><button type="button" class="agc-back-btn" data-sx-cback>‹ Agents</button><span class="agc-grow"></span>${right}</div>`;
+  }
+
+  function compactSessionHtml(overview, ctx, memberId) {
+    const now = ctx?.now || Date.now();
+    const session = compactSession(overview, memberId);
+    if (!session) {
+      const sent = ctx?.sent?.[memberId];
+      return `${compactBackHtml()}<div class="agc-page"><p class="agc-text muted">${esc(sent ? `Sent: “${sent}”. The session has your answer.` : "This session is no longer on your boards.")}</p></div>`;
+    }
+    const boards = list(overview?.boards);
+    const boardName = boards.find((board) => board.boardId === session.boardId)?.name || session.boardName || "";
+    const [stateText, tone] = C_STATE[session.state] || [String(session.state || ""), "muted"];
+    const files = Number(session.dirtyCount ?? list(session.dirtyFiles).length) || 0;
+    const meta = [firstName(session.person), session.branch, boardName, files ? `${files} file${files === 1 ? "" : "s"} changed` : ""].filter(Boolean).join(" · ");
+    const asking = session.state === "needs_input" && session.pendingQuestion && !session.person;
+    const key = `member:${session.memberId}`;
+    const busy = pending(ctx, key);
+    let page = `<p class="agc-kicker ${tone}">● ${esc(stateText)} · ${esc(postAge(session.lastActivityAt, now))}</p><h1 class="agc-title">${esc(session.label)}</h1><p class="agc-mono">${esc(meta)}</p>`;
+    if (asking) {
+      const text = ctx?.answer?.memberId === session.memberId ? ctx.answer.text ?? "" : "";
+      const options = list(session.pendingAnswers).map((choice, index) => `<button type="button" class="agc-btn ${index === 0 ? "primary" : "amber"}" data-sx-answer-option="${esc(choice)}" data-sx-answer-member="${esc(session.memberId)}"${busy ? " disabled" : ""}>${esc(choice)}</button>`).join("");
+      page += `<div class="agc-ask-box"><p class="agc-ask-head">It asks you</p><p class="agc-ask-q">${esc(`“${session.pendingQuestion}”`)}</p>
+        <textarea class="agc-answer" rows="1" aria-label="Your answer" data-sx-field="answer.${esc(session.memberId)}" placeholder="Write an answer, or pick one below…">${esc(text)}</textarea>
+        <div class="agc-actions">${options}<span class="agc-grow"></span><button type="button" class="agc-btn quiet" data-sx-answer-send="${esc(session.memberId)}"${busy ? " disabled" : ""}>Send</button></div>${errorText(ctx, key)}</div>`;
+    } else if (session.overviewLine) {
+      page += `<p class="agc-text">${esc(session.overviewLine)}</p>`;
+    }
+    const overlap = list(session.overlaps)[0];
+    if (overlap) {
+      const file = list(overlap.editingNow)[0] || list(overlap.claimedPaths)[0] || "";
+      page += `<p class="agc-overlap">Overlaps ${esc(overlap.person ? `${firstName(overlap.person)}’s` : "your")} “${esc(overlap.label || "session")}”${file ? ` in <span class="agc-mono-inline">${esc(String(file).split("/").pop())}</span>` : ""}</p>`;
+    }
+    return `${compactBackHtml(cFull("Full details", session.boardId || "", { "data-sx-cfull-session": session.memberId }))}<div class="agc-page">${page}</div>`;
+  }
+
+  function compactChangeHtml(overview, ctx, boardId, changeId) {
+    const now = ctx?.now || Date.now();
+    const board = list(overview?.boards).find((item) => item.boardId === boardId);
+    const change = list(board?.openChanges).find((item) => item.changeId === changeId);
+    if (!board || !change) return `${compactBackHtml()}<div class="agc-page"><p class="agc-text muted">This proposal has been decided or withdrawn.</p></div>`;
+    const key = `change:${change.changeId}`;
+    const busy = pending(ctx, key);
+    const parts = [];
+    const add = list(change.addSources), remove = list(change.removeSources);
+    if (add.length || remove.length) parts.push(`<span class="agc-label">Covers</span>${add.map((source) => `<span class="agc-src add">+ ${esc(String(source.key || "").replace(/^(repo|org|folder):/, "") || source.name)}</span>`).join("")}${remove.map((source) => `<span class="agc-src remove">− ${esc(String(source.key || "").replace(/^(repo|org|folder):/, "") || source.name)}</span>`).join("")}`);
+    if (change.description) parts.push(`<span class="agc-label">Description</span><span class="agc-box-text">${textDiffInline(change.description.from || "", change.description.to || "")}</span>`);
+    if (change.reason) parts.push(`<span class="agc-label">Why</span><span class="agc-box-text">${esc(`“${change.reason}”`)}</span>`);
+    const votes = list(change.votes).filter((vote) => !vote.you);
+    const you = change.yourVote ? `You, ${change.yourVote}` : "You, not yet";
+    const youName = ctx?.youName || "You";
+    return `${compactBackHtml()}<div class="agc-page">
+      <p class="agc-kicker amber">${esc(`Proposal · ${board.name} · ${postAge(change.proposedAt, now)}`)}</p>
+      <h1 class="agc-title">${esc(`${firstName(change.proposedBy)} proposes a change to ${board.name}`)}</h1>
+      <p class="agc-text muted">${esc(`It applies once more than half of ${board.name}’s people agree. Until then, agents follow the current description.`)}</p>
+      <div class="agc-box">${parts.join("")}</div>
+      <p class="agc-votes">${votes.map((vote) => `<span class="agc-av av${avatarIndex(vote.name)}">${esc(initials(vote.name))}</span><span class="agc-vote-on">${esc(`${firstName(vote.name)}, ${vote.vote === "yes" ? "yes" : "no"}`)}</span>`).join("")}<span class="agc-av av${avatarIndex(youName)} gap">${esc(initials(youName))}</span><span>${esc(you)}</span><span class="agc-grow"></span><span>${esc(`${change.yes || 0} of ${change.people || 0}`)}</span></p>
+      <div class="agc-actions top"><button type="button" class="agc-btn primary roomy" data-sx-cvote="yes" data-sx-cvote-board="${esc(board.boardId)}" data-sx-cvote-change="${esc(change.changeId)}"${busy ? " disabled" : ""}>Agree</button><button type="button" class="agc-btn line" data-sx-cvote="no" data-sx-cvote-board="${esc(board.boardId)}" data-sx-cvote-change="${esc(change.changeId)}"${busy ? " disabled" : ""}>Disagree</button><span class="agc-grow"></span>${cFull(`Reply to ${esc(firstName(change.proposedBy))}`, board.boardId)}</div>
+      ${errorText(ctx, key)}</div>`;
+  }
+
+  /** The old and new description: the words they share, the old ending struck, the new one added. */
+  function textDiffInline(from, to) {
+    const a = String(from).split(/(\s+)/), b = String(to).split(/(\s+)/);
+    let index = 0;
+    while (index < a.length && index < b.length && a[index] === b[index]) index += 1;
+    const same = a.slice(0, index).join(""), removed = a.slice(index).join("").trim(), added = b.slice(index).join("").trim();
+    return `${esc(same)}${removed ? `<del>${esc(removed)}</del>` : ""}${removed && added ? " " : ""}${added ? `<ins>${esc(added)}</ins>` : ""}`;
+  }
+
+  function compactInviteHtml(overview, ctx, boardId) {
+    const now = ctx?.now || Date.now();
+    const invite = list(overview?.invites).find((item) => item.boardId === boardId);
+    if (!invite) return `${compactBackHtml()}<div class="agc-page"><p class="agc-text muted">This invitation has been answered.</p></div>`;
+    const inviter = firstName(invite.invitedBy);
+    const subs = list(invite.subBoards);
+    const syncing = subs.filter((sub) => sub.syncs).map((sub) => sub.name);
+    const kept = subs.filter((sub) => sub.keptByInviter).map((sub) => sub.name);
+    const onIt = otherPeople(invite.people).filter((person) => person.state === "active");
+    const sinceDate = invite.since ? new Date(invite.since) : null;
+    const since = sinceDate && !Number.isNaN(sinceDate.getTime()) ? `${sinceDate.toLocaleDateString("en-US", { month: "short" })} ${sinceDate.getDate()}` : "";
+    const choice = Boolean(invite.needsChoice) || list(invite.mergesWith).length > 0;
+    const key = `answer:${invite.boardId}`;
+    const armed = ctx?.armed === `decline:${invite.boardId}`;
+    const actions = armed
+      ? `<p class="agc-text">${esc(`Decline the invitation to ${invite.name}? Nothing of yours is shared.`)}</p><div class="agc-actions"><button type="button" class="agc-btn primary" data-sx-answer="decline" data-sx-answer-board="${esc(invite.boardId)}"${pending(ctx, key) ? " disabled" : ""}>Decline</button><button type="button" class="agc-btn quiet" data-sx-armed-cancel>Cancel</button></div>`
+      : `<div class="agc-actions top">${cFull("Review and join", `invite:${invite.boardId}`, {}, "agc-btn primary mid")}<button type="button" class="agc-btn line mid" data-sx-decline="${esc(invite.boardId)}">Decline</button></div>`;
+    return `${compactBackHtml()}<div class="agc-page">
+      <p class="agc-kicker amber">${esc(`Invitation · ${postAge(invite.invitedAt, now)}`)}</p>
+      <h1 class="agc-title">${esc(`${inviter} invited you to ${invite.name}`)}</h1>
+      <p class="agc-text soft">${esc(`${syncing.length ? `${listNames(syncing)} would sync with you.` : `${invite.name} would sync with you.`}${kept.length ? ` ${inviter} keeps ${listNames(kept)} to themselves.` : ""}`)}</p>
+      ${onIt.length ? `<p class="agc-onit">${onIt.slice(0, 3).map((person) => `<span class="agc-av av${avatarIndex(person.name)}">${esc(initials(person.name))}</span>`).join("")}${esc(`On it: ${listNames(onIt.map((person) => firstName(person.name)))}${invite.postCount !== undefined ? ` · ${invite.postCount} posts${since ? ` since ${since}` : ""}` : ""}`)}</p>` : ""}
+      <div class="agc-box"><p class="agc-box-head">Joining shares everything, both ways</p><p class="agc-box-text">Posts, uncommitted files, folder paths, branch names and notes between sessions. Nothing shared can be taken back.</p></div>
+      <p class="agc-text muted">${esc(choice ? "You have a board that covers the same work, so joining needs a choice. The full page walks you through it." : "You choose what syncs on the full page before anything is shared.")}</p>
+      ${actions}${errorText(ctx, key)}</div>`;
+  }
+
+  function compactFirstHtml() {
+    return `<div class="agc-first"><span class="agc-first-icon">${C_FIRST}</span><h1 class="agc-title">See what your AI sessions are doing</h1>
+      <p class="agc-text muted">A board collects what your Claude Code and Codex sessions plan, decide and finish in a repository. Once you have one, their questions show up here for you to answer.</p>
+      <div class="agc-actions top">${cFull("Set up a board", "", {}, "agc-btn primary first")}</div><p class="agc-first-note">Opens the full page.</p></div>`;
+  }
+
+  /** The small card's Agents tab: { body, foot, menu } for the screen it is on. */
+  function compactHtml(overview, ctx) {
+    const boards = list(overview?.boards);
+    if (!boards.length && !list(overview?.invites).length) return { body: compactFirstHtml(), foot: "", menu: "" };
+    const screen = String(ctx?.compact?.screen || "");
+    if (screen.startsWith("session:")) return { body: compactSessionHtml(overview, ctx, screen.slice(8)), foot: "", menu: "" };
+    if (screen.startsWith("change:")) { const [, boardId, changeId] = screen.split(":"); return { body: compactChangeHtml(overview, ctx, boardId, changeId), foot: "", menu: "" }; }
+    if (screen.startsWith("invite:")) return { body: compactInviteHtml(overview, ctx, screen.slice(7)), foot: "", menu: "" };
+    return compactHomeHtml(overview, ctx);
+  }
+
   /** When the overview was fetched and the refresh button: shown in the window's top row beside the logo. */
   function freshHtml(ctx) {
     const updated = `Updated ${ctx?.fetchedAt ? clockTime(new Date(ctx.fetchedAt).toISOString()) : "…"}`;
@@ -1493,9 +1953,11 @@
     authorityLabel, responseLabel, alertReason, hasHiddenDirective, endeavourLabel, intentStateLabel, closeReasonLabel,
     proofLinks, overviewCounts, relativeTime, clockTime, dirtySummary,
     defaultBoardId, isSignificant, isPlanPost, boardSources, orgPrefixes, boardTree, parentBoard, initials, needsYourVote, otherPeople,
-    workingNow, feedPosts, dayLabel, feedDays, FEED_FILTERS, orgAddress, shortSource, textDiff, postKind,
+    workingNow, feedPosts, dayLabel, feedDays, FEED_FILTERS, orgAddress, classifySource, editPlan, shortSource, textDiff, postKind,
     treeLit, pickerPlan, pickerDraft, chooseDraftFor, choosePlan, subBoardsOf, resolveSelection,
+    proposalHtml, changeDiffHtml, openPostOf, postPanelHtml,
     treeHtml, chipsHtml, workingRailHtml, boardPageHtml, sessionPageHtml, invitationHtml, chooseWhatSyncsHtml, reviewHtml, dialogHtml, mainHtml, agentsHtml,
     freshHtml, messageHtml,
+    compactHtml, compactAsks, compactWorking, compactPickerMeta,
   };
 });

@@ -273,7 +273,7 @@ test("a board says what it covers, plainly", () => {
   const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   const me = { relayUserId: "u", name: "Shane Acton", state: "active", you: true };
   const page = (board, detail = { board, sessions: [], threads: [], posts: [] }) => text(view.agentsHtml({ boards: [board], invites: [], now: {} }, { now: Date.now(), selected: board.boardId, detail, drafts: {} }).main);
-  assert.match(page({ boardId: "b", name: "relay", key: "repo:github.com/SendRelays/relay", kind: "repo", sources: [{ key: "repo:github.com/SendRelays/relay", kind: "repo", name: "github.com/SendRelays/relay" }], people: [me], alone: true }), /Covers github\.com\/SendRelays\/relay/);
+  assert.match(page({ boardId: "b", name: "relay", key: "repo:github.com/SendRelays/relay", kind: "repo", sources: [{ key: "repo:github.com/SendRelays/relay", kind: "repo", name: "github.com/SendRelays/relay" }], people: [me], alone: true }), /Covers SendRelays\/relay/, "named from the key, without the host");
   assert.match(page({ boardId: "m", name: "Product thinking", key: "mandate:m", kind: "mandate", sources: [], mandate: "Product thinking, at length.", people: [me], alone: true }), /Covers any project/);
 });
 

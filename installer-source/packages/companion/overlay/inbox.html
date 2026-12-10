@@ -2917,6 +2917,132 @@
     --ag-scrim:rgba(20,17,15,.62); --ag-av-text:#ece6dd; --ag-dialog:#2e2925; --ag-pick-line:#6a6157; --ag-ask-on:#40382f; --ag-placeholder:#7d746a;
   }
   .sessions-side[hidden] { display:none; }
+  /* ---- AGENTS, THE SMALL CARD (.agc-*): the approved "Small pill" canvas
+     page (2026-12-10, frames P1–P7), drawn in the pill's own colours. What
+     needs you, who is working, a question, a vote, one board's latest; the
+     full page (the expanded app) has the rest. */
+  :root {
+    --agc-amber-bg:#F6ECDF; --agc-amber-line:#DDBF98; --agc-edge:rgba(56,49,44,.18); --agc-line:rgba(56,49,44,.10);
+    --agc-menu-bg:#FFFFFF; --agc-menu-edge:rgba(56,49,44,.16); --agc-menu-on:rgba(56,49,44,.06); --agc-chip-on:rgba(56,49,44,.06);
+    --agc-green:#1A7F37; --agc-purple:#6F4FA3; --agc-field:#FFFFFF; --agc-av-text:#F6F1EA;
+  }
+  :root[data-theme="dark"] {
+    --agc-amber-bg:#35302A; --agc-amber-line:#6B5536; --agc-edge:#45403A; --agc-line:#36312C;
+    --agc-menu-bg:#322D29; --agc-menu-edge:#4A433D; --agc-menu-on:#3D3732; --agc-chip-on:#38332E;
+    --agc-green:#8FD398; --agc-purple:#C9B2E8; --agc-field:#221F1C; --agc-av-text:#ECE6DD;
+  }
+  .scroll:has(#sessionsView:not(.hidden) .agc) { display:flex; flex-direction:column; padding-bottom:0; }
+  #sessionsView:has(.agc), #sessionsBody:has(.agc) { flex:1 0 auto; display:flex; flex-direction:column; }
+  .agc { position:relative; flex:1 0 auto; display:flex; flex-direction:column; color:var(--ink); font:13px/normal var(--sans); }
+  .agc button { cursor:pointer; }
+  .agc button:disabled { opacity:.5; cursor:not-allowed; }
+  .agc-grow { flex:1; }
+  .agc-filter { flex:none; display:flex; align-items:center; gap:8px; padding:2px 16px 8px 12px; }
+  .agc-filter-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--agc-edge); border-radius:999px; padding:4px 10px 4px 12px; font-size:12px; color:var(--ink); }
+  .agc-filter-btn.on { background:var(--agc-chip-on); border-color:var(--agc-menu-edge); }
+  .agc-filter-btn:hover { background:var(--wash-2); }
+  .agc-filter-parent { color:var(--muted); }
+  .agc-filter-count { color:var(--muted); font-size:11.5px; }
+  .agc-head { padding:4px 16px 6px; font-size:10.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .agc-head.amber { color:var(--warn); }
+  .agc-head.gap { padding:14px 16px 2px; }
+  .agc-asks { flex:none; display:flex; flex-direction:column; gap:6px; padding:0 12px; }
+  .agc-ask { display:flex; flex-direction:column; gap:3px; padding:9px 12px; border-radius:10px; background:var(--agc-amber-bg); border:1px solid var(--agc-amber-line); color:var(--ink); }
+  .agc-ask:hover { filter:brightness(1.04); }
+  .agc-ask-top { display:flex; align-items:center; gap:8px; min-width:0; }
+  .agc-ask-title { flex:1; min-width:0; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .agc-ask-detail { color:var(--warn); font-size:12px; padding-left:15px; }
+  .agc-dot { width:7px; height:7px; flex:none; border-radius:50%; }
+  .agc-dot.amber { background:var(--warn); } .agc-dot.green { background:var(--ok); } .agc-dot.done { background:var(--muted-3); }
+  .agc-group { padding:6px 16px 2px; color:var(--muted); font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; }
+  .agc-row { flex:none; width:100%; height:28px; display:flex; align-items:center; gap:8px; padding:0 16px; color:var(--ink); }
+  .agc-row:hover { background:var(--wash); }
+  .agc-row-title { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .agc-row.done .agc-row-title { color:var(--muted); }
+  .agc-row-meta { flex:none; color:var(--muted); font-size:11.5px; }
+  .agc-row-meta.person { color:var(--agc-purple); }
+  .agc-quiet { padding:2px 16px; color:var(--muted); font-size:12px; }
+  .agc-post { flex:none; width:100%; display:flex; flex-direction:column; gap:2px; padding:8px 16px; border-bottom:1px solid var(--agc-line); color:var(--ink); }
+  .agc-post.last { border-bottom:0; }
+  .agc-post:hover { background:var(--wash); }
+  .agc-post-meta { font-size:11.5px; font-weight:500; color:var(--muted); }
+  .agc-post-meta.green { color:var(--agc-green); } .agc-post-meta.purple { color:var(--agc-purple); } .agc-post-meta.blue { color:var(--accent); }
+  .agc-post-meta.amber { color:var(--warn); } .agc-post-meta.red { color:var(--danger); }
+  .agc-post-title { font-family:var(--serif); font-size:15px; line-height:1.3; }
+  .agc-foot { position:sticky; bottom:0; z-index:3; margin-top:auto; height:42px; flex:none; display:flex; align-items:center; gap:8px; padding:0 16px; border-top:1px solid var(--agc-line); background:var(--bg); }
+  .agc-foot-text { display:inline-flex; align-items:center; gap:7px; min-width:0; color:var(--muted); font-size:12px; white-space:nowrap; }
+  .agc-link { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+  .agc-link:hover, .agc-full:hover { opacity:.8; }
+  .agc-full { flex:none; display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--accent); }
+  .agc-foot .agc-full { font-weight:500; }
+  .agc-avs { display:inline-flex; }
+  .agc-av { width:20px; height:20px; flex:none; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:9px; color:var(--agc-av-text); }
+  .agc-av.av0 { background:var(--ag-av-0); } .agc-av.av1 { background:var(--ag-av-1); } .agc-av.av2 { background:var(--ag-av-2); } .agc-av.av3 { background:var(--ag-av-3); }
+  .agc-av.gap { margin-left:6px; }
+  .agc-foot .agc-av { box-sizing:content-box; width:18px; height:18px; font-size:8px; border:2px solid var(--bg); }
+  .agc-foot .agc-av.overlap { margin-left:-8px; }
+  .agc-menu-scrim { position:absolute; inset:0; z-index:5; }
+  .agc-menu { position:absolute; top:34px; left:12px; z-index:6; width:268px; max-height:360px; overflow-y:auto; display:flex; flex-direction:column; padding:6px; border:1px solid var(--agc-menu-edge); border-radius:12px; background:var(--agc-menu-bg); box-shadow:0 14px 34px -14px rgba(0,0,0,.55); }
+  .agc-menu-item { flex:none; height:30px; display:flex; align-items:center; gap:8px; padding:0 10px; border-radius:7px; color:var(--ink); }
+  .agc-menu-item.child { padding-left:24px; color:var(--ink-2); }
+  .agc-menu-item.on, .agc-menu-item:hover, .agc-menu-full:hover { background:var(--agc-menu-on); }
+  .agc-menu-name { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .agc-menu-name.serif { font-family:var(--serif); font-size:15px; }
+  .agc-menu-meta { flex:none; font-size:11.5px; color:var(--muted); }
+  .agc-menu-meta.green { color:var(--agc-green); } .agc-menu-meta.amber { color:var(--warn); }
+  .agc-menu-check { display:inline-flex; color:var(--accent); }
+  .agc-menu-rule { flex:none; height:1px; margin:5px 4px; background:var(--agc-menu-edge); }
+  .agc-menu-full { flex:none; height:30px; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 10px; border-radius:7px; font-size:12px; color:var(--accent); }
+  .agc-back { flex:none; height:30px; display:flex; align-items:center; padding:0 16px; }
+  .agc-back-btn { color:var(--muted); font-size:12px; }
+  .agc-back-btn:hover { color:var(--ink); }
+  .agc-page { display:flex; flex-direction:column; gap:6px; padding:4px 16px 16px; }
+  .agc-kicker { font-size:12px; font-weight:500; color:var(--muted); }
+  .agc-kicker.amber { color:var(--warn); } .agc-kicker.green { color:var(--ok); } .agc-kicker.red { color:var(--danger); }
+  .agc-title { font-family:var(--serif); font-weight:500; font-size:21px; line-height:1.2; }
+  .agc-mono { color:var(--muted); font-family:var(--mono); font-size:11px; }
+  .agc-text { color:var(--ink-2); font-size:12.5px; line-height:1.5; }
+  .agc-text.muted { color:var(--muted); font-size:12px; }
+  .agc-ask-box { margin-top:6px; display:flex; flex-direction:column; gap:6px; padding:12px; border:1px solid var(--agc-amber-line); border-radius:12px; background:var(--agc-amber-bg); }
+  .agc-ask-head { font-weight:600; font-size:12px; color:var(--warn); }
+  .agc-ask-q { color:var(--ink-2); font-size:12.5px; line-height:1.5; white-space:pre-wrap; }
+  .agc-answer { margin-top:2px; width:100%; min-height:36px; max-height:120px; field-sizing:content; resize:none; padding:8px 10px; border:1px solid var(--agc-edge); border-radius:8px; background:var(--agc-field); color:var(--ink); font:12.5px/1.4 var(--sans); outline:none; }
+  .agc-answer:focus { border-color:var(--agc-amber-line); }
+  .agc-answer::placeholder { color:var(--muted-2); }
+  .agc-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .agc-actions.top { margin-top:6px; }
+  .agc-btn { display:inline-flex; align-items:center; gap:6px; padding:7px 11px; border-radius:8px; font-size:12.5px; color:var(--ink); }
+  .agc-btn.primary { background:var(--ink); color:var(--bg); font-weight:500; }
+  .agc-btn.amber { padding:6px 11px; border:1px solid var(--agc-amber-line); }
+  .agc-btn.line { padding:6px 14px; border:1px solid var(--agc-menu-edge); }
+  .agc-btn.roomy { padding-left:14px; padding-right:14px; }
+  .agc-btn.mid { padding-left:12px; padding-right:12px; }
+  .agc-btn.first { padding:8px 13px; }
+  .agc-btn.quiet { padding:7px 6px; color:var(--muted); }
+  .agc-btn.quiet:hover:not(:disabled) { color:var(--ink); }
+  .agc-btn.primary:hover:not(:disabled) { opacity:.9; }
+  .agc-btn.line:hover:not(:disabled), .agc-btn.amber:hover:not(:disabled) { background:var(--wash-2); }
+  .agc-overlap { margin-top:6px; color:var(--warn); font-size:12px; line-height:1.5; }
+  .agc-mono-inline { font-family:var(--mono); color:var(--ink); }
+  .agc-box { margin-top:4px; display:flex; flex-direction:column; gap:3px; padding:10px 12px; border:1px solid var(--agc-edge); border-radius:12px; background:var(--agc-menu-bg); }
+  .agc-label { font-size:10.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .agc-label:not(:first-child) { margin-top:7px; }
+  .agc-src { font-family:var(--mono); font-size:11.5px; }
+  .agc-src.add { color:var(--agc-green); } .agc-src.remove { color:var(--danger); }
+  .agc-box-head { font-weight:600; font-size:12.5px; }
+  .agc-box-text { color:var(--ink-2); font-size:12px; line-height:1.5; }
+  .agc-box-head + .agc-box-text { color:var(--muted); }
+  .agc-box-text del { color:var(--muted); } .agc-box-text ins { text-decoration:none; color:var(--agc-green); }
+  .agc-votes { margin-top:4px; display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; }
+  .agc-vote-on { color:var(--ink-2); }
+  .agc-onit { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12px; }
+  .agc-first { flex:1 0 auto; display:flex; flex-direction:column; justify-content:center; gap:10px; padding:0 28px 40px; }
+  .agc-first .agc-title { line-height:1.25; }
+  .agc-first .agc-text { font-size:12.5px; line-height:1.55; }
+  .agc-first-icon { display:inline-flex; color:var(--muted-2); }
+  .agc-first-dot { fill:var(--ok); }
+  .agc-first-note { color:var(--muted); font-size:11.5px; }
+  .agc .ag-error { color:var(--danger); font-size:12px; }
   #sessionsBody, #sessionsSide, #agentsLayer { color:var(--ag-text); font:13px/normal var(--ag-sans); }
   :where(#sessionsBody, #sessionsSide, #agentsLayer) :is(h1, h2, h3, p, ul, ol, li) { margin:0; padding:0; list-style:none; font-weight:inherit; font-size:inherit; }
   :where(#sessionsBody, #sessionsSide, #agentsLayer) button { appearance:none; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
@@ -2997,6 +3123,8 @@
   .ag-field.tight { padding:8px 12px; line-height:normal; }
   .ag-field::placeholder, .ag-bare::placeholder { color:var(--ag-placeholder); }
   .ag-field:focus { outline:none; border-color:var(--ag-pick-line); }
+  /* The board's name, renamed in place beside the pencil: the title's own type. */
+  .ag-field[data-sx-enter="rename-save"] { font:500 24px/1.2 var(--ag-serif) !important; padding:5px 10px; }
   .ag-field-label { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--ag-soft); }
   .ag-bare { width:100%; padding:10px 0; border:0; background:transparent; color:var(--ag-text); outline:none; }
   .ag-h1 { font:500 30px/1.2 var(--ag-serif) !important; color:var(--ag-text); }
@@ -3091,9 +3219,26 @@
   .ag-pick-dot.amber { background:var(--ag-amber); }
   /* Working now */
   .ag-working { display:flex; flex-direction:column; gap:2px; padding:22px 16px; background:var(--ag-rail); }
-  .ag-shell.wide .ag-working { flex:none; width:300px; box-sizing:border-box; overflow-y:auto; border-left:1px solid var(--ag-line); }
+  .ag-shell.wide .ag-working { flex:none; width:var(--ag-right, 300px); min-width:var(--ag-right, 300px); box-sizing:border-box; overflow-y:auto; }
   .ag-shell:not(.wide) .ag-working { margin:0 16px 16px; padding:14px 12px; border:1px solid var(--ag-line); border-radius:12px; }
-  .ag-working-head { margin-bottom:10px !important; font-size:12px !important; font-weight:600 !important; letter-spacing:.06em; text-transform:uppercase; color:var(--ag-muted); }
+  /* Working now (Shane, 2026-12-10): the column's title over a rule, this board's sessions in a
+     tinted panel, a ruled "Other boards" divider, and each session on two lines. */
+  .ag-working-head { margin:0 !important; font-size:15px !important; font-weight:600 !important; color:var(--ag-text); }
+  .ag-working-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding-bottom:9px; margin-bottom:12px; border-bottom:1px solid var(--ag-line); }
+  .ag-working-count { font-size:12px; color:var(--ag-muted); white-space:nowrap; }
+  .ag-rail-here { gap:6px !important; margin-bottom:4px; padding:10px 10px 6px; border:1px solid color-mix(in srgb, var(--ag-blue) 26%, transparent); border-radius:10px; background:color-mix(in srgb, var(--ag-blue) 13%, transparent); }
+  .ag-rail-here .ag-rail-label { margin:0 0 2px !important; color:var(--ag-blue); }
+  .ag-rail-divider { display:flex; align-items:center; gap:8px; margin:14px 0 4px !important; font-size:11px !important; letter-spacing:.06em; text-transform:uppercase; color:var(--ag-muted); }
+  .ag-rail-divider::before, .ag-rail-divider::after { content:""; flex:1; height:1px; background:var(--ag-line); }
+  .ag-rail-item { display:flex; align-items:flex-start; gap:9px; min-width:0; width:100%; padding:8px 4px; border-radius:6px; text-align:left; color:var(--ag-text); }
+  .ag-rail-item .ag-rail-dot { margin-top:6px; }
+  .ag-rail-rest .ag-rail-item + .ag-rail-item { border-top:1px solid var(--ag-line); border-radius:0; }
+  .ag-rail-item:hover, .ag-rail-item.on { background:var(--ag-line); }
+  .ag-rail-here .ag-rail-item { width:calc(100% + 12px); margin:0 -6px; padding:5px 6px; }
+  .ag-rail-body { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; }
+  .ag-rail-text { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:1.35; overflow-wrap:anywhere; }
+  .ag-rail-meta { font-size:12px; color:var(--ag-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ag-rail-person { color:var(--ag-purple); }
   .ag-ask { display:flex; flex-direction:column; gap:3px; margin-bottom:6px; padding:10px; border:1px solid var(--ag-amber-line); border-radius:8px; background:var(--ag-amber-bg); color:var(--ag-text); }
   .ag-ask.on { background:var(--ag-ask-on); }
   .ag-ask-head { display:flex; align-items:center; gap:8px; min-width:0; }
@@ -3139,6 +3284,53 @@
   .ag-diff-body { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--ag-soft); }
   .ag-diff-body s.ag-red { text-decoration:line-through; }
   .ag-add { display:inline-flex; align-items:center; gap:6px; }
+  /* Edit: the Git section, organisations and repositories on their own rows; x marks a source to remove. */
+  .ag-col.gap10 { gap:10px; }
+  .ag-col.gap4 { gap:4px; }
+  .ag-git-row { display:flex; align-items:baseline; gap:12px; }
+  .ag-git-label { flex:none; width:104px; font-size:12px; color:var(--ag-muted); }
+  .ag-git-items { display:flex; flex:1; min-width:0; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+  .ag-diff-mark { display:inline-block; width:9px; }
+  .ag-desc-diff { display:flex; flex-direction:column; gap:2px; min-width:0; }
+  .ag-desc-line { display:flex; gap:6px; }
+  .ag-struck { opacity:.8; }
+  .ag-callout-head .ag-tag { display:inline-block; margin-left:6px; vertical-align:2px; white-space:nowrap; font-weight:400; }
+  .ag-src { display:inline-flex; max-width:100%; min-width:0; align-items:center; gap:6px; }
+  .ag-src .ag-chip { min-width:0; }
+  .card:not(.wide) .ag-git-row { flex-direction:column; gap:6px; }
+  .card:not(.wide) .ag-git-label { width:auto; }
+  .ag-src.off .ag-src-chip { opacity:.6; text-decoration:line-through; text-decoration-color:var(--ag-red); }
+  .ag-src.off .ag-src-chip .ag-chip { text-decoration:inherit; }
+  .ag-src-x { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border-radius:4px; font-size:13px; line-height:1; color:var(--ag-muted) !important; }
+  .ag-src-x:hover { color:var(--ag-red) !important; }
+  .ag-src-x.undo { color:var(--ag-soft) !important; }
+  .ag-src-x.undo:hover { color:var(--ag-text) !important; }
+  .ag-src-x.big { width:24px; height:24px; font-size:16px; }
+  .ag-src-x.big:hover { background:var(--ag-line); color:var(--ag-text) !important; }
+  /* A post opens in the right-hand column. */
+  .ag-post[data-sx-post] { cursor:pointer; transition:border-color .12s; }
+  .ag-post[data-sx-post]:hover { border-color:var(--ag-btn-line); }
+  .ag-post[data-sx-post]:focus-visible { outline:none; border-color:var(--ag-blue); }
+  .ag-post.on { border-color:var(--ag-soft); background:var(--ag-line); }
+  .ag-postpanel { gap:12px !important; }
+  .ag-postpanel .ag-working-head { margin-bottom:0 !important; }
+  .ag-postpanel-title { font:500 20px/1.3 var(--ag-serif); color:var(--ag-text); }
+  .ag-postpanel-text { line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ag-postpanel-agent { padding:10px 12px; border:1px solid var(--ag-border); border-radius:8px; background:var(--ag-card); color:var(--ag-soft); font-size:12.5px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ag-postpanel-session { display:flex; min-width:0; align-items:center; gap:8px; padding:8px 10px !important; border:1px solid var(--ag-border) !important; border-radius:8px; }
+  .ag-postpanel-session:hover, .ag-postpanel-thread:hover:not(:disabled) { background:var(--ag-line) !important; }
+  .ag-postpanel-thread { display:flex; min-width:0; flex-direction:column; gap:2px; padding:6px 10px !important; border-radius:8px; }
+  .ag-postpanel-thread.on { background:var(--ag-line) !important; cursor:default !important; }
+  /* The dividers between the three columns drag (Shane, 2026-12-10). */
+  .ag-divider { position:relative; z-index:6; flex:none; width:7px; margin:0 -3px; cursor:col-resize; touch-action:none; }
+  .ag-divider::after { content:""; position:absolute; top:0; bottom:0; left:3px; width:1px; background:var(--ag-line); transition:background .12s; }
+  .ag-divider:hover::after, .ag-divider:focus-visible::after { background:var(--ag-btn-line); }
+  .ag-divider.drag::after { background:var(--ag-blue); }
+  .ag-divider:focus-visible { outline:none; }
+  .ag-seam { display:none; }
+  .card.wide.agents-wide .ag-seam { display:block; grid-column:1; grid-row:2 / -1; justify-self:end; width:7px; margin-right:-4px; position:relative; z-index:7; cursor:col-resize; touch-action:none; }
+  .card.wide.agents-wide .ag-seam:hover, .card.wide.agents-wide .ag-seam.drag { background:linear-gradient(to right, transparent 3px, var(--ag-btn-line) 3px, var(--ag-btn-line) 4px, transparent 4px); }
+  .card.wide.agents-wide .ag-seam.drag { background:linear-gradient(to right, transparent 3px, var(--ag-blue) 3px, var(--ag-blue) 4px, transparent 4px); }
   .ag-votes { display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-top:4px !important; }
   .ag-vote { display:inline-flex; align-items:center; gap:6px; }
   .ag-vote-name { color:var(--ag-text); }
@@ -4575,6 +4767,7 @@
     <!-- The expanded app's sidebar: the list you know from the small card,
          beside whatever you open. Empty in the small card; its pieces are
          moved here, not copied, so there is only ever one of each. -->
+    <div class="ag-seam" id="agentsSeam" data-sx-divider="left" role="separator" aria-orientation="vertical" aria-label="Resize the boards list" title="Drag to resize · double-click to reset" tabindex="0"></div>
     <div class="wide-side" id="wideSide">
       <div class="wide-side-head" id="wideSideHead"></div>
       <div class="wide-side-list" id="wideSideList">
@@ -4923,6 +5116,83 @@
   const WIDE = { w: 900, h: 760 };
   const WIDE_SIDE = EXPANDED.w; // the sidebar IS the small card's list, at its own width
   const AGENTS_SIDE = 280; // the Agents canvas's board tree
+  // The Agents tab's three columns: the board tree, the board and the
+  // right-hand column. Their dividers drag, the widths are kept on this
+  // computer, and a double-click puts one back (Shane, 2026-12-10).
+  const AGENTS_COLUMNS_KEY = "relay.agents.columns";
+  const AGENTS_RIGHT = 300;
+  const AGENTS_LIMITS = { left:[200, 520], right:[240, 640], middle:420 };
+  let agentsColumnsSaved = null;
+  function agentsColumnsStored() {
+    if (agentsColumnsSaved) return agentsColumnsSaved;
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(AGENTS_COLUMNS_KEY) || "null"); } catch {}
+    agentsColumnsSaved = stored && Number.isFinite(stored.left) && Number.isFinite(stored.right) ? { left:stored.left, right:stored.right } : { left:AGENTS_SIDE, right:AGENTS_RIGHT };
+    return agentsColumnsSaved;
+  }
+  /** The widths to use now: the stored ones, kept inside their limits and leaving the board its least. */
+  function agentsColumns(stored = agentsColumnsStored()) {
+    const total = cardEl?.clientWidth || 0;
+    let left = Math.min(Math.max(stored.left, AGENTS_LIMITS.left[0]), AGENTS_LIMITS.left[1]);
+    let right = Math.min(Math.max(stored.right, AGENTS_LIMITS.right[0]), AGENTS_LIMITS.right[1]);
+    const room = Math.max(0, total - AGENTS_LIMITS.middle);
+    if (total && left + right > room) {
+      const over = left + right - room;
+      const share = (left - AGENTS_LIMITS.left[0]) / Math.max(1, left - AGENTS_LIMITS.left[0] + right - AGENTS_LIMITS.right[0]);
+      left = Math.max(AGENTS_LIMITS.left[0], Math.round(left - over * share));
+      right = Math.max(AGENTS_LIMITS.right[0], Math.round(right - over * (1 - share)));
+    }
+    return { left, right };
+  }
+  function applyAgentsColumns(next, { save = true } = {}) {
+    agentsColumnsSaved = { left:Math.round(next.left), right:Math.round(next.right) };
+    const columns = agentsColumns();
+    if (cardEl?.classList.contains("agents-wide")) cardEl.style.setProperty("--wide-side", `${columns.left}px`);
+    cardEl?.style.setProperty("--ag-right", `${columns.right}px`);
+    if (save) try { localStorage.setItem(AGENTS_COLUMNS_KEY, JSON.stringify(agentsColumnsSaved)); } catch {}
+  }
+  document.addEventListener("pointerdown", (event) => {
+    const handle = event.target?.closest?.("[data-sx-divider]");
+    if (!handle || event.button !== 0) return;
+    event.preventDefault();
+    const side = handle.getAttribute("data-sx-divider") === "left" ? "left" : "right";
+    const from = event.clientX;
+    const start = agentsColumns();
+    handle.classList.add("drag");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    const move = (moved) => {
+      const delta = moved.clientX - from;
+      applyAgentsColumns({ ...start, [side]:side === "left" ? start.left + delta : start.right - delta }, { save:false });
+    };
+    const end = () => {
+      handle.classList.remove("drag");
+      document.body.style.removeProperty("cursor");
+      document.body.style.removeProperty("user-select");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      applyAgentsColumns(agentsColumns());
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+  document.addEventListener("dblclick", (event) => {
+    const handle = event.target?.closest?.("[data-sx-divider]");
+    if (!handle) return;
+    const side = handle.getAttribute("data-sx-divider") === "left" ? "left" : "right";
+    applyAgentsColumns({ ...agentsColumns(), [side]:side === "left" ? AGENTS_SIDE : AGENTS_RIGHT });
+  });
+  document.addEventListener("keydown", (event) => {
+    const handle = event.target?.closest?.("[data-sx-divider]");
+    if (!handle || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    const side = handle.getAttribute("data-sx-divider") === "left" ? "left" : "right";
+    const step = (event.shiftKey ? 40 : 10) * (event.key === "ArrowRight" ? 1 : -1);
+    const columns = agentsColumns();
+    applyAgentsColumns({ ...columns, [side]:side === "left" ? columns.left + step : columns.right - step });
+  });
   let wideDomReady = false; // the expanded app's DOM helpers are defined further down
   // Expand has no memory (David, 2026-10-09): the pill always opens to the
   // mini card, after a fold or a restart alike. Only the Dock opens the full
@@ -10337,6 +10607,8 @@
     // Each board's feed filter: "results" (the default), "plans" or "all".
     feedFilters:new Map(),
     showFinished:false,
+    // The post opened from the feed into the right-hand column, by postId.
+    openPost:null,
     // A board's change history while its dialog is open { boardId, loading, changes, createdAt, error }.
     history:null,
     // The open change being disagreed with or replied to { changeId, mode, text },
@@ -10347,6 +10619,10 @@
     // The repositories this computer's sessions worked in (the picker), and the contacts (Invite).
     localRepos:null, contacts:null,
     lastBodyHtml:"", lastLayerHtml:"", focusNext:false, scrollTop:0,
+    // The small card (frames P1–P7): the board it is narrowed to (null: all), the
+    // screen on top of it ("session:<id>", "change:<board>:<change>", "invite:<board>"),
+    // the board menu, Finished this hour, and that board's posts for Latest.
+    compact:{ board:null, screen:null, picker:false, finished:false, posts:null, postsFor:null },
   };
   // A dismissed notice ("changed.<id>", "joined.<id>") stays dismissed on this computer.
   const sessionsDismissed = {
@@ -10392,10 +10668,12 @@
     if (!sessionsState.loaded && activeView === "sessions") renderSessions();
     const [overview] = await Promise.all([
       sessionsCall(window.relay.sessionsOverview, sessionsTimeZone()),
-      sessionsSelectedBoard() ? loadSessionBoard() : Promise.resolve(),
+      // The board's page is the full page's; the small card fetches only its Latest.
+      wideLayoutActive() && sessionsSelectedBoard() ? loadSessionBoard() : Promise.resolve(),
     ]);
     if (generation !== sessionsState.generation) return;
     sessionsState.inFlight = false;
+    if (!wideLayoutActive() && sessionsState.compact.board) await loadCompactPosts();
     if (overview.error) {
       sessionsState.error = overview.error;
       sessionsState.errorCode = overview.code;
@@ -10414,10 +10692,10 @@
       const next = SessionsView.resolveSelection(sessionsState.overview, asked);
       if (next !== sessionsState.selected) {
         Object.assign(sessionsState, { selected:next, session:null, board:null, boardId:null, boardError:"" });
-        if (sessionsSelectedBoard()) await loadSessionBoard();
+        if (wideLayoutActive() && sessionsSelectedBoard()) await loadSessionBoard();
       }
       const firstRun = !(sessionsState.overview.boards || []).length && !(sessionsState.overview.invites || []).length;
-      if (firstRun && sessionsState.localRepos === null) void loadLocalRepos();
+      if (firstRun && wideLayoutActive() && sessionsState.localRepos === null) void loadLocalRepos();
     }
     syncSessionsBadge();
     renderSessions();
@@ -10440,6 +10718,31 @@
       sessionsState.board = result || null;
       sessionsState.boardError = "";
     }
+  }
+  // The small card's one board: its posts, for Latest (frame P5).
+  async function loadCompactPosts() {
+    const id = sessionsState.compact.board;
+    if (!id) return;
+    const { result } = await sessionsCall(window.relay.sessionsBoard, id);
+    if (sessionsState.compact.board !== id) return;
+    Object.assign(sessionsState.compact, { posts:Array.isArray(result?.posts) ? result.posts : [], postsFor:id });
+  }
+  // A screen of the small card, or back to its list; the page scrolls to the top.
+  function compactGo(changes) {
+    Object.assign(sessionsState.compact, { picker:false, ...changes });
+    Object.assign(sessionsState, { answer:null, armed:null });
+    renderSessions({ force:true });
+    sessionsScrollTop();
+  }
+  // ↗: the full Agents page (the expanded app) at the same board, session,
+  // invitation or post (canvas note "What the pill leaves to the full page").
+  function compactOpenFull(target, { session = null, post = null } = {}) {
+    const s = sessionsState;
+    const asked = target || s.compact.board || s.selected;
+    s.compact.picker = false;
+    selectSessions(asked, { session });
+    if (post) { s.openPost = post; renderSessions({ force:true }); }
+    setAppExpanded(true);
   }
   async function loadLocalRepos() {
     if (typeof window.relay.sessionsLocalRepos !== "function") { sessionsState.localRepos = []; return; }
@@ -10468,9 +10771,10 @@
   function sessionsCtx() {
     const s = sessionsState;
     return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, modal:s.modal, drafts:s.drafts,
-      localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", showFinished:s.showFinished,
+      localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", showFinished:s.showFinished, openPost:s.openPost,
       proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed,
-      errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "" };
+      errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
+      compact:s.compact, youName:String(payload.account?.name || "You") };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
   // session in the cloud has no Relay app: it reaches Relay only through the
@@ -10549,7 +10853,11 @@
       return SessionsView.messageHtml("Loading your agents' boards…");
     }
     const failed = s.loaded && s.error ? `<p class="ag-error">Last refresh failed: ${esc(s.error)}</p>` : "";
-    if (wide) return `<div class="ag-shell wide"><div class="ag-main">${parts.main}${failed}</div>${parts.rail}</div>`;
+    if (wide) return `<div class="ag-shell wide"><div class="ag-main">${parts.main}${failed}</div><div class="ag-divider" data-sx-divider="right" role="separator" aria-orientation="vertical" aria-label="Resize the right-hand column" title="Drag to resize · double-click to reset" tabindex="0"></div>${parts.rail}</div>`;
+    if (parts.compact) {
+      const c = parts.compact;
+      return `<div class="agc">${failed}${c.body}${c.foot ? `<div class="agc-foot">${c.foot}</div>` : ""}${c.menu ? `<div class="agc-menu-scrim" data-sx-cpick-close></div>${c.menu}` : ""}</div>`;
+    }
     const cloud = sessionsCloudFoldHtml();
     const firstRun = !(s.overview.boards || []).length && !(s.overview.invites || []).length;
     return `<div class="ag-shell">${cloud.first ? `<div class="ag-tail top">${cloud.first}</div>` : ""}<div class="ag-main">${firstRun ? "" : parts.chips}${parts.main}${failed}</div>${parts.rail}${cloud.last ? `<div class="ag-tail">${cloud.last}</div>` : ""}</div>`;
@@ -10564,7 +10872,10 @@
     if (!sessionsFreshEl) return;
     const show = activeView === "sessions" && sessionsEnabled() && Boolean(sessionsState.overview);
     sessionsFreshEl.classList.toggle("gone", !show);
-    const html = !show ? "" : wideLayoutActive() ? sessionsCloudLineHtml() : SessionsView.freshHtml(sessionsCtx());
+    const ctx = show ? sessionsCtx() : null;
+    const updated = ctx?.fetchedAt ? `Updated ${new Date(ctx.fetchedAt).toLocaleTimeString(undefined, { hour:"2-digit", minute:"2-digit" })}` : "Updated …";
+    const html = !show ? "" : wideLayoutActive() ? sessionsCloudLineHtml()
+      : `<button type="button" class="sx-btn quiet" data-sx-refresh title="${esc(updated)}">Refresh now</button>`;
     if (sessionsFreshEl.dataset.html !== html) {
       sessionsFreshEl.dataset.html = html;
       sessionsFreshEl.innerHTML = html;
@@ -10594,7 +10905,19 @@
     if (!sessionsBodyEl || !SessionsView) return;
     const wide = wideLayoutActive();
     const s = sessionsState;
-    const parts = sessionsEnabled() && s.overview ? SessionsView.agentsHtml(s.overview, sessionsCtx()) : { tree:"", chips:"", main:"", rail:"", dialog:"" };
+    // The expanded app is the full page; the small card is the compact view (frames P1–P7).
+    // Expanding from the small card: the full page fetches what only it shows.
+    if (wide && s.overview && sessionsEnabled()) {
+      if (sessionsSelectedBoard() && s.boardId !== sessionsSelectedBoard()) void loadSessionBoard().then(() => renderSessions());
+      const firstRun = !(s.overview.boards || []).length && !(s.overview.invites || []).length;
+      if (firstRun && s.localRepos === null && !s.localReposLoading) {
+        s.localReposLoading = true;
+        void loadLocalRepos().finally(() => { s.localReposLoading = false; });
+      }
+    }
+    const parts = !sessionsEnabled() || !s.overview ? { tree:"", chips:"", main:"", rail:"", dialog:"" }
+      : wide || typeof SessionsView.compactHtml !== "function" ? SessionsView.agentsHtml(s.overview, sessionsCtx())
+      : { tree:"", chips:"", main:"", rail:"", dialog:"", compact:SessionsView.compactHtml(s.overview, sessionsCtx()) };
     const sideHtml = wide ? parts.tree : "";
     if (sessionsSideEl.dataset.html !== sideHtml) {
       sessionsSideEl.dataset.html = sideHtml;
@@ -10636,7 +10959,7 @@
   function selectSessions(target, { session = null } = {}) {
     const next = target ? String(target) : null;
     const changed = next !== sessionsState.selected;
-    Object.assign(sessionsState, { selected:next, session, armed:null, modal:null, drafts:{}, proposal:null, review:null, answer:null, history:null });
+    Object.assign(sessionsState, { selected:next, session, armed:null, modal:null, drafts:{}, proposal:null, review:null, answer:null, history:null, openPost:null });
     if (changed) Object.assign(sessionsState, { board:null, boardId:null, boardError:"" });
     renderSessions({ force:true });
     sessionsScrollTop();
@@ -10706,6 +11029,18 @@
     await loadSessions();
     if (sessionsSelectedBoard()) { await loadSessionBoard(); renderSessions({ force:true }); }
   }
+  // The board's new name, from the field beside the pencil. An unchanged or empty name just closes it.
+  async function sessionsRename() {
+    const draft = sessionsState.drafts.rename;
+    if (!draft) return;
+    const board = (sessionsState.overview?.boards || []).find((item) => item.boardId === draft.boardId);
+    const name = String(draft.name || "").trim();
+    if (!name || name === board?.name) { delete sessionsState.drafts.rename; renderSessions({ force:true }); return; }
+    const done = await sessionsWrite("rename", window.relay.sessionsBoardUpdate, draft.boardId, { name });
+    if (!done) return;
+    delete sessionsState.drafts.rename;
+    await sessionsAfterWrite();
+  }
   // The answer to a session's question: a note in the person's words, then the question cleared.
   async function sessionsAnswer(memberId, text) {
     const message = String(text || "").trim();
@@ -10716,6 +11051,7 @@
     await sessionsWrite(key, window.relay.sessionsMemberUpdate, memberId, { clearQuestion:true });
     sessionsState.sent[memberId] = message;
     sessionsState.answer = null;
+    if (sessionsState.compact.screen === `session:${memberId}`) sessionsState.compact.screen = null;
     await sessionsAfterWrite();
   }
   async function sessionsCreate(form, parentId) {
@@ -10759,6 +11095,14 @@
     closeSessionsModal();
     await sessionsAfterWrite();
   }
+  /** The board the Edit dialog is open on, with its detail when loaded. */
+  function sessionsEditBoard() {
+    const s = sessionsState;
+    const boardId = s.drafts?.edit?.boardId || s.selected;
+    const summary = (s.overview?.boards || []).find((item) => item.boardId === boardId);
+    if (!summary) return null;
+    return { ...summary, ...(s.board?.board?.boardId === boardId ? s.board.board : {}) };
+  }
   async function sessionsSaveEdit(boardId) {
     const s = sessionsState;
     const board = { ...((s.overview?.boards || []).find((item) => item.boardId === boardId) || {}), ...(s.board?.board?.boardId === boardId ? s.board.board : {}) };
@@ -10768,15 +11112,15 @@
     if (name && name !== board.name && !(await sessionsWrite(key, window.relay.sessionsBoardUpdate, boardId, { name }))) return;
     const note = String(draft.note ?? "").trim();
     if (note !== String(board.yourNote || "").trim() && !(await sessionsBoardAct(key, boardId, "note", { note }))) return;
-    for (const value of draft.added || []) {
-      const text = String(value).trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-      const parts = text.split("/").filter(Boolean);
-      // An organisation is one or two parts ("sendrelays", "github.com/sendrelays"); a folder path or repository is more.
-      const isOrg = parts.length <= 2 && !/^[~./\\]/.test(text) && !/^[a-z]:/i.test(text) && !(parts.length === 2 && !/\./.test(parts[0]));
-      if (!(await sessionsBoardAct(key, boardId, "sources", isOrg ? { org:SessionsView.orgAddress(text) } : { repo:value }))) return;
-    }
+    // The description and every source added or removed go as one change:
+    // on a shared board, one proposal.
+    const plan = SessionsView.editPlan(board, draft);
+    if (plan.emptied) return;
+    const add = [...plan.added, ...(plan.typed && !plan.problem ? [plan.typed] : [])].map((item) => (item.kind === "org" ? { org:item.address } : { repo:item.address }));
     const mandate = String(draft.mandate ?? "").trim();
-    if (mandate !== String(board.mandate || "").trim() && !(await sessionsBoardAct(key, boardId, "mandate", { mandate }))) return;
+    const mandateChanged = mandate !== String(board.mandate || "").trim();
+    if ((mandateChanged || add.length || plan.removed.length)
+      && !(await sessionsBoardAct(key, boardId, "edit", { ...(mandateChanged ? { mandate } : {}), add, remove:plan.removed }))) return;
     closeSessionsModal();
     await sessionsAfterWrite();
   }
@@ -10842,11 +11186,33 @@
       renderSessions({ force:true });
       return;
     }
+    // The small card (frames P1–P7).
+    if (hit("data-sx-cpick")) { s.compact.picker = !s.compact.picker; renderSessions({ force:true }); return; }
+    if (hit("data-sx-cpick-close")) { s.compact.picker = false; renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-cboard"))) {
+      const board = el.getAttribute("data-sx-cboard") || null;
+      compactGo({ board, screen:null, finished:false, posts:null, postsFor:null });
+      if (board) void loadCompactPosts().then(() => renderSessions({ force:true }));
+      return;
+    }
+    if ((el = hit("data-sx-cscreen"))) { compactGo({ screen:el.getAttribute("data-sx-cscreen") }); return; }
+    if (hit("data-sx-cback")) { compactGo({ screen:null }); return; }
+    if (hit("data-sx-cfinished")) { s.compact.finished = !s.compact.finished; renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-cfull"))) {
+      compactOpenFull(el.getAttribute("data-sx-cfull") || "", { session:el.getAttribute("data-sx-cfull-session") || null, post:el.getAttribute("data-sx-cfull-post") || null });
+      return;
+    }
+    if ((el = hit("data-sx-cvote"))) {
+      const changeId = el.getAttribute("data-sx-cvote-change");
+      const vote = el.getAttribute("data-sx-cvote") === "no" ? "no" : "yes";
+      if (await sessionsBoardAct(`change:${changeId}`, el.getAttribute("data-sx-cvote-board"), "vote", { changeId, vote })) { s.compact.screen = null; await sessionsAfterWrite(); sessionsScrollTop(); }
+      return;
+    }
     if ((el = hit("data-sx-open-session"))) {
       const boardId = el.getAttribute("data-sx-session-board") || sessionsSelectedBoard();
       const memberId = el.getAttribute("data-sx-open-session");
       if (boardId && boardId !== s.selected) selectSessions(boardId, { session:memberId });
-      else { Object.assign(s, { session:memberId, modal:null, answer:null }); renderSessions({ force:true }); sessionsScrollTop(); }
+      else { Object.assign(s, { session:memberId, modal:null, answer:null, openPost:null }); renderSessions({ force:true }); sessionsScrollTop(); }
       return;
     }
     if ((el = hit("data-sx-open"))) { selectSessions(el.getAttribute("data-sx-open")); return; }
@@ -10891,6 +11257,14 @@
       return;
     }
     if (hit("data-sx-proposal-cancel")) { s.proposal = null; renderSessions({ force:true }); return; }
+    // The pencil beside the board's name: rename it in place (each person keeps their own name).
+    if ((el = hit("data-sx-rename"))) {
+      const board = (s.overview?.boards || []).find((item) => item.boardId === el.getAttribute("data-sx-rename"));
+      if (board) { s.drafts.rename = { boardId:board.boardId, name:board.name }; delete s.errors.rename; s.focusNext = true; renderSessions({ force:true }); }
+      return;
+    }
+    if (hit("data-sx-rename-cancel")) { delete s.drafts.rename; delete s.errors.rename; renderSessions({ force:true }); return; }
+    if (hit("data-sx-rename-save")) { await sessionsRename(); return; }
     if ((el = hit("data-sx-proposal-send")) && boardId && s.proposal) {
       const changeId = el.getAttribute("data-sx-proposal-send");
       const { mode, text } = s.proposal;
@@ -10931,7 +11305,11 @@
       const inviteId = el.getAttribute("data-sx-answer-board");
       const kind = el.getAttribute("data-sx-answer");
       const input = kind === "decline" ? { accept:false } : { accept:true, history:kind === "fresh" ? "fresh" : "merge" };
-      if (await sessionsBoardAct(`answer:${inviteId}`, inviteId, "answer", input)) { s.armed = null; await sessionsAfterWrite(); }
+      if (await sessionsBoardAct(`answer:${inviteId}`, inviteId, "answer", input)) {
+        s.armed = null;
+        if (s.compact.screen === `invite:${inviteId}`) s.compact.screen = null;
+        await sessionsAfterWrite();
+      }
       return;
     }
     if ((el = hit("data-sx-propose"))) {
@@ -10950,12 +11328,36 @@
     if ((el = hit("data-sx-invite-send"))) { await sessionsSendInvites(el.getAttribute("data-sx-invite-send")); return; }
     if (hit("data-sx-edit-add")) {
       const draft = sessionsDraftOf("edit");
-      const value = String(draft.adding || "").trim();
-      if (value) { draft.added = [...(draft.added || []), value]; draft.adding = ""; }
+      const board = sessionsEditBoard();
+      const plan = board ? SessionsView.editPlan(board, draft) : null;
+      if (plan?.typed && !plan.problem) { draft.added = [...plan.added, plan.typed]; draft.adding = ""; }
+      sessionsState.focusNext = true;
+      renderSessions({ force:true });
+      return;
+    }
+    if ((el = hit("data-sx-edit-unadd"))) {
+      const draft = sessionsDraftOf("edit");
+      const key = el.getAttribute("data-sx-edit-unadd");
+      draft.added = (draft.added || []).filter((item) => item?.key !== key);
+      renderSessions({ force:true });
+      return;
+    }
+    if ((el = hit("data-sx-edit-remove"))) {
+      const draft = sessionsDraftOf("edit");
+      const key = el.getAttribute("data-sx-edit-remove");
+      const removed = Array.isArray(draft.removed) ? draft.removed : [];
+      draft.removed = removed.includes(key) ? removed.filter((item) => item !== key) : [...removed, key];
       renderSessions({ force:true });
       return;
     }
     if ((el = hit("data-sx-edit-save"))) { await sessionsSaveEdit(el.getAttribute("data-sx-edit-save")); return; }
+    if (hit("data-sx-post-close")) { s.openPost = null; renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-post"))) {
+      const id = el.getAttribute("data-sx-post");
+      s.openPost = s.openPost === id && !el.hasAttribute("data-sx-post-keep") ? null : id;
+      renderSessions({ force:true });
+      return;
+    }
     if ((el = hit("data-sx-stop"))) {
       const target = el.getAttribute("data-sx-stop");
       const done = el.getAttribute("data-sx-stop-parent")
@@ -11002,7 +11404,24 @@
       agentsLayerEl.querySelector("[data-sx-edit-add]")?.click();
     }
   });
+  sessionsViewEl.addEventListener("keydown", (event) => {
+    if (event.target?.getAttribute?.("data-sx-enter") === "rename-save" && (event.key === "Enter" || event.key === "Escape")) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Enter") void sessionsRename();
+      else { delete sessionsState.drafts.rename; delete sessionsState.errors.rename; renderSessions({ force:true }); }
+      return;
+    }
+    const card = event.target?.closest?.(".ag-post[data-sx-post]");
+    if (card && event.target === card && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); card.click(); }
+  });
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && activeView === "sessions" && !sessionsState.modal && sessionsState.openPost && !sessionsEditing()) {
+      event.preventDefault();
+      sessionsState.openPost = null;
+      renderSessions({ force:true });
+      return;
+    }
     if (event.key === "Escape" && activeView === "sessions" && sessionsState.modal) {
       event.preventDefault();
       event.stopPropagation();
@@ -24049,7 +24468,8 @@
     // Agents has its own sidebar width: the canvas's 280px board tree.
     const agentsSide = wide && wideSideTab() === "sessions";
     cardEl.classList.toggle("agents-wide", agentsSide);
-    cardEl.style.setProperty("--wide-side", `${agentsSide ? AGENTS_SIDE : WIDE_SIDE}px`);
+    cardEl.style.setProperty("--wide-side", `${agentsSide ? agentsColumns().left : WIDE_SIDE}px`);
+    cardEl.style.setProperty("--ag-right", `${agentsColumns().right}px`);
     paintSurfaceInset();
     if (wide === wideDomOn) return;
     const movers = [

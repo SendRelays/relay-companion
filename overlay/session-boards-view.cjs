@@ -1780,7 +1780,7 @@
 
   function cAttrs(map) { return attrs(map); }
   function cFull(label, target, extra = {}, cls = "agc-full") {
-    return `<button type="button" class="${cls}"${cAttrs({ "data-sx-cfull": target, ...extra })}>${label}${C_ARROW}</button>`;
+    return `<button type="button" class="${cls}"${cAttrs({ "data-sx-cfull": target, ...extra })}><span class="agc-full-label">${label}</span>${C_ARROW}</button>`;
   }
   function cHead(text, tone = "") { return `<h2 class="agc-head${tone ? ` ${tone}` : ""}">${text}</h2>`; }
 
@@ -1816,7 +1816,7 @@
     const asks = compactAsks(overview, boardId, now);
     const { groups, count } = compactWorking(overview, boardId);
     const finished = list(overview?.now?.done).filter((session) => now - timeOf(session.endedAt || session.lastActivityAt) <= FINISHED_WINDOW_MS);
-    const label = board ? `${parent ? `<span class="agc-filter-parent">${esc(parent.name)} ›</span>` : ""}${esc(board.name)}` : "All boards";
+    const label = `<span class="agc-filter-name">${board ? `${parent ? `<span class="agc-filter-parent">${esc(parent.name)} › </span>` : ""}${esc(board.name)}` : "All boards"}</span>`;
     let body = `<div class="agc-filter"><button type="button" class="agc-filter-btn${board ? " on" : ""}" data-sx-cpick aria-haspopup="menu" aria-expanded="${compact.picker ? "true" : "false"}">${label}${C_CHEVRON}</button><span class="agc-grow"></span><span class="agc-filter-count">${count} working</span></div>`;
     if (asks.length) body += `${cHead(`Needs you · ${asks.length}`, "amber")}<div class="agc-asks">${asks.map(compactAskHtml).join("")}</div>`;
     body += cHead(`Working now · ${count}`, asks.length ? "gap" : "");

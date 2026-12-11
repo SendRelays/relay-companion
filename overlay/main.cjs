@@ -342,6 +342,12 @@ try {
 const recoveredAttentionPrefs = recoverInterruptedAttentionPrefs(overlayPrefs);
 overlayPrefs = recoveredAttentionPrefs.prefs;
 let dismissed = overlayPrefs.dismissed === true;
+// The full app minimised is put away, the same as a closed pill. A restart
+// (Relay's recovery, an update, signing in) used to bring it back as an open
+// pill. Now it starts closed: arrivals still show as notifications that fade,
+// and only opening Relay brings it back (Shane, 2026-12-11).
+let minimizedAway = false;
+if (overlayPrefs.minimizedAway === true) dismissed = true;
 let attentionLatched = overlayPrefs.attentionLatched === true;
 // Settings → "Keep Relay hidden" / "Mute all Relay sounds". Unlike `dismissed`
 // these are PREFERENCES: nothing in the product revokes them, only the user.
@@ -583,6 +589,7 @@ function writeOverlayPrefs() {
     const prefs = attention.saveQueue(attentionQueue, {
       ...foreign,
       dismissed,
+      minimizedAway,
       attentionLatched,
       pillHidden,
       soundsMuted,
@@ -6935,6 +6942,16 @@ function createWindow() {
   // View telemetry: on or off screen, and whether the person is in Relay.
   win.on("show", () => syncViewTelemetry());
   win.on("hide", () => syncViewTelemetry());
+  win.on("minimize", () => {
+    if (!inFullApp() || minimizedAway) return;
+    minimizedAway = true;
+    writeOverlayPrefs();
+  });
+  win.on("restore", () => {
+    if (!minimizedAway) return;
+    minimizedAway = false;
+    writeOverlayPrefs();
+  });
   win.on("focus", () => viewTelemetry.focus(true));
   win.on("blur", () => viewTelemetry.focus(false));
   win.once("ready-to-show", () => {
@@ -11542,10 +11559,12 @@ if (!gotSingleInstanceLock) {
         const responder = await require("../bootstrap/recovery-probe.cjs").startRecoveryResponder({
           role: "pill", packageRoot: path.resolve(__dirname, ".."), version: pillVersion(),
           ready: async () => {
-            if (!rendererListening || !win || win.isDestroyed() || win.webContents.isDestroyed()) return false;
+            if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return { ok: false, reason: "window-gone" };
+            if (!rendererListening) return { ok: false, reason: "renderer-not-listening" };
             // This traverses Electron IPC and runs on the renderer's event loop;
             // a living main process with a frozen UI cannot answer it.
-            return await win.webContents.executeJavaScript("document.readyState === 'complete'") === true;
+            const loaded = await win.webContents.executeJavaScript("document.readyState === 'complete'") === true;
+            return loaded ? true : { ok: false, reason: "renderer-not-loaded" };
           },
         });
         app.once("will-quit", () => responder.stop());

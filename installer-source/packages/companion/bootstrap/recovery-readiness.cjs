@@ -54,7 +54,9 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
   let observationInvalid = false;
   const reset = (key) => { since = null; firstBeat = null; identity = key; probeSeen = false; probeIdentity = null; legacy = false; firstProgress = null; firstProgressAt = null; progressAdvanced = false; watched = null; };
   const healthSummary = (value) => value ? JSON.stringify({ daemon: value.daemon, pill: value.pill, daemonCount: value.daemonCount, pillCount: value.pillCount, oldDaemon: value.oldDaemon, oldPill: value.oldPill, oldBroker: value.oldBroker }) : "null";
-  const probeSummary = (value) => value?.reason || value?.daemon?.reason || value?.pill?.reason || "answer-did-not-match-the-live-processes";
+  const probeSummary = (value) => value?.reason || [value?.daemon?.reason, value?.pill?.reason].filter(Boolean).join(",") || "answer-did-not-match-the-live-processes";
+  // Each side's reason from the last probe that failed, for the caller's decision.
+  let probeFailure = null;
   // The attempt bound also terminates a faulty/frozen clock in injected hosts.
   for (let attempt = 0; attempt <= Math.ceil(timeoutMs / 1000); attempt++) {
     const at = now(), current = readCurrent(), beat = readHeartbeat();
@@ -114,7 +116,11 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
           if (firstProgress === null) { firstProgress = progress.sequence; firstProgressAt = progress.at; }
           else if (progress.sequence > firstProgress && progress.at - firstProgressAt >= stableMs) progressAdvanced = true;
         }
-      } else block = `probe:${probeSummary(responsive)}`;
+      } else {
+        block = `probe:${probeSummary(responsive)}`;
+        probeFailure = { daemon: responsive.daemon?.ok === true ? null : responsive.daemon?.reason || responsive.reason || "unspecified",
+          pill: responsive.pill?.ok === true ? null : responsive.pill?.reason || responsive.reason || "unspecified" };
+      }
       // New daemons prove real loop progress; legacy recovery remains possible
       // but cannot satisfy activation of a release requiring this capability.
       const progressRequired = requireProgress || firstProgress !== null
@@ -141,7 +147,7 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
     if (at - started >= timeoutMs) break;
     await sleep(1000);
   }
-  return { ok: false, reason: "runtime-did-not-stay-responsive", observationInvalid,
+  return { ok: false, reason: "runtime-did-not-stay-responsive", observationInvalid, probeFailure,
     detail: `${block || "no-sample"}; samples=${samples} slowestSampleMs=${slowestSampleMs} probeSeen=${probeSeen}` };
 }
 module.exports = { waitForRecoveryReady, HEARTBEAT_FRESH_MS, PROBE_TIMEOUT_MS, SAMPLE_GAP_MAX_MS, SAMPLE_MAX_MS };

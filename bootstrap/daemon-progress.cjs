@@ -11,6 +11,8 @@ function createDaemonProgress({ packageRoot, version, homeDir = os.homedir(), pi
   persist = value => atomicFile(progressPath(homeDir), JSON.stringify(value)) } = {}) {
   const startedAt = now();
   let state = { schema: 1, packageRoot, version, pid, startedAt, at: startedAt, sequence: 0, phase: "starting", components: {} };
+  // What the loop is waiting on right now, kept in memory for the not-ready reason.
+  let step = null;
   const save = () => { try { persist(state); } catch {} };
   save();
   return {
@@ -34,7 +36,20 @@ function createDaemonProgress({ packageRoot, version, homeDir = os.homedir(), pi
       const timer = setInterval(tick, 5000);
       try { return await operation(); } finally { clearInterval(timer); }
     },
+    async during(name, operation) {
+      const previous = step;
+      step = { name: String(name), since: now() };
+      try { return await operation(); } finally { step = previous; }
+    },
     ready() { return state.sequence > 0 && state.at <= now() && now() - state.at < PROGRESS_FRESH_MS; },
+    // ready() with the reason a probe answer carries when it is false.
+    readiness() {
+      if (this.ready()) return { ok: true };
+      if (state.sequence === 0) return { ok: false, reason: `loop-not-started:${state.phase}` };
+      const seconds = Math.max(0, Math.round((now() - state.at) / 1000));
+      const waiting = step ? `:${step.name.replace(/[^a-z0-9._-]/gi, "_").slice(0, 40)}` : "";
+      return { ok: false, reason: `loop-stalled:${seconds}s:${state.phase}${waiting}` };
+    },
   };
 }
 

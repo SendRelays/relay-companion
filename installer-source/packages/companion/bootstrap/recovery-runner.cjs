@@ -160,6 +160,23 @@ function execute(node, entry, args, { timeoutMs = DEADLINE_MS, spawnImpl = spawn
 // Confirm across consecutive awake observations. A gap caused by sleep or a
 // stalled scheduler resets this window rather than counting as a live hang.
 const STALE_CONFIRM_MS = 60_000;
+// A daemon whose only fault is that its loop is waiting while Relay cannot be
+// reached is slow, not stuck, and a restart cannot bring the network back: it
+// only interrupts the person (2026-12-11, a patchy connection restarted Relay
+// and reopened its window). Its loop no longer waits on the network, so a
+// stall that outlasts this is stuck whatever the network is doing.
+const NETWORK_WAIT_MAX_STALL_MS = 5 * 60_000;
+const NETWORK_TROUBLE_RECENT_MS = 3 * 60_000;
+function waitingOnNetwork(observed, heartbeat, at) {
+  const failure = observed?.probeFailure;
+  if (!failure || failure.pill || !failure.daemon) return false;
+  const stalled = /^daemon-not-ready:loop-stalled:(\d+)s:/.exec(failure.daemon);
+  if (!stalled || Number(stalled[1]) * 1000 > NETWORK_WAIT_MAX_STALL_MS) return false;
+  const connection = heartbeat?.connection;
+  const lastFailureAt = Date.parse(connection?.lastFailureAt || "");
+  return Boolean(connection?.failingSince)
+    || (Number.isFinite(lastFailureAt) && lastFailureAt <= at && at - lastFailureAt < NETWORK_TROUBLE_RECENT_MS);
+}
 const MAX_IN_PLACE_RESTARTS = 2;
 
 // A runner killed mid-extraction by the launcher's deadline leaves its staged
@@ -405,6 +422,11 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
           progress.clearObservation();
           return status({ ok: false, status: "observation-unavailable", runtimeHealthy: false, lastError: observed.detail || observed.reason });
         }
+        if (waitingOnNetwork(observed, read(path.join(root, "recovery", "daemon.json")) || heartbeat, now())) {
+          progress.clearObservation();
+          log(`installed ${current.version} is waiting on the network, not stuck; not restarting (${observed.detail || observed.reason})`);
+          return status({ ok: true, status: "network-wait", runtimeHealthy: false, version: current.version, lastError: observed.detail || observed.reason });
+        }
       }
     }
     const latestPointer = read(path.join(root, "runtime", "current.json"));
@@ -634,7 +656,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   }
 }
 
-module.exports = { recover, discover, busyLease, busyDecision, sweepAbandonedDownloads, BUSY_GRACE_MS, STALE_CONFIRM_MS, MAX_IN_PLACE_RESTARTS, channelFrom, compare, execute, read, write, CHECK_MS, DEADLINE_MS };
+module.exports = { recover, discover, busyLease, busyDecision, sweepAbandonedDownloads, waitingOnNetwork, NETWORK_WAIT_MAX_STALL_MS, BUSY_GRACE_MS, STALE_CONFIRM_MS, MAX_IN_PLACE_RESTARTS, channelFrom, compare, execute, read, write, CHECK_MS, DEADLINE_MS };
 if (require.main === module) {
   if (process.argv.includes("--self-check")) {
     require("./release-signature.cjs").releaseKeys(trust);

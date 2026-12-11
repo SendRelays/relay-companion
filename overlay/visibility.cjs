@@ -160,7 +160,7 @@ function sentRefreshDelayMs({ testMode = false, engaged = false, showActive = fa
 // newer pill, then rolled back) are carried over as they are, so a rollback
 // never erases a newer version's choices.
 const OWNED_OVERLAY_PREF_KEYS = new Set([
-  "dismissed", "attentionLatched", "pillHidden", "soundsMuted", "notifyStyle", "onboardingVersions",
+  "dismissed", "minimizedAway", "attentionLatched", "pillHidden", "soundsMuted", "notifyStyle", "onboardingVersions",
   "onboardingAgents", "networkOnboardingCompleted", "networkOnboardingPresented", "setupConnections",
   "presentedRelayIds", "activeAttentionIds", "dismissSnoozedIds", "pendingAttention",
 ]);

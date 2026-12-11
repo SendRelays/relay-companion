@@ -2,6 +2,9 @@
 const net = require("node:net"), fs = require("node:fs"), path = require("node:path"), os = require("node:os"), crypto = require("node:crypto");
 const { atomicFile } = require("./mac-registration-transaction.cjs");
 const read = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+// A not-ready answer names why in a short closed code ("loop-stalled:75s:account-features",
+// "renderer-not-listening"), so a failed check says which side failed and how.
+const cleanReason = value => (typeof value === "string" && /^[a-z0-9:._-]{1,120}$/i.test(value) ? value : "unspecified");
 const endpointPath = (homeDir, role) => path.join(homeDir, ".relay", "recovery", "probes", `${role}.json`);
 
 async function startRecoveryResponder({ role, packageRoot, version, homeDir = os.homedir(),
@@ -24,9 +27,12 @@ async function startRecoveryResponder({ role, packageRoot, version, homeDir = os
       try {
         const request = JSON.parse(buffer.slice(0, buffer.indexOf("\n")));
         if (request.token !== token || !/^[a-f0-9]{32}$/.test(request.nonce)) { socket.destroy(); return; }
-        const responsive = await ready();
+        // ready() answers true, false, or { ok, reason } to say why it is not ready.
+        const answer = await ready();
+        const responsive = answer === true || (answer && typeof answer === "object" && answer.ok === true);
         const state = progress();
-        if (!socket.destroyed) socket.end(JSON.stringify({ schema: 1, ok: responsive === true, role, pid, packageRoot, version, instance,
+        if (!socket.destroyed) socket.end(JSON.stringify({ schema: 1, ok: responsive, role, pid, packageRoot, version, instance,
+          ...(responsive ? {} : { reason: cleanReason(answer && typeof answer === "object" ? answer.reason : "not-ready") }),
           progress: state ? { sequence: state.sequence, at: state.at, phase: state.phase } : null, nonce: request.nonce }) + "\n");
       } catch { socket.destroy(); }
     });
@@ -66,7 +72,8 @@ async function requestProbe(role, target, { homeDir, timeoutMs }) {
         const response = JSON.parse(buffer.slice(0, buffer.indexOf("\n")));
         const ok = response.schema === 1 && response.ok === true && response.nonce === nonce && response.role === role
           && response.instance === endpoint.instance && response.pid === endpoint.pid && response.packageRoot === target.packageRoot && response.version === target.version;
-        finish({ ok, pid: response.pid, instance: response.instance, progress: response.progress || null });
+        const reason = ok ? undefined : response.ok !== true ? `${role}-not-ready:${cleanReason(response.reason)}` : `${role}-answer-not-this-runtime`;
+        finish({ ok, pid: response.pid, instance: response.instance, progress: response.progress || null, ...(reason ? { reason } : {}) });
       } catch { finish({ ok: false, reason: "probe-response-invalid" }); }
     });
   });

@@ -810,7 +810,7 @@ async function runTaskDaemonImpl({ intervalMs = 4000, health } = {}) {
   try {
     const packageRoot = companionPackageRoot();
     await startRecoveryResponder({ role: "daemon", packageRoot, version: currentCompanionVersion(packageRoot),
-      ready: () => health.ready(), progress: () => health.snapshot() });
+      ready: () => health.readiness(), progress: () => health.snapshot() });
   } catch (error) { log(`local recovery responder unavailable: ${error.message}`); }
   startRecoveryMaintenance();
   startApplicationMaintenance({ log });
@@ -930,6 +930,13 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
 } = {}) {
   let features = getFeatures(log, me.user);
   let featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
+  // The five-minute account refresh is a network call. It runs beside the loop,
+  // never inside it: on a slow or broken connection the loop keeps ticking, and
+  // the recovery check can tell "waiting on the network" from "stuck"
+  // (2026-12-11: a patchy connection stalled this loop and Relay restarted).
+  let featureRefresh = null;
+  // A step the loop must wait for is named, so a stall says what it waited on.
+  const during = (name, operation) => (typeof health?.during === "function" ? health.during(name, operation) : operation());
   let topicsPolledAt = 0;
   // The first sweep waits a while after start, so a restart never wakes a session.
   let checkInsAt = Date.now();
@@ -938,15 +945,20 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
     let settled = true;
     try { settled = Date.now() - (Number(wokeAt()) || 0) >= WAKE_SETTLE_MS; } catch {}
     components.inspect();
-    if (client.accountDrift().status !== "same") await closeLocalAgentConnection();
-    const rebound = await followAccount({ client, log, role: "receiver", health });
+    if (client.accountDrift().status !== "same") await during("close-agent-connection", () => closeLocalAgentConnection());
+    const rebound = await during("follow-account", () => followAccount({ client, log, role: "receiver", health }));
     if (rebound) {
-      await bindLocalAgentConnection(rebound.user);
+      await during("bind-agent-connection", () => bindLocalAgentConnection(rebound.user));
       features = getFeatures(log, rebound.user);
       featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
-    } else if (Date.now() >= featureRefreshAt) {
-      features = await refreshFeatures(client, features, log);
+    } else if (Date.now() >= featureRefreshAt && !featureRefresh) {
       featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
+      const refreshedFrom = features;
+      featureRefresh = Promise.resolve()
+        .then(() => refreshFeatures(client, refreshedFrom, log))
+        // An account switch while the refresh was out owns the features now.
+        .then((next) => { if (features === refreshedFrom && next) features = next; }, () => {})
+        .finally(() => { featureRefresh = null; });
     }
     void components.run("inbox-background", async (track = (_stage, promise) => promise) => {
       const backgroundClient = makeClient();

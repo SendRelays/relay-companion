@@ -3189,6 +3189,12 @@
   .ag-tree-group.gap { margin-top:10px; }
   .ag-tree-row { display:flex; min-width:0; align-items:center; gap:8px; padding:9px 10px; border-radius:8px; color:var(--ag-text); }
   .ag-tree-row.child { padding:8px 10px 8px 24px; }
+  .ag-tree-head { position:relative; display:flex; flex-direction:column; }
+  .ag-tree-group.folds .ag-tree-row.top { padding-left:26px; }
+  .ag-tree-caret { position:absolute; z-index:1; top:0; bottom:0; left:2px; display:flex; align-items:center; justify-content:center; width:22px; color:var(--ag-muted); }
+  .ag-tree-caret:hover { color:var(--ag-text); }
+  .ag-tree-caret svg { transition:transform .12s ease; }
+  .ag-tree-caret.shut svg { transform:rotate(-90deg); }
   .ag-tree-row:hover { background:color-mix(in srgb, var(--ag-line) 60%, transparent); }
   #sessionsSide .ag-tree-row.on, .ag-tree-row.on { background:var(--ag-line) !important; }
   .ag-tree-icon { display:inline-flex; color:var(--ag-muted); }
@@ -10630,6 +10636,18 @@
     // the board menu, Finished this hour, and that board's posts for Latest.
     compact:{ board:null, screen:null, picker:false, finished:false, posts:null, postsFor:null },
   };
+  // The boards folded away in the tree, kept on this computer.
+  const sessionsCollapsed = (() => {
+    let ids;
+    try { ids = new Set(JSON.parse(localStorage.getItem("relay.agents.collapsed") || "[]")); } catch { ids = new Set(); }
+    return {
+      has(id) { return ids.has(id); },
+      toggle(id) {
+        if (ids.has(id)) ids.delete(id); else ids.add(id);
+        try { localStorage.setItem("relay.agents.collapsed", JSON.stringify([...ids])); } catch {}
+      },
+    };
+  })();
   // A dismissed notice ("changed.<id>", "joined.<id>") stays dismissed on this computer.
   const sessionsDismissed = {
     has(key) { try { return localStorage.getItem(`relay.agents.${key}`) === "1"; } catch { return false; } },
@@ -10778,7 +10796,7 @@
     const s = sessionsState;
     return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, modal:s.modal, drafts:s.drafts,
       localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", showFinished:s.showFinished, openPost:s.openPost,
-      proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed,
+      proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed, collapsed:sessionsCollapsed,
       errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
       compact:s.compact, youName:String(payload.account?.name || "You") };
   }
@@ -11221,6 +11239,7 @@
       else { Object.assign(s, { session:memberId, modal:null, answer:null, openPost:null }); renderSessions({ force:true }); sessionsScrollTop(); }
       return;
     }
+    if ((el = hit("data-sx-collapse"))) { sessionsCollapsed.toggle(el.getAttribute("data-sx-collapse")); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-open"))) { selectSessions(el.getAttribute("data-sx-open")); return; }
     if ((el = hit("data-sx-link"))) {
       const url = el.getAttribute("data-sx-link") || "";

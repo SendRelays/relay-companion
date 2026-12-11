@@ -15,7 +15,7 @@ const browser = await chromium.launch({ headless:true, ...(process.env.RELAY_CHR
 const errors = [];
 
 function fixtureScript() {
-  return ({ sessionBoards = true, empty = false } = {}) => {
+  return ({ sessionBoards = true, empty = false, org = false } = {}) => {
     const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
     const intent = (id, extra = {}) => ({ intentId:id, threadId:'th_1', goal:'Add the Agents tab', paths:['packages/companion/overlay/**'], interfaces:['sessionsOverview(tz)'], state:'active', updatedAt:ago(3), ...extra });
     const session = (id, extra = {}) => ({ memberId:id, label:`Session ${id}`, provider:'claude', placement:'local', state:'working', branch:'main', sharesCheckout:false,
@@ -32,6 +32,11 @@ function fixtureScript() {
           { boardId:'brd_relay', name:'relay', key:'repo:github.com/SendRelays/relay', kind:'repo', endeavour:'Relay', live:2, sessions:3, updatedAt:ago(1), shared:true, openChanges:[{ changeId:'chg_1', status:'open', proposedBy:'Sven Wellmann', votes:[{ name:'Sven Wellmann', vote:'yes' }], yes:1, people:2, needed:2, proposedAt:ago(20), description:{ from:'', to:'Only the release pipeline.' }, reason:'Mobile has its own board now.' }],
             people:[{ relayUserId:'usr_self', name:'Preview Person', state:'active', you:true }, { relayUserId:'usr_sven', name:'Sven Wellmann', state:'active', you:false }] },
           { boardId:'brd_other', name:'Other project', key:'folder:other', kind:'folder', endeavour:'', live:0, sessions:1, updatedAt:ago(600) },
+          ...(org ? [
+            { boardId:'brd_org', name:'Acme', key:'org:github.com/acme', kind:'org', sources:[{ key:'org:github.com/acme', kind:'org', name:'acme' }], live:0, sessions:0, updatedAt:ago(5), subBoards:['brd_api', 'brd_web'] },
+            { boardId:'brd_api', name:'api', key:'repo:github.com/acme/api', kind:'repo', parentBoardId:'brd_org', synced:true, live:0, sessions:0, updatedAt:ago(5) },
+            { boardId:'brd_web', name:'web', key:'repo:github.com/acme/web', kind:'repo', parentBoardId:'brd_org', synced:true, live:0, sessions:0, updatedAt:ago(5) },
+          ] : []),
         ],
         trail:[{ noteId:'nt_1', from:'You', to:'Session m_work', toMemberId:'m_work', authority:'person', delivery:'note', forHuman:'Keep going', message:'Keep going', conversationId:'c2', turnNumber:1, maxTurns:6, state:'delivered', receipt:{}, createdAt:ago(8) }],
         unboarded:[{ aiSessionId:'ais_1', provider:'codex', placement:'local', title:'Loose session', projectName:'scratch', state:'idle', lastActiveAt:ago(50) }],
@@ -508,6 +513,40 @@ try {
     await named.locator('.ag-board .ag-h1', { hasText:'relay server' }).waitFor();
     assert.deepEqual((await callsOf(named, 'boardUpdate')).map(call => call.slice(1)), [['brd_relay', { name:'relay server' }]]);
     await named.close();
+  }
+
+  // ---- An organisation board folds its sub-boards away under the caret
+  // (Shane, 2026-12-11), stays folded on this computer, and still shows the
+  // sub-board that is open.
+  {
+    const folding = await openPage({ org:true });
+    await expand(folding);
+    await folding.locator('.tab[data-view="sessions"]').click();
+    const side = folding.locator('#sessionsSide');
+    const rows = () => side.locator('[data-sx-open]').evaluateAll(els => els.map(el => el.getAttribute('data-sx-open')));
+    await side.locator('[data-sx-open="brd_api"]').waitFor();
+    assert.ok((await rows()).includes('brd_web'));
+    assert.equal(await side.locator('[data-sx-collapse="brd_relay"]').count(), 0, 'a board without sub-boards has no caret');
+    if (shots) await side.screenshot({ path:`${shots}/agents-tree-open.png` });
+    await side.locator('[data-sx-collapse="brd_org"]').click();
+    await side.locator('[data-sx-open="brd_api"]').waitFor({ state:'detached' });
+    assert.ok(!(await rows()).includes('brd_web'), 'folded: no sub-boards');
+    assert.ok((await rows()).includes('brd_org'), 'the organisation stays');
+    assert.equal(await side.locator('[data-sx-modal="sub:brd_org"]').count(), 0, 'folded: no + Sub-board');
+    assert.equal(await side.locator('[data-sx-collapse="brd_org"]').getAttribute('aria-expanded'), 'false');
+    if (shots) await side.screenshot({ path:`${shots}/agents-tree-folded.png` });
+    await folding.reload();
+    await folding.locator('.tab[data-view="sessions"]').click().catch(() => {});
+    await expand(folding).catch(() => {});
+    await folding.locator('.tab[data-view="sessions"]').click();
+    await side.locator('[data-sx-open="brd_org"]').waitFor();
+    assert.ok(!(await rows()).includes('brd_api'), 'still folded after a reload');
+    await side.locator('[data-sx-collapse="brd_org"]').click();
+    await side.locator('[data-sx-open="brd_api"]').click();
+    await side.locator('[data-sx-collapse="brd_org"]').click();
+    await folding.waitForFunction(() => !document.querySelector('#sessionsSide [data-sx-open="brd_web"]'));
+    assert.deepEqual((await rows()).filter(id => id.startsWith('brd_api') || id.startsWith('brd_web')), ['brd_api'], 'folded, the open sub-board still shows');
+    await folding.close();
   }
 
   // ---- No boards yet: the board picker is the full page.

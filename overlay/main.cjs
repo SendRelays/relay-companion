@@ -25,6 +25,7 @@ const { applyAppBadge } = require("./app-badge.cjs");
 const { createFirstRelayOnboarding, firstMintedLink } = require("./first-relay-onboarding.cjs");
 const { createAgentOnboarding } = require("./agent-onboarding.cjs");
 const { createAgentConnections } = require("./agent-connections.cjs");
+const { createOrgRepoSync } = require("./org-repos.cjs");
 const { createNetworkOnboarding } = require("./network-onboarding.cjs");
 const { createTeachingTelemetry } = require("./teaching-telemetry.cjs");
 const { createViewTelemetry } = require("./view-telemetry.cjs");
@@ -10455,7 +10456,15 @@ const sessionBoardCall = async (fn) => {
     return { ok: false, error: error && error.message ? error.message : String(error), code, status: Number(error && error.status) || 0 };
   }
 };
-ipcMain.handle("relay:sessionsOverview", (_e, timeZone) => sessionBoardCall((c) => c.sessionOverview({ timeZone: String(timeZone || "").slice(0, 64) })));
+// Every repository of a GitHub organisation board, from this person's own `gh`
+// (org-repos.cjs): checked in the background after an overview, at most every
+// six hours a board; the next overview shows the sub-boards it added.
+const orgRepoSync = createOrgRepoSync({
+  execFile,
+  send: async (boardId, payload) => (await relayClient()).sessionBoardOrgRepos(boardId, payload),
+  log: (line) => console.warn(`[relay] ${line}`),
+});
+ipcMain.handle("relay:sessionsOverview", (_e, timeZone) => sessionBoardCall((c) => c.sessionOverview({ timeZone: String(timeZone || "").slice(0, 64) }).then((overview) => { orgRepoSync.afterOverview(overview).catch(() => {}); return overview; })));
 ipcMain.handle("relay:sessionsBoard", (_e, boardId) => sessionBoardCall((c) => c.sessionBoard(String(boardId || ""))));
 ipcMain.handle("relay:sessionsBoardUpdate", (_e, boardId, input) => sessionBoardCall((c) => c.updateSessionBoard(String(boardId || ""), {
   ...(typeof input?.name === "string" ? { name: input.name.trim().slice(0, 120) } : {}),

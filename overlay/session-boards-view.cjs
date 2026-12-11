@@ -549,6 +549,7 @@
     repo: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-2.2 3-5.6 3.9"/></svg>',
   };
   function icon(kind) { return ICONS[kind] || ICONS.repo; }
+  const CARET = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 
   function avatarIndex(name) {
     let hash = 0;
@@ -719,11 +720,22 @@
         return `<button type="button" class="ag-invite-row${on ? " on" : ""}" data-sx-open="invite:${esc(invite.boardId)}"${on ? ' aria-current="page"' : ""}><span class="ag-invite-name">${esc(invite.parentName ? `${invite.parentName} › ${invite.name}` : invite.name)}</span><span class="ag-invite-line">${esc(inviteLine(invite, now))}</span></button>`;
       }).join("")}`
       : "";
-    const groups = tree.map((node, index) => `<div class="ag-tree-group${index ? " gap" : ""}">
-      ${treeRowHtml(node.board, true, node.board.boardId === selected, overview, undefined, now)}
-      ${node.children.map((child) => treeRowHtml(child, false, child.boardId === selected, overview, node.board, now)).join("")}
-      ${node.children.length || node.board.subBoards ? `<button type="button" class="ag-tree-sub${modal === `sub:${node.board.boardId}` ? " on" : ""}" data-sx-modal="sub:${esc(node.board.boardId)}"><span class="ag-plus">+</span>Sub-board</button>` : ""}
-    </div>`).join("");
+    // A board with sub-boards folds away under the caret left of its name
+    // (Shane, 2026-12-11). Folded, it still shows the sub-board that is open.
+    const groups = tree.map((node, index) => {
+      const id = node.board.boardId;
+      const folds = node.children.length > 0;
+      const shut = folds && Boolean(ctx?.collapsed?.has?.(id));
+      const children = shut ? node.children.filter((child) => child.boardId === selected) : node.children;
+      const caret = folds
+        ? `<button type="button" class="ag-tree-caret${shut ? " shut" : ""}" data-sx-collapse="${esc(id)}" aria-expanded="${shut ? "false" : "true"}" aria-label="${esc(`${shut ? "Show" : "Hide"} the sub-boards of ${node.board.name}`)}">${CARET}</button>`
+        : "";
+      return `<div class="ag-tree-group${index ? " gap" : ""}${folds ? " folds" : ""}">
+      <div class="ag-tree-head">${caret}${treeRowHtml(node.board, true, id === selected, overview, undefined, now)}</div>
+      ${children.map((child) => treeRowHtml(child, false, child.boardId === selected, overview, node.board, now)).join("")}
+      ${!shut && (node.children.length || node.board.subBoards) ? `<button type="button" class="ag-tree-sub${modal === `sub:${id}` ? " on" : ""}" data-sx-modal="sub:${esc(id)}"><span class="ag-plus">+</span>Sub-board</button>` : ""}
+    </div>`;
+    }).join("");
     const newOn = modal === "new" || firstRun;
     return `<nav class="ag-tree" aria-label="Boards">${inviteRows}${groups}
       <button type="button" class="ag-tree-new${newOn ? " on" : ""}" data-sx-new-board data-sx-modal="new"><span class="ag-tree-plus" aria-hidden="true">+</span>New board</button></nav>`;

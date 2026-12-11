@@ -895,6 +895,11 @@ export class RelayClient {
     return this.#req("POST", "/v1/session-boards", payload, { clientName: "relay-app" });
   }
 
+  /** An organisation's repositories, as this person's GitHub sign-in lists them: each missing one becomes a synced sub-board. */
+  async sessionBoardOrgRepos(boardId, payload) {
+    return this.#req("POST", `/v1/session-boards/${encodeURIComponent(boardId)}/org-repos`, payload, { clientName: "relay-app" });
+  }
+
   /** The repositories sessions on this computer have worked in, newest first. */
   async sessionLocalRepos() {
     return this.#req("GET", "/v1/session-boards/local-repos");

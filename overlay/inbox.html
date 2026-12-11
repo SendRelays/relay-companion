@@ -2186,6 +2186,20 @@
      status box, the Open in bar and the reply line up with the words. */
   .rd-foot .rd-col:not(.run) .tk-status, .rd-foot .rd-col:not(.run) .rd-host-actions, .rd-foot .rd-col:not(.run) .qr { width:min(100%, 472px); max-width:472px; min-width:0; margin-left:auto; margin-right:auto; }
   .rd-foot .rd-end { margin-top:0; }
+  /* A maximised or full-screen window reads a Relay in a wider column (Shane,
+     2026-12-11): the pill's 472px measure left most of a wide screen empty.
+     The pill's own window is at most 940 wide (WIN in main.cjs), so this never
+     touches it. Everything that holds the letter's measure widens together to
+     the live run's 48rem, so the words, Details, replies, the Open in bar and
+     the composer still line up. */
+  @media (min-width:1100px) {
+    .rd-col { max-width:calc(48rem + 88px); }
+    .rd-body, .rd-brief-body, .sch-spec, .sch-choice, .rd-details, .rd-replies,
+    .rd-attachments-standalone, .request-terminal-status, .rd-agentcopy { max-width:48rem; }
+    .rd-col .qr { min-width:min(100%, 48rem); }
+    .rd-col > .task-claim-control, .rd-host-actions { width:min(100%, 48rem); }
+    .rd-foot .rd-col:not(.run) .tk-status, .rd-foot .rd-col:not(.run) .rd-host-actions, .rd-foot .rd-col:not(.run) .qr { width:min(100%, 48rem); max-width:48rem; }
+  }
   /* One row regardless of file count; the native modal owns overflow and focus. */
   .rd-attachments { appearance:none; width:100%; min-height:38px; padding:9px 12px; display:flex; align-items:center; gap:9px;
     border:0; background:transparent; color:var(--ink); font:11.5px/1.4 var(--sans); text-align:left; cursor:pointer; }
@@ -3320,10 +3334,6 @@
   .ag-src-x.big { width:24px; height:24px; font-size:16px; }
   .ag-src-x.big:hover { background:var(--ag-line); color:var(--ag-text) !important; }
   /* A post opens in the right-hand column. */
-  .ag-post[data-sx-post] { cursor:pointer; transition:border-color .12s; }
-  .ag-post[data-sx-post]:hover { border-color:var(--ag-btn-line); }
-  .ag-post[data-sx-post]:focus-visible { outline:none; border-color:var(--ag-blue); }
-  .ag-post.on { border-color:var(--ag-soft); background:var(--ag-line); }
   .ag-postpanel { gap:12px !important; }
   .ag-postpanel .ag-working-head { margin-bottom:0 !important; }
   .ag-postpanel-title { font:500 20px/1.3 var(--ag-serif); color:var(--ag-text); }
@@ -3373,13 +3383,62 @@
   .ag-feed-note { margin-left:8px; font-size:12px; color:var(--ag-muted); }
   .ag-day { display:flex; flex-direction:column; gap:8px; }
   .ag-day-label { margin-top:4px !important; font-size:12px !important; font-weight:600 !important; color:var(--ag-muted); }
-  .ag-feed { display:flex; flex-direction:column; gap:8px; }
-  .ag-post { display:flex; flex-direction:column; gap:5px; padding:14px 18px !important; border:1px solid var(--ag-border); border-radius:12px; background:var(--ag-card); }
+  .ag-feed { display:flex; flex-direction:column; gap:12px; }
+  /* The board feed as thread cards (canvas frame "For fun 2 · Two columns"). */
+  .ag-feed-bar { align-items:center; gap:0; }
+  .ag-pill-divider { width:1px; height:18px; margin:0 12px; background:var(--ag-border); }
+  .ag-tcard { display:flex; gap:24px; padding:16px 18px !important; border:1px solid var(--ag-border); border-radius:12px; background:var(--ag-card); }
+  .ag-tcard.lone { cursor:pointer; transition:border-color .12s; }
+  .ag-tcard.lone:hover { border-color:var(--ag-btn-line); }
+  .ag-tcard.lone:focus-visible { outline:none; border-color:var(--ag-blue); }
+  .ag-tcard.lone.on { border-color:var(--ag-soft); background:var(--ag-line); }
+  .ag-tc-left { display:flex; width:300px; flex:none; flex-direction:column; gap:8px; }
+  .ag-tc-status { font-size:12px; color:var(--ag-muted); }
+  .ag-tc-status .green, .ag-tc-kind.green { color:var(--ag-green); } .ag-tc-status .amber, .ag-tc-kind.amber { color:var(--ag-amber); }
+  .ag-tc-status .red, .ag-tc-kind.red { color:var(--ag-red); } .ag-tc-status .muted, .ag-tc-kind.muted { color:var(--ag-muted); }
+  .ag-tc-status .soft, .ag-tc-kind.soft { color:var(--ag-soft); } .ag-tc-status .purple, .ag-tc-kind.purple { color:var(--ag-purple); }
+  .ag-tc-status .blue, .ag-tc-kind.blue { color:var(--ag-blue); }
+  .ag-tc-title { font:500 19px/1.3 var(--ag-serif); color:var(--ag-text); }
+  .ag-tc-chip { display:inline-flex; max-width:100%; align-items:center; gap:6px; border-radius:999px; font-size:12px; color:var(--ag-soft); }
+  .ag-tc-chip.mine { padding:2px 10px; border:1px solid var(--ag-border); }
+  .ag-tc-chip.other { padding:2px 10px 2px 3px; background:var(--ag-line); }
+  .ag-tc-who { color:var(--ag-text); } .ag-tc-who.strong { font-weight:600; }
+  .ag-tc-sep { color:var(--ag-faint); }
+  .ag-tc-session { display:inline-flex; min-width:0; align-items:center; gap:5px; }
+  .ag-tc-sname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ag-tc-sdot { width:6px; height:6px; flex:none; border-radius:50%; background:var(--ag-check); }
+  .ag-tc-sdot.on { background:var(--ag-dot); }
+  .ag-tc-mixed { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--ag-muted); }
+  .ag-tc-faces { display:inline-flex; }
+  .ag-tc-face { display:inline-flex; border-radius:50%; } .ag-tc-face.overlap { margin-left:-6px; }
+  .ag-you-face { display:inline-flex; width:18px; height:18px; flex:none; box-sizing:border-box; align-items:center; justify-content:center; border:1px solid var(--ag-pick-line, var(--ag-check)); border-radius:50%; background:var(--ag-bg); color:var(--ag-soft); font-size:7px; line-height:1; }
+  .ag-tc-steps { display:flex; min-width:0; flex:1; flex-direction:column; padding-left:20px !important; border-left:1px solid var(--ag-line); }
+  .ag-step { display:flex; gap:12px; margin:0 -8px !important; padding:0 8px !important; border-radius:8px; cursor:pointer; }
+  .ag-step:hover { background:color-mix(in srgb, var(--ag-line) 60%, transparent); }
+  .ag-step.on { background:var(--ag-line); }
+  .ag-step:focus-visible { outline:1px solid var(--ag-blue); }
+  .ag-step-rail { display:flex; width:12px; flex:none; flex-direction:column; align-items:center; }
+  .ag-step-dot { width:8px; height:8px; flex:none; margin-top:5px; border-radius:50%; background:var(--ag-check); }
+  .ag-step-dot.lead { width:10px; height:10px; margin-top:4px; background:var(--ag-soft); }
+  .ag-step-dot.lead.green { background:var(--ag-green); } .ag-step-dot.lead.amber { background:var(--ag-amber); } .ag-step-dot.lead.red { background:var(--ag-red); }
+  .ag-step-dot.lead.purple { background:var(--ag-purple); } .ag-step-dot.lead.blue { background:var(--ag-blue); } .ag-step-dot.lead.muted { background:var(--ag-muted); }
+  .ag-step-line { width:1px; flex:1; margin-top:3px; background:var(--ag-btn-line); }
+  .ag-step-body { display:flex; min-width:0; flex:1; flex-direction:column; gap:2px; }
+  .ag-step-body.gap { padding-bottom:12px; }
+  .ag-tc-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--ag-muted); }
+  .ag-tc-kind { font-weight:500; }
+  .ag-tc-by { display:inline-flex; align-items:center; gap:6px; }
+  .ag-tc-words { line-height:1.5; color:var(--ag-soft); overflow-wrap:anywhere; }
+  .ag-tc-words.lead { color:var(--ag-text); }
+  .ag-tc-words b { font-weight:600; color:var(--ag-text); }
+  .ag-tc-lone { min-width:0; flex:1; padding-top:22px; }
+  .ag-shell:not(.wide) .ag-tcard { flex-direction:column; gap:12px; }
+  .ag-shell:not(.wide) .ag-tc-left { width:auto; }
+  .ag-shell:not(.wide) .ag-tc-steps { padding-left:0 !important; border-left:0; }
+  .ag-shell:not(.wide) .ag-tc-lone { padding-top:0; }
   .ag-post-meta { font-size:12px; font-weight:500; }
   .ag-post-meta.green { color:var(--ag-green); } .ag-post-meta.red { color:var(--ag-red); } .ag-post-meta.muted { color:var(--ag-muted); }
   .ag-post-meta.amber { color:var(--ag-amber); } .ag-post-meta.soft { color:var(--ag-soft); } .ag-post-meta.purple { color:var(--ag-purple); } .ag-post-meta.blue { color:var(--ag-blue); }
-  .ag-post-title { font:500 18px/1.3 var(--ag-serif); color:var(--ag-text); }
-  .ag-post-body { line-height:1.5; color:var(--ag-soft); }
   .ag-proof { margin-left:4px !important; color:var(--ag-blue); text-decoration:underline; text-underline-offset:2px; }
   .ag-proof.plain { font:12px/normal var(--ag-mono); color:inherit; text-decoration:none; }
   .ag-status { font-size:12px !important; font-weight:500 !important; }
@@ -10618,6 +10677,7 @@
     drafts:{},
     // Each board's feed filter: "results" (the default), "plans" or "all".
     feedFilters:new Map(),
+    feedWho:new Map(),
     showFinished:false,
     // The post opened from the feed into the right-hand column, by postId.
     openPost:null,
@@ -10795,7 +10855,7 @@
   function sessionsCtx() {
     const s = sessionsState;
     return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, modal:s.modal, drafts:s.drafts,
-      localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", showFinished:s.showFinished, openPost:s.openPost,
+      localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", who:s.feedWho.get(s.selected) || "everyone", showFinished:s.showFinished, openPost:s.openPost,
       proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed, collapsed:sessionsCollapsed,
       errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
       compact:s.compact, youName:String(payload.account?.name || "You") };
@@ -11261,6 +11321,7 @@
     }
     if ((el = hit("data-sx-choose"))) { sessionsChooseToggle(el); return; }
     if ((el = hit("data-sx-filter"))) { s.feedFilters.set(s.selected, el.getAttribute("data-sx-filter")); renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-who"))) { s.feedWho.set(s.selected, el.getAttribute("data-sx-who")); renderSessions({ force:true }); return; }
     if (hit("data-sx-finished")) { s.showFinished = !s.showFinished; renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-dismiss"))) { sessionsDismissed.add(el.getAttribute("data-sx-dismiss")); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-sync"))) {
@@ -11437,7 +11498,7 @@
       else { delete sessionsState.drafts.rename; delete sessionsState.errors.rename; renderSessions({ force:true }); }
       return;
     }
-    const card = event.target?.closest?.(".ag-post[data-sx-post]");
+    const card = event.target?.closest?.(".ag-tcard[data-sx-post], .ag-step[data-sx-post]");
     if (card && event.target === card && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); card.click(); }
   });
   document.addEventListener("keydown", (event) => {

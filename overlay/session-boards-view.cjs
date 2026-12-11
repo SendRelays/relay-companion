@@ -1113,31 +1113,166 @@
     return shortAgo(at, now).replace(/^(\d+)m$/, "$1 min");
   }
 
-  function postCardHtml(post, boardName, boardKey, now, open = false) {
-    const kind = postKind(post);
+  // The approved canvas "Board feed: threads as cards" (frame "For fun 2 ·
+  // Two columns", Shane, 2026-12-11), as on the website: one card per piece
+  // of work, its status, name and author on the left and its posts down a
+  // line on the right, newest first. One session wrote it all: the card names
+  // the session. One person over several sessions: the card names the person
+  // and each post its session. Several people: each post names its person and
+  // session. A post outside any thread is a card of its own.
+  const WHO_FILTERS = [
+    { key: "everyone", label: "Everyone" },
+    { key: "mine", label: "Mine" },
+    { key: "others", label: "Others" },
+  ];
+
+  const isMine = (post) => !post.person;
+  const personKey = (post) => (post.person ? post.relayUserId || post.person : "you");
+  const sessionKey = (post) => post.memberId || post.by;
+
+  /** A post's words: its headline in bold, then what it says, unless the headline only repeats the thread's name. */
+  function postWords(post, threadTitle, lead) {
     const body = post.forHuman || (post.overviewLine !== post.title ? post.overviewLine : "");
-    const links = proofLinks(post.proof, boardKey);
-    const linkHtml = links.map((link) => (link.href
+    if (threadTitle && String(post.title).trim() === String(threadTitle).trim()) return { title: "", body: body || post.overviewLine || "" };
+    return lead || !threadTitle ? { title: post.title, body } : { title: "", body: post.title };
+  }
+
+  /** Where the work stands: the thread's own status, or Blocked when its latest post says so. */
+  function threadState(thread, posts) {
+    const closing = posts.find((post) => ["done", "abandoned", "impossible"].includes(post.stateChange));
+    const resolved = thread ? thread.status === "resolved" : Boolean(closing && closing === posts[0]);
+    if (resolved && closing) {
+      const kind = postKind(closing);
+      return { label: kind.label, mark: closing.stateChange === "done" ? "✓" : closing.stateChange === "impossible" ? "✕" : "–", tone: kind.tone };
+    }
+    if (posts[0]?.stateChange === "blocked") return { label: "Blocked", mark: "■", tone: "amber" };
+    return { label: "In progress", mark: "●", tone: "green" };
+  }
+
+  /** The feed's cards: a thread's posts together, newest first, and each post outside a thread on its own. */
+  function feedCards(posts, threads) {
+    const all = list(posts);
+    const threadOf = new Map(list(threads).map((thread) => [thread.threadId, thread]));
+    const cards = [];
+    const byThread = new Map();
+    for (const post of all.filter((item) => !item.copyOfPostId || !all.some((other) => other.postId === item.copyOfPostId)).sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt))) {
+      if (!post.threadId) { cards.push({ kind: "post", key: post.postId, at: timeOf(post.createdAt), posts: [post] }); continue; }
+      let card = byThread.get(post.threadId);
+      if (!card) {
+        card = { kind: "thread", key: post.threadId, at: timeOf(post.createdAt), thread: threadOf.get(post.threadId), title: "", posts: [] };
+        byThread.set(post.threadId, card);
+        cards.push(card);
+      }
+      card.posts.push(post);
+    }
+    for (const card of byThread.values()) {
+      const started = [...card.posts].reverse().find((post) => post.stateChange === "started");
+      card.title = card.thread?.title || started?.title || card.posts[card.posts.length - 1].title;
+    }
+    return cards;
+  }
+
+  /** The cards a filter keeps: any of a card's posts passing keeps the whole card. */
+  function filterCards(cards, filter = "results", who = "everyone", openPost = "") {
+    const passes = (post) => post.postId === openPost || (filter === "all" ? true : filter === "plans" ? isPlanPost(post) : isSignificant(post));
+    const whose = (post) => who === "everyone" || (who === "mine" ? isMine(post) : !isMine(post));
+    return list(cards).filter((card) => card.posts.some(passes) && card.posts.some(whose));
+  }
+
+  function youFace() {
+    return '<span class="ag-you-face" aria-hidden="true">You</span>';
+  }
+
+  function sessionName(name, working) {
+    return `<span class="ag-tc-session"><span class="ag-tc-sdot${working ? " on" : ""}" aria-hidden="true"></span><span class="ag-tc-sname">${esc(name)}</span></span>`;
+  }
+
+  /** Who wrote a card: the session, the person, or every face in a mixed thread. */
+  function authorChipHtml(posts, scope, working) {
+    const first = posts[0];
+    if (scope === "mixed") {
+      const people = [...new Map(posts.map((post) => [personKey(post), post])).values()].sort((a, b) => (isMine(a) === isMine(b) ? 0 : isMine(a) ? -1 : 1));
+      const faces = people.map((post, index) => `<span class="ag-tc-face${index ? " overlap" : ""}">${isMine(post) ? youFace() : avatar(post.person, { size: 14, ring: "card" })}</span>`).join("");
+      return `<span class="ag-tc-mixed"><span class="ag-tc-faces">${faces}</span>${esc(listNames(people.map((post) => (isMine(post) ? "You" : firstName(post.person)))))}</span>`;
+    }
+    const session = scope === "session" ? `<span class="ag-tc-sep">·</span>${sessionName(first.by, working(first))}` : "";
+    if (isMine(first)) return `<span class="ag-tc-chip mine"><span class="ag-tc-who">You</span>${session}</span>`;
+    return `<span class="ag-tc-chip other">${avatar(first.person, { size: 14, ring: "line" })}<span class="ag-tc-who strong">${esc(firstName(first.person))}</span>${session}</span>`;
+  }
+
+  function wordsHtml(post, threadTitle, lead, boardKey) {
+    const { title, body } = postWords(post, threadTitle, lead);
+    const links = proofLinks(post.proof, boardKey).map((link) => (link.href
       ? `<button type="button" class="ag-proof" data-sx-link="${esc(link.href)}" title="${esc(link.href)}">${esc(link.label)}</button>`
       : `<span class="ag-proof plain">${esc(link.label)}</span>`)).join("");
-    return `<li class="ag-post${open ? " on" : ""}" id="sx-post-${esc(post.postId)}" data-sx-post="${esc(post.postId)}" role="button" tabindex="0" aria-pressed="${open ? "true" : "false"}">
-      <span class="ag-post-meta ${kind.tone}">${esc(`${kind.label} · ${boardName} · ${post.person ? firstName(post.person) : "You"} · ${postAge(post.createdAt, now)}`)}</span>
-      <span class="ag-post-title">${esc(post.title)}</span>
-      ${body || links.length ? `<span class="ag-post-body">${esc(body || "")}${linkHtml}</span>` : ""}
+    return `<span class="ag-tc-words${lead ? " lead" : ""}">${title ? `<b>${esc(title)}.</b>${body ? " " : ""}` : ""}${esc(body || "")}${links}</span>`;
+  }
+
+  function threadCardHtml(card, here, boardName, boardKey, now, openPost, working) {
+    const posts = card.posts;
+    const state = threadState(card.thread, posts);
+    const scope = new Set(posts.map(personKey)).size > 1 ? "mixed" : new Set(posts.map(sessionKey)).size > 1 ? "person" : "session";
+    const steps = posts.map((post, index) => {
+      const lead = index === 0;
+      const end = index === posts.length - 1;
+      const kind = postKind(post);
+      const open = post.postId === openPost;
+      const meta = [
+        !(lead && kind.label === state.label) ? `<span class="ag-tc-kind ${kind.tone}">${esc(kind.label)}</span>` : "",
+        scope === "mixed" ? `<span class="ag-tc-by">${isMine(post) ? youFace() : avatar(post.person, { size: 12, ring: "card" })}<span class="ag-tc-who${isMine(post) ? "" : " strong"}">${esc(isMine(post) ? "You" : firstName(post.person))}</span></span>` : "",
+        scope !== "session" ? `<span>${esc(post.by)}</span>` : "",
+        `<span>${esc(postAge(post.createdAt, now))}</span>`,
+      ].filter(Boolean).join('<span>·</span>');
+      return `<li class="ag-step${open ? " on" : ""}" id="sx-post-${esc(post.postId)}" data-sx-post="${esc(post.postId)}" role="button" tabindex="0" aria-pressed="${open ? "true" : "false"}">
+        <span class="ag-step-rail" aria-hidden="true"><span class="ag-step-dot${lead ? ` lead ${kind.tone}` : ""}"></span>${end ? "" : '<span class="ag-step-line"></span>'}</span>
+        <span class="ag-step-body${end ? "" : " gap"}"><span class="ag-tc-meta">${meta}</span>${wordsHtml(post, card.title, lead, boardKey)}</span>
+      </li>`;
+    }).join("");
+    return `<li class="ag-tcard">
+      <div class="ag-tc-left">
+        <span class="ag-tc-status"><span class="${state.tone}">${esc(`${state.mark} ${state.label}`)}</span>${esc(` · ${posts.length} ${posts.length === 1 ? "post" : "posts"} · last ${postAge(posts[0].createdAt, now)}${boardName !== here ? ` · ${boardName}` : ""}`)}</span>
+        <span class="ag-tc-title">${esc(card.title)}</span>
+        <span>${authorChipHtml(posts, scope, working)}</span>
+      </div>
+      <ol class="ag-tc-steps">${steps}</ol>
     </li>`;
   }
 
-  function feedHtml(board, posts, boards, ctx, note = "") {
+  function loneCardHtml(post, here, boardName, boardKey, now, open, working) {
+    const kind = postKind(post);
+    return `<li class="ag-tcard lone${open ? " on" : ""}" id="sx-post-${esc(post.postId)}" data-sx-post="${esc(post.postId)}" role="button" tabindex="0" aria-pressed="${open ? "true" : "false"}">
+      <div class="ag-tc-left">
+        <span class="ag-tc-status"><span class="${kind.tone}">${esc(kind.label)}</span>${esc(` · single post · ${postAge(post.createdAt, now)}${boardName !== here ? ` · ${boardName}` : ""}`)}</span>
+        <span class="ag-tc-title">${esc(post.title)}</span>
+        <span>${authorChipHtml([post], "session", working)}</span>
+      </div>
+      <div class="ag-tc-lone">${wordsHtml(post, post.title, false, boardKey)}</div>
+    </li>`;
+  }
+
+  function feedHtml(board, posts, boards, ctx, note = "", threads = [], sessions = []) {
     const now = ctx?.now ?? Date.now();
     const filter = ctx?.filter || "results";
+    const who = ctx?.who || "everyone";
     const nameOf = new Map(list(boards).map((item) => [item.boardId, item.name]));
     const keyOf = new Map(list(boards).map((item) => [item.boardId, item.key]));
-    const shown = feedPosts(posts, filter);
-    const days = feedDays(shown.map((post) => ({ post, at: timeOf(post.createdAt) })), now);
+    const workingIds = new Set(list(sessions).filter((row) => row.state === "working").map((row) => row.memberId));
+    const working = (post) => Boolean(post.memberId && workingIds.has(post.memberId));
+    const nameFor = (post) => post.fromBoardName || nameOf.get(post.boardId) || board.name;
+    const keyFor = (post) => keyOf.get(post.boardId) || board.key;
+    const cards = feedCards(posts, threads);
+    const shown = filterCards(cards, filter, who, ctx?.openPost);
+    const days = feedDays(shown, now);
     const pills = FEED_FILTERS.map((item) => `<button type="button" class="ag-pill${filter === item.key ? " on" : ""}" data-sx-filter="${item.key}" aria-pressed="${filter === item.key ? "true" : "false"}">${esc(item.label)}</button>`).join("");
-    return `<div class="ag-row"><div class="ag-pills" role="group" aria-label="Show">${pills}</div>${note ? `<span class="ag-feed-note">${esc(note)}</span>` : ""}</div>
-      ${days.map((day) => `<section class="ag-day"><h2 class="ag-day-label">${esc(day.label)}</h2><ol class="ag-feed">${day.items.map(({ post }) => postCardHtml(post, post.fromBoardName || nameOf.get(post.boardId) || board.name, keyOf.get(post.boardId) || board.key, now, post.postId === ctx?.openPost)).join("")}</ol></section>`).join("")}
-      ${days.length ? "" : `<p class="ag-muted">${filter === "results" ? "No decisions or results yet. Plans and updates are under Plans and Everything." : filter === "plans" ? "No plans posted yet." : "Nothing posted yet. Your agents post here as they work."}</p>`}`;
+    const whoPills = WHO_FILTERS.map((item) => `<button type="button" class="ag-pill${who === item.key ? " on" : ""}" data-sx-who="${item.key}" aria-pressed="${who === item.key ? "true" : "false"}">${esc(item.label)}</button>`).join("");
+    const empty = who !== "everyone" && cards.length
+      ? (who === "mine" ? "Nothing of yours here under this filter." : "Nothing from anyone else here under this filter.")
+      : filter === "results" ? "No decisions or results yet. Plans and updates are under Plans and Everything." : filter === "plans" ? "No plans posted yet." : "Nothing posted yet. Your agents post here as they work.";
+    return `<div class="ag-row ag-feed-bar"><div class="ag-pills" role="group" aria-label="Show">${pills}</div><span class="ag-pill-divider" aria-hidden="true"></span><div class="ag-pills" role="group" aria-label="Whose">${whoPills}</div>${note ? `<span class="ag-feed-note">${esc(note)}</span>` : ""}</div>
+      ${days.map((day) => `<section class="ag-day"><h2 class="ag-day-label">${esc(day.label)}</h2><ol class="ag-feed">${day.items.map((card) => (card.kind === "thread"
+        ? threadCardHtml(card, board.name, nameFor(card.posts[0]), keyFor(card.posts[0]), now, ctx?.openPost, working)
+        : loneCardHtml(card.posts[0], board.name, nameFor(card.posts[0]), keyFor(card.posts[0]), now, card.posts[0].postId === ctx?.openPost, working))).join("")}</ol></section>`).join("")}
+      ${days.length ? "" : `<p class="ag-muted">${esc(empty)}</p>`}`;
   }
 
   // ---------------------------------------------------------------------------
@@ -1208,7 +1343,7 @@
     const last = board.lastChange;
     const recent = last && now - timeOf(last.decidedAt || last.proposedAt) < 86_400_000;
     const reviewing = list(board.arbitrations).some((item) => item.status === "proposed");
-    const feed = detail ? feedHtml(board, detail.posts, boards, ctx, isOrg(board) ? "Showing every sub-board" : "")
+    const feed = detail ? feedHtml(board, detail.posts, boards, ctx, isOrg(board) ? "Showing every sub-board" : "", detail.threads, [...list(detail.sessions), ...list(overview?.now?.working)])
       : ctx?.detailError ? `<p class="ag-red">${esc(ctx.detailError)}</p>${btn("line", "Try again", { "data-sx-refresh": true })}` : para("Loading the board…", "muted");
     return `<div class="ag-board" data-sx-board="${esc(board.boardId)}">
       ${boardHeaderHtml(board, parent, ctx)}
@@ -1989,7 +2124,7 @@
     authorityLabel, responseLabel, alertReason, hasHiddenDirective, endeavourLabel, intentStateLabel, closeReasonLabel,
     proofLinks, overviewCounts, relativeTime, clockTime, dirtySummary,
     defaultBoardId, isSignificant, isPlanPost, boardSources, orgPrefixes, boardTree, parentBoard, initials, needsYourVote, otherPeople,
-    workingNow, feedPosts, dayLabel, feedDays, FEED_FILTERS, orgAddress, classifySource, editPlan, shortSource, textDiff, postKind,
+    workingNow, feedPosts, feedCards, filterCards, threadState, dayLabel, feedDays, FEED_FILTERS, WHO_FILTERS, orgAddress, classifySource, editPlan, shortSource, textDiff, postKind,
     treeLit, pickerPlan, pickerDraft, chooseDraftFor, choosePlan, subBoardsOf, resolveSelection,
     proposalHtml, changeDiffHtml, openPostOf, postPanelHtml,
     treeHtml, chipsHtml, workingRailHtml, boardPageHtml, sessionPageHtml, invitationHtml, chooseWhatSyncsHtml, reviewHtml, dialogHtml, mainHtml, agentsHtml,

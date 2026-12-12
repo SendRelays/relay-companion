@@ -8,11 +8,10 @@ import { relayClaudePermissionMode } from "./claude-session-runtime.js";
 import relaySettings from "./relay-settings.cjs";
 
 // A Task the person started from their phone, run in the background on this
-// computer when the desktop app cannot start it with nobody here (Claude with
-// Remote Control on for all sessions, or an app that did not start it in
-// time, or one that stopped on a question nobody here can answer). Only the
-// phone's "Run on computer" reaches this; Execute on this
-// computer always uses the app.
+// computer. With nobody here, the desktop apps cannot be relied on to start
+// it, so every phone run comes straight here, and the runner hands the
+// conversation to the app when the run ends. Only the phone's "Run on
+// computer" reaches this; Execute on this computer always uses the app.
 
 // The permission the person chose for Tasks in Your AIs, as ACP modes.
 export const CODEX_ACP_PERMISSION = {
@@ -68,5 +67,6 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
   });
   const nativeId = worker.sessionId;
   worker.done.catch((error) => log(`background Task run ${taskId} ended: ${error?.message || error}`));
-  return { nativeId };
+  // done settles when the run ends: the caller follows it (task-run-background.js).
+  return { nativeId, done: worker.done };
 }

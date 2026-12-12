@@ -11,7 +11,8 @@ import { configDir, readConfig } from "./config.js";
 import { executionEnabled, nativeProviders } from "./native-task-launch.js";
 import { runTaskOperation, TASK_RUN_OFF_MESSAGE } from "./task-run-remote.js";
 import { runTaskCheckInReply } from "./task-check-in.js";
-import { CODEX_ACP_PERMISSION, taskClaudePermission } from "./task-run-headless.js";
+import { CODEX_ACP_PERMISSION, taskClaudePermission, startHeadlessTaskRun } from "./task-run-headless.js";
+import { resumeBackgroundTaskRuns } from "./task-run-background.js";
 import { acpAvailable, acpMcpServers } from "./acp-client.js";
 import { startAcpRun, acpPermissionMode } from "./acp-session.js";
 import { acpSessionOwner } from "./acp-session-owner.js";
@@ -1217,6 +1218,15 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
   }));
 }
 
+async function resumeTaskRuns({ client, log, executionAllowed }) {
+  const config = readConfig();
+  const start = (run, prompt) => startHeadlessTaskRun({
+    client, taskId: run.taskId, operationId: run.operationId || run.nativeId, provider: run.provider, cwd: run.cwd,
+    packet: { title: run.title }, sessionId: run.nativeId, prompt, allowed: executionAllowed, log, reserve: false,
+  });
+  return resumeBackgroundTaskRuns({ client, config, start, allowed: executionAllowed, log });
+}
+
 export async function runSessionDirectoryOnce({
   client,
   log = () => {},
@@ -1235,6 +1245,9 @@ export async function runSessionDirectoryOnce({
   // Owned chat agents are user-visible foreground work. Claim them before the
   // comparatively expensive local session scan/upload so a large native
   // session directory cannot add several seconds before the CLI even starts.
+  // Once per process: a Task the phone sent that was still running in the
+  // background when Relay last stopped carries on (task-run-background.js).
+  void resumeTaskRuns({ client, log, executionAllowed }).catch((error) => log(`resuming background Task runs failed: ${error?.message || error}`));
   const inbox = await client.sessionControllerInbox();
   const operations = (inbox.operations || []).filter((operation) => !tasksOnly || operation.input?.taskRelayId || operation.input?.taskCheckIn);
   const urgent = operations.filter((operation) => operation.input?.agentRunRelayId);

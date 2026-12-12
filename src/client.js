@@ -1072,6 +1072,11 @@ export class RelayClient {
     return this.#req("POST", `/v1/relays/${encodeURIComponent(taskRelayId)}/task/check-ins`, payload);
   }
 
+  /** Where a Task stands for the run that works on it: { state, runOwner } (developer accounts). */
+  taskRunState(id) {
+    return this.#req("GET", `/v1/relays/${encodeURIComponent(id)}/task/run-state`);
+  }
+
   taskExecute(id, payload = {}) {
     return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/execute`, payload);
   }

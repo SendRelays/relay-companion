@@ -1,65 +1,58 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTaskOperation, TASK_RUN_OFF_MESSAGE, CLAUDE_UNTRUSTED_MESSAGE, REMOTE_APP_WAIT_MS, workspaceKey } from "../src/task-run-remote.js";
+import { runTaskOperation, TASK_RUN_OFF_MESSAGE, QUEUED_TOO_LONG_MESSAGE, workspaceKey } from "../src/task-run-remote.js";
 import { runSessionDirectoryOnce } from "../src/session-controller.js";
 
-function harness({ enabled = true, providers = [{ provider: "claude", label: "Claude Code" }, { provider: "codex", label: "Codex", binary: "codex" }], result = { ok: true }, choices,
-  remoteControl = false, trusted = true, phase = "prepared", observe = async () => ({ ok: true, waiting: true }), turnStarted = false,
-  retire = { retired: true }, owner = "native_gui", mode = "auto", states = null, stops = true } = {}) {
+// A computer with Claude Code and Codex, a background runner that records
+// what it was asked, and a fake of the on-disk record of background runs.
+function harness({ enabled = true, providers = [{ provider: "claude", label: "Claude Code" }, { provider: "codex", label: "Codex", binary: "codex" }], choices,
+  untrusted = [], phase = "prepared", taskState = { state: "open" }, prior = null, live = false, startError = null } = {}) {
   const evidence = [];
   const remembered = [];
-  const calls = { choose: null, consent: 0, background: [], observed: 0, stoppedWaiting: 0 };
-  const state = { phase };
+  const calls = { background: [], followed: [], continued: [], removed: 0 };
+  const runs = new Map(prior ? [[prior.taskId, prior]] : []);
   const load = async () => ({
-    executeNativeTask: async (args) => {
-      if (args.observeOnly) { calls.observed += 1; return observe(state, calls.observed); }
-      calls.consentResult = await args.consent();
-      calls.args = args;
-      const chosen = await args.choose(providers, { provider: "codex" });
-      calls.choose = chosen;
-      if (typeof result === "function") return result(state);
-      return result;
-    },
-    executionRecord: () => ({ phase: state.phase, session: { provider: "claude", nativeId: "native_gui" }, messageId: "msg_1", taskRunOwner: { provider: "claude", nativeSessionId: owner } }),
-    markMovedToBackground: () => { calls.moved = (calls.moved || 0) + 1; },
-    stopWaitingForNativeApp: () => { calls.stoppedWaiting += 1; if (state.phase === "awaiting_app") state.phase = "prepared"; return { ok: true }; },
+    executionRecord: () => ({ phase }),
     remoteExecutionPrompt: (packet, id, session) => `background prompt for ${id} in ${session.cwd}`,
-    startHeadlessTaskRun: async (input) => { calls.background.push(input); return { nativeId: "native_1" }; },
+    startHeadlessTaskRun: async (input) => {
+      calls.background.push(input);
+      if (startError) throw startError;
+      return { nativeId: "native_1", done: new Promise(() => {}) };
+    },
     launch: {
       executionEnabled: () => enabled,
+      nativeProviders: () => providers,
+      executionPreferences: () => ({}),
       setExecutionPreferences: (_config, patch) => remembered.push(patch),
-      claudeLaunchPreflight: async () => ({ remoteControlDefault: remoteControl }),
-      claudeWorkspaceTrusted: () => trusted,
-      nativeTurnStarted: async () => turnStarted,
-      retireUnstartedClaudeConversation: async (session, options) => { calls.retired = { session, options }; return retire; },
-      executionMode: () => mode,
-      // One registry reading per poll; past the end, the app let go of it.
-      ...(states ? { claudeConversationState: () => { calls.polls = (calls.polls || 0) + 1; return states[calls.polls - 1] ?? null; } } : {}),
-      stopClaudeConversation: async (session) => { calls.stopped = session; return stops; },
-      claudeTakenOverPrompt: (waitingFor) => `continue after ${waitingFor}`,
-      CLAUDE_TAKEN_BACK_PROMPT: "start the Task above",
+      claudeWorkspaceTrusted: (cwd) => !untrusted.includes(cwd),
     },
     workspace: {
       workspaceChoices: choices || (({ providers: offered }) => ({
-        auto: { provider: offered[0].provider, cwd: "C:/work/relay" },
+        auto: { provider: offered[0].provider, cwd: "C:/work/relay", name: "relay" },
         suggested: null,
         options: [],
       })),
       rememberWorkspaceChoice: (_preferences, chosen) => ({ provider: chosen.provider, cwd: chosen.cwd }),
       workspaceName: (cwd) => cwd.split("/").pop(),
     },
+    background: {
+      taskRunState: async () => taskState,
+      readBackgroundRun: (id) => runs.get(id) || null,
+      writeBackgroundRun: (run) => { runs.set(run.taskId, run); return run; },
+      removeBackgroundRun: (id) => { calls.removed += 1; runs.delete(id); },
+      liveBackgroundRun: () => live,
+      followBackgroundRun: (input) => { calls.followed.push(input); return Promise.resolve("followed"); },
+      continueBackgroundRun: (input) => { calls.continued.push(input); return Promise.resolve("continued"); },
+      CONTINUE_FROM_PHONE_PROMPT: "carry on",
+    },
   });
   const recordEvidence = async (_client, id, token, state, result = {}, error) => { evidence.push({ id, token, state, result, error }); };
   const client = { fetchRelay: async () => ({ packet: { id: "relay_task", title: "Fix it", sender: { name: "David Kariuki" } } }) };
-  return { evidence, remembered, calls, load, recordEvidence, client, state };
-}
-// A clock the wait loop moves forward one poll at a time.
-function clock() {
-  let t = 0;
-  return { now: () => t, sleep: async (ms) => { t += ms; } };
+  return { evidence, remembered, calls, load, recordEvidence, client, runs };
 }
 
-const operation = (input = {}) => ({ id: "sop_1", kind: "start", input: { provider: "claude", taskRelayId: "relay_task", ...input } });
+const operation = (input = {}, extra = {}) => ({ id: "sop_1", kind: "start", input: { provider: "claude", taskRelayId: "relay_task", ...input }, ...extra });
+const run = (h, input, extra = {}, op = {}) => runTaskOperation(h.client, operation(input, op), "tok", { load: h.load, recordEvidence: h.recordEvidence, config: {}, ...extra });
 
 test("only a start operation that names a Task is a remote Task run", async () => {
   const h = harness();
@@ -68,40 +61,91 @@ test("only a start operation that names a Task is a remote Task run", async () =
   assert.deepEqual(h.evidence, []);
 });
 
-test("a remote Task run takes the Execute path in the folder Execute would use without asking, and never asks for consent", async () => {
+test("every phone run goes straight to the background, in the folder Execute would use, and is followed", async () => {
   const h = harness();
-  assert.equal(await runTaskOperation(h.client, operation(), "tok", { load: h.load, recordEvidence: h.recordEvidence, config: {} }), true);
-  assert.equal(h.calls.consentResult, false, "nobody is at this computer to consent");
-  assert.deepEqual(h.calls.choose, { provider: "claude", cwd: "C:/work/relay" }, "with no app chosen, the computer's order decides");
-  assert.equal(h.calls.args.id, "relay_task");
-  assert.equal(await h.calls.args.confirmDraftRetry(), false);
+  assert.equal(await run(h), true);
+  assert.equal(h.calls.background.length, 1);
+  const started = h.calls.background[0];
+  assert.deepEqual([started.provider, started.cwd, started.reserve, started.sessionId], ["claude", "C:/work/relay", true, undefined]);
+  assert.equal(started.prompt, "background prompt for relay_task in C:/work/relay");
   assert.deepEqual(h.remembered, [{ provider: "claude", cwd: "C:/work/relay" }], "the choice is remembered as an Execute choice");
   assert.equal(h.evidence.length, 1);
   assert.equal(h.evidence[0].state, "completed");
-  assert.equal(h.evidence[0].result.output.message, "Started in Claude Code in relay.");
+  assert.equal(h.evidence[0].result.output.message, "Running in the background in Claude Code in relay. Claude Code will have the conversation when it finishes.");
+  assert.equal(h.evidence[0].result.output.background, true);
+  const recorded = h.runs.get("relay_task");
+  assert.deepEqual([recorded.nativeId, recorded.provider, recorded.attempts, recorded.state, recorded.operationId], ["native_1", "claude", 1, "running", "sop_1"]);
+  assert.equal(h.calls.followed.length, 1, "how it ends is followed");
 });
 
-test("an app the person picked on the phone is the app that runs it", async () => {
+test("Codex runs in the background too, when the person picked it on the phone", async () => {
   const h = harness();
-  await runTaskOperation(h.client, operation({ provider: "codex", taskAppChosen: true }), "tok", { load: h.load, recordEvidence: h.recordEvidence, config: {} });
-  assert.equal(h.calls.choose.provider, "codex");
-  assert.equal(h.evidence[0].result.output.message, "Started in Codex in relay.");
+  await run(h, { provider: "codex", taskAppChosen: true });
+  assert.equal(h.calls.background[0].provider, "codex");
+  assert.equal(h.evidence[0].result.output.message, "Running in the background in Codex in relay. Codex will have the conversation when it finishes.");
 });
 
-test("a remote run reports why it could not start", async () => {
+test("a remote run says why it could not start", async () => {
   const off = harness({ enabled: false });
-  await runTaskOperation(off.client, operation(), "tok", { load: off.load, recordEvidence: off.recordEvidence, config: {} });
+  await run(off);
   assert.deepEqual(off.evidence.map((entry) => [entry.state, entry.error]), [["failed", TASK_RUN_OFF_MESSAGE]]);
 
   const missing = harness({ providers: [{ provider: "claude", label: "Claude Code" }] });
-  await runTaskOperation(missing.client, operation({ provider: "codex", taskAppChosen: true }), "tok", { load: missing.load, recordEvidence: missing.recordEvidence, config: {} });
-  assert.equal(missing.evidence[0].state, "failed");
+  await run(missing, { provider: "codex", taskAppChosen: true });
   assert.match(missing.evidence[0].error, /Codex is not installed/);
 
   const nowhere = harness({ choices: () => ({ auto: null, suggested: null, options: [] }) });
-  await runTaskOperation(nowhere.client, operation(), "tok", { load: nowhere.load, recordEvidence: nowhere.recordEvidence, config: {} });
-  assert.equal(nowhere.evidence[0].state, "failed");
+  await run(nowhere);
   assert.match(nowhere.evidence[0].error, /no folder to offer for this Task/);
+
+  const elsewhere = harness({ startError: new Error("This Task was started somewhere else, so it was not run again.") });
+  await run(elsewhere);
+  assert.deepEqual([elsewhere.evidence[0].state, elsewhere.evidence[0].error], ["failed", "This Task was started somewhere else, so it was not run again."]);
+  assert.equal(elsewhere.runs.size, 0, "nothing recorded for a run that never started");
+});
+
+test("a run asked for while the computer was offline starts when it is back, unless that was over a day ago", async () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const recent = harness();
+  await run(recent, {}, { now: () => now }, { createdAt: "2026-12-12T08:00:00Z" });
+  assert.equal(recent.calls.background.length, 1);
+  const old = harness();
+  await run(old, {}, { now: () => now }, { createdAt: "2026-12-10T08:00:00Z" });
+  assert.equal(old.calls.background.length, 0);
+  assert.deepEqual([old.evidence[0].state, old.evidence[0].error], ["failed", QUEUED_TOO_LONG_MESSAGE]);
+});
+
+test("a finished Task, or one already given to an app here, never runs again", async () => {
+  const done = harness({ taskState: { state: "done" } });
+  await run(done);
+  assert.equal(done.calls.background.length, 0);
+  assert.match(done.evidence[0].error, /already finished/);
+
+  const inApp = harness({ phase: "accepted" });
+  await run(inApp);
+  assert.equal(inApp.calls.background.length, 0);
+  assert.match(inApp.evidence[0].error, /already started in an app on this computer/);
+});
+
+test("running a Task again carries on the conversation this computer ran it in, never a second one", async () => {
+  const prior = { taskId: "relay_task", provider: "codex", cwd: "C:/work/site", nativeId: "native_old", attempts: 1, state: "ended", title: "Fix it" };
+  const h = harness({ prior, taskState: { state: "stopped" } });
+  await run(h);
+  assert.equal(h.calls.background.length, 0, "no new conversation");
+  assert.equal(h.calls.continued.length, 1);
+  assert.equal(h.calls.continued[0].run.nativeId, "native_old");
+  assert.equal(h.calls.continued[0].prompt, "carry on");
+  assert.match(h.evidence[0].result.output.message, /^Carrying on in the background in Codex in site, in the same conversation as before/);
+
+  const running = harness({ prior: { ...prior, state: "running" }, live: true });
+  await run(running);
+  assert.equal(running.calls.continued.length, 0);
+  assert.equal(running.evidence[0].result.output.message, "Already running in the background in Codex in site.");
+
+  // Recorded as running, but this process is not running it (it died): carry on.
+  const orphaned = harness({ prior: { ...prior, state: "running" }, live: false });
+  await run(orphaned);
+  assert.equal(orphaned.calls.continued.length, 1);
 });
 
 // Where Execute would ask on this computer, the phone is asked instead.
@@ -116,8 +160,8 @@ const offer = ({ providers: offered }) => ({
 
 test("a Task that does not settle the folder runs nothing and offers Execute's list, without paths", async () => {
   const h = harness({ choices: offer });
-  await runTaskOperation(h.client, operation(), "tok", { load: h.load, recordEvidence: h.recordEvidence, config: {} });
-  assert.equal(h.calls.choose, null, "nothing was chosen, so nothing ran");
+  await run(h);
+  assert.equal(h.calls.background.length, 0, "nothing was chosen, so nothing ran");
   assert.deepEqual(h.remembered, []);
   assert.equal(h.evidence.length, 1);
   assert.equal(h.evidence[0].state, "completed");
@@ -132,205 +176,44 @@ test("a Task that does not settle the folder runs nothing and offers Execute's l
   assert.equal(JSON.stringify(output).includes("C:/work"), false, "no path leaves this computer");
 });
 
+test("a folder Claude Code has not trusted is listed, marked, and never run there", async () => {
+  const listed = harness({ choices: offer, untrusted: ["C:/work/site"] });
+  await run(listed);
+  const options = listed.evidence[0].result.output.options;
+  assert.deepEqual(options.map((option) => [option.provider, option.name, option.untrusted === true]), [
+    ["claude", "relay", false], ["claude", "site", true], ["codex", "relay", false], ["codex", "site", false],
+  ], "only Claude Code has folder trust");
+
+  const picked = harness({ choices: offer, untrusted: ["C:/work/site"] });
+  await run(picked, { taskWorkspaceKey: workspaceKey({ provider: "claude", cwd: "C:/work/site" }) });
+  assert.equal(picked.calls.background.length, 0, "a pick of an untrusted folder runs nothing");
+  assert.equal(picked.evidence[0].result.output.needsFolder, true);
+
+  // The folder the Task names is untrusted: the phone hears so before anything runs.
+  const auto = harness({ untrusted: ["C:/work/relay"] });
+  await run(auto);
+  assert.equal(auto.calls.background.length, 0);
+  const output = auto.evidence[0].result.output;
+  assert.equal(output.untrustedPick, "relay");
+  assert.deepEqual(output.options.map((option) => [option.name, option.untrusted]), [["relay", true]]);
+});
+
 test("the folder picked on the phone runs the Task, and only if this computer still offers it", async () => {
   const key = workspaceKey({ provider: "codex", cwd: "C:/work/site" });
   const h = harness({ choices: offer });
-  await runTaskOperation(h.client, operation({ provider: "codex", taskAppChosen: true, taskWorkspaceKey: key }), "tok", { load: h.load, recordEvidence: h.recordEvidence, config: {} });
-  assert.deepEqual(h.calls.choose, { provider: "codex", cwd: "C:/work/site" });
+  await run(h, { provider: "codex", taskAppChosen: true, taskWorkspaceKey: key });
+  assert.deepEqual([h.calls.background[0].provider, h.calls.background[0].cwd], ["codex", "C:/work/site"]);
   assert.deepEqual(h.remembered, [{ provider: "codex", cwd: "C:/work/site" }]);
-  assert.equal(h.evidence[0].result.output.message, "Started in Codex in site.");
 
   const stale = harness({ choices: offer });
-  await runTaskOperation(stale.client, operation({ taskWorkspaceKey: workspaceKey({ provider: "claude", cwd: "C:/elsewhere" }) }), "tok", { load: stale.load, recordEvidence: stale.recordEvidence, config: {} });
-  assert.equal(stale.calls.choose, null, "a pick that is not on offer runs nothing");
+  await run(stale, { taskWorkspaceKey: workspaceKey({ provider: "claude", cwd: "C:/elsewhere" }) });
+  assert.equal(stale.calls.background.length, 0, "a pick that is not on offer runs nothing");
   assert.equal(stale.evidence[0].result.output.needsFolder, true, "and the phone is asked again");
 
   const settled = harness();
-  await runTaskOperation(settled.client, operation({ taskWorkspaceKey: workspaceKey({ provider: "claude", cwd: "C:/elsewhere" }) }), "tok", { load: settled.load, recordEvidence: settled.recordEvidence, config: {} });
-  assert.equal(settled.calls.choose, null, "a key is never swapped for the folder Execute would use");
-  assert.equal(settled.evidence[0].state, "failed");
-});
-
-const run = (h, input, extra = {}) => runTaskOperation(h.client, operation(input), "tok", { load: h.load, recordEvidence: h.recordEvidence, config: {}, ...extra });
-
-test("a remote run never leaves the Task in Claude's message box for someone to send", async () => {
-  const h = harness();
-  await run(h);
-  assert.equal(h.calls.args.nativeApi.prepareClaudeDraft, undefined);
-  assert.equal(h.calls.args.nativeApi.prepareClaudeTaskLink, undefined);
-});
-
-test("Claude with Remote Control on for all sessions runs in the background at once, in the chosen folder", async () => {
-  const h = harness({ remoteControl: true });
-  await run(h);
-  assert.equal(h.calls.choose, null, "the app was never opened");
-  assert.equal(h.calls.background.length, 1);
-  assert.deepEqual([h.calls.background[0].provider, h.calls.background[0].cwd, h.calls.background[0].taskId], ["claude", "C:/work/relay", "relay_task"]);
-  assert.equal(h.calls.background[0].prompt, "background prompt for relay_task in C:/work/relay");
-  const output = h.evidence[0].result.output;
-  assert.equal(h.evidence[0].state, "completed");
-  assert.equal(output.background, true);
-  assert.equal(output.waiting, false);
-  assert.match(output.message, /Remote Control is on for all sessions, so it is running in the background in relay\. Claude Code will have the conversation when it finishes\./);
-});
-
-test("Remote Control decides nothing for Codex", async () => {
-  const h = harness({ remoteControl: true });
-  await run(h, { provider: "codex", taskAppChosen: true });
-  assert.equal(h.calls.background.length, 0);
-  assert.equal(h.evidence[0].result.output.message, "Started in Codex in relay.");
-});
-
-test("a background run never steps around Claude's folder trust", async () => {
-  const h = harness({ remoteControl: true, trusted: false });
-  await run(h);
-  assert.equal(h.calls.background.length, 0);
-  assert.deepEqual(h.evidence.map((entry) => [entry.state, entry.error]), [["failed", CLAUDE_UNTRUSTED_MESSAGE]]);
-});
-
-test("an app that fails before the Task reached it hands the Task to a background run", async () => {
-  const h = harness({ result: () => { throw Object.assign(new Error("Claude has not made this conversation ready"), { code: "CLAUDE_NOT_READY" }); } });
-  await run(h);
-  assert.equal(h.calls.background.length, 1);
-  assert.match(h.evidence[0].result.output.message, /^Claude Code did not start it in time, so it is running in the background in relay\./);
-});
-
-test("a Task that may already be in an app conversation, or was started elsewhere, is never run twice", async () => {
-  const unacknowledged = (state) => { state.phase = "uncertain"; throw new Error("Claude did not acknowledge the launch."); };
-  const sent = harness({ result: unacknowledged, retire: {} });
-  await run(sent);
-  assert.equal(sent.calls.background.length, 0, "Claude's process would not stop, so the Task stays there");
-  assert.deepEqual(sent.evidence.map((entry) => [entry.state, entry.error]), [["failed", "Claude did not acknowledge the launch."]]);
-
-  const taken = harness({ result: unacknowledged });
-  await run(taken);
-  assert.equal(taken.calls.background.length, 1, "taken back from Claude's conversation, it runs in the background");
-  assert.equal(taken.calls.background[0].reserve, false);
-  assert.equal(taken.calls.background[0].sessionId, "native_gui", "in the same conversation, which the server holds as the owner");
-
-  const codex = harness({ result: (state) => { state.phase = "uncertain"; throw new Error("Codex did not confirm the launch."); } });
-  await run(codex, { provider: "codex", taskAppChosen: true });
-  assert.equal(codex.calls.retired, undefined);
-  assert.equal(codex.calls.background.length, 0, "a Task that may have reached Codex is never run again");
-
-  const foreign = harness({ result: unacknowledged, owner: "someone_else" });
-  await run(foreign);
-  assert.equal(foreign.calls.retired, undefined, "a Task reserved for another conversation is never taken back");
-  assert.equal(foreign.calls.background.length, 0);
-
-  const elsewhere = harness({ result: () => { throw Object.assign(new Error("started"), { status: 409 }); } });
-  await run(elsewhere);
-  assert.equal(elsewhere.calls.background.length, 0);
-  assert.equal(elsewhere.evidence[0].state, "failed");
-
-  const notChosen = harness({ providers: [{ provider: "claude", label: "Claude Code" }] });
-  await run(notChosen, { provider: "codex", taskAppChosen: true });
-  assert.equal(notChosen.calls.background.length, 0, "nothing runs in an app that was never chosen");
-});
-
-test("Codex still opening gets the late launch Execute's watch makes, within the wait", async () => {
-  const h = harness({ phase: "awaiting_app", result: { ok: true, waiting: true },
-    observe: async (state, attempt) => { if (attempt < 3) return { ok: true, waiting: true }; state.phase = "accepted"; return { ok: true, message: "Task launched in Codex." }; } });
-  await run(h, { provider: "codex", taskAppChosen: true }, clock());
-  assert.equal(h.calls.observed, 3);
-  assert.equal(h.calls.background.length, 0);
-  assert.equal(h.evidence[0].result.output.message, "Started in Codex in relay.");
-});
-
-test("Codex that does not start in time stops waiting, then the Task runs in the background", async () => {
-  const time = clock();
-  const h = harness({ phase: "awaiting_app", result: { ok: true, waiting: true } });
-  await run(h, { provider: "codex", taskAppChosen: true }, time);
-  assert.ok(time.now() >= REMOTE_APP_WAIT_MS);
-  assert.equal(h.calls.stoppedWaiting, 1, "the app conversation no longer takes the Task late");
-  assert.equal(h.calls.background.length, 1);
-  assert.equal(h.calls.background[0].provider, "codex");
-  assert.match(h.evidence[0].result.output.message, /^Codex did not start it in time, so it is running in the background in relay\. Codex will have/);
-  assert.equal(h.calls.background[0].sessionId, undefined, "a Task no app received starts a new conversation");
-  assert.equal(h.calls.background[0].prompt, "background prompt for relay_task in C:/work/relay");
-});
-
-test("a Task Claude holds without starting is taken back from that conversation and run in the background", async () => {
-  const idle = harness({ phase: "accepted", result: { ok: true, deliveredIdle: true } });
-  await run(idle);
-  assert.deepEqual(idle.calls.retired, { session: { provider: "claude", nativeId: "native_gui" }, options: { messageId: "msg_1" } });
-  assert.equal(idle.calls.background.length, 1);
-  assert.equal(idle.calls.background[0].reserve, false, "the Task is already reserved for this computer's own conversation");
-  assert.equal(idle.calls.background[0].sessionId, "native_gui", "the same conversation continues, so the server's owner stays right");
-  assert.equal(idle.calls.background[0].prompt, "start the Task above", "the Task already in that conversation is started, not sent again");
-  assert.equal(idle.calls.moved, 1, "Execute here no longer sends it to that conversation");
-  assert.equal(idle.evidence[0].result.output.background, true);
-  assert.match(idle.evidence[0].result.output.message, /^Claude Code received it but did not start it, so it is running in the background in relay\./);
-
-  const late = harness({ phase: "accepted", result: { ok: true, deliveredIdle: true }, turnStarted: true });
-  await run(late);
-  assert.equal(late.calls.retired, undefined);
-  assert.equal(late.evidence[0].result.output.message, "Started in Claude Code in relay.");
-
-  const answered = harness({ phase: "accepted", result: { ok: true, deliveredIdle: true }, retire: { started: true } });
-  await run(answered);
-  assert.equal(answered.calls.background.length, 0, "the model answered while Relay stopped it");
-  assert.equal(answered.evidence[0].result.output.message, "Started in Claude Code in relay.");
-
-  const stuck = harness({ phase: "accepted", result: { ok: true, deliveredIdle: true }, retire: {} });
-  await run(stuck);
-  assert.equal(stuck.calls.background.length, 0);
-  assert.equal(stuck.evidence[0].result.output.waiting, true);
-  assert.match(stuck.evidence[0].result.output.message, /Relay could not take it back/);
-});
-
-test("with Bypass permissions chosen, a Claude Task runs in the background at once, since the app would drop it to Accept edits", async () => {
-  const h = harness({ mode: "bypassPermissions" });
-  await run(h);
-  assert.equal(h.calls.choose, null, "the app was never opened");
-  assert.equal(h.calls.background.length, 1);
-  assert.equal(h.calls.background[0].reserve, true);
-  assert.match(h.evidence[0].result.output.message, /^Claude Code there will not start a Task it did not open itself in Bypass permissions, so it is running in the background in relay\./);
-
-  const codex = harness({ mode: "bypassPermissions" });
-  await run(codex, { provider: "codex", taskAppChosen: true });
-  assert.equal(codex.calls.background.length, 0, "Claude's mode decides nothing for Codex");
-});
-
-const waiting = { status: "waiting", waitingFor: "permission prompt" };
-const busy = { status: "busy", waitingFor: "" };
-async function watched(options, input) {
-  const h = harness(options);
-  let watch;
-  await run(h, input, { ...clock(), onWatch: (promise) => { watch = promise; } });
-  await watch;
-  return h;
-}
-
-test("a started Claude Task that waits on an approval moves, conversation and all, to the background", async () => {
-  // Five-second polls: busy, then waiting long enough to pass REMOTE_STUCK_MS.
-  const h = await watched({ states: [busy, ...Array(8).fill(waiting)] });
-  assert.equal(h.evidence[0].result.output.message, "Started in Claude Code in relay.");
-  assert.deepEqual(h.calls.stopped, { provider: "claude", nativeId: "native_gui" }, "the app's Claude process is stopped first");
-  assert.equal(h.calls.background.length, 1);
-  const moved = h.calls.background[0];
-  assert.deepEqual([moved.provider, moved.cwd, moved.sessionId, moved.reserve], ["claude", "C:/work/relay", "native_gui", false],
-    "the same conversation continues, already reserved for this Task");
-  assert.equal(moved.prompt, "continue after permission prompt");
-  assert.equal(h.calls.moved, 1);
-});
-
-test("a Claude Task is left in the app while it works, finishes, or waits only briefly", async () => {
-  const finished = await watched({ states: [busy, waiting, waiting, busy, { status: "idle" }, waiting, waiting, waiting, waiting, waiting, waiting, waiting] });
-  assert.equal(finished.calls.background.length, 0, "a short wait the person answered, then the turn ended");
-  assert.equal(finished.calls.polls, 5, "the watch ends with the turn");
-
-  const closed = await watched({ states: [busy] });
-  assert.equal(closed.calls.background.length, 0, "Claude let go of the conversation");
-
-  const stubborn = await watched({ states: Array(10).fill(waiting), stops: false });
-  assert.equal(stubborn.calls.background.length, 0, "a process that would not stop keeps the Task");
-
-  const codex = await watched({ states: Array(10).fill(waiting) }, { provider: "codex", taskAppChosen: true });
-  assert.equal(codex.calls.polls, undefined, "only Claude is watched");
-
-  const foreign = await watched({ states: Array(10).fill(waiting), owner: "someone_else" });
-  assert.equal(foreign.calls.background.length, 0, "a Task reserved for another conversation is never taken over");
+  await run(settled, { taskWorkspaceKey: workspaceKey({ provider: "claude", cwd: "C:/elsewhere" }) });
+  assert.equal(settled.calls.background.length, 0, "a key is never swapped for the folder Execute would use");
+  assert.equal(settled.evidence[0].result.output.needsFolder, true);
 });
 
 test("Execute on this computer never runs a Task in the background", async () => {

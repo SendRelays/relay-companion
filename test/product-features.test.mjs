@@ -179,6 +179,8 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   assert.deepEqual(ordinary, [
     // Relay's guides lead the catalogue (guide-receipts.cjs, 2026-11-30).
     "relay_guide",
+    // Invisible Relay (2026-12-14): Task actions, people and the inbox's own actions ship to everyone.
+    "relay_task_manage", "relay_people_manage", "relay_messages_manage",
     "relay_task_start", "relay_task_complete", "relay_task_unclaim",
     "relay_send", "relay_forward", "relay_share_link", "relay_contacts_search", "relay_groups_list", "relay_group_create", "relay_group_update",
     "relay_group_delete", "relay_contact_update", "relay_session_updates", "relay_inbox_list", "relay_share_stats", "relay_share_placement", "relay_share_snapshot", "relay_sent_list", "relay_thread_fetch",
@@ -194,7 +196,9 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   const productionDeveloper = productFeatures({ env: {}, user: DEVELOPER });
   const accountTier = toolsForAccount(productionDeveloper).map((tool) => tool.name).filter((name) => !ordinary.includes(name));
   assert.deepEqual(accountTier.sort(), [
-    "relay_ai_session", "relay_ai_sessions", "relay_board", "relay_board_post",
+    "relay_ai_session", "relay_ai_sessions", "relay_auto_execute", "relay_board", "relay_board_manage", "relay_board_post",
+    // Task progress rides Task execution with Auto-execute (2026-12-14).
+    "relay_task_progress",
   ]);
   assert.ok(ordinary.every((name) => toolsForAccount(productionDeveloper).some((tool) => tool.name === name)));
   // The complete catalog requires the role and the dev channel together.
@@ -202,8 +206,10 @@ test("the shipped MCP catalog is send · receive · open: no native-session reac
   // relay_board_post and relay_board joined the developer row on 2026-11-29.
   // relay_guide joined every row on 2026-11-30. The three relay_connector_*
   // tools left every row on 2026-12-01. The nine Topic tools left on 2026-12-07.
-  assert.equal(toolsForAccount(developer).length, 42);
-  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 46);
+  // relay_task_progress joined the developer row on 2026-12-14, and the five
+  // invisible-Relay tools joined the same day.
+  assert.equal(toolsForAccount(developer).length, 48);
+  assert.equal(toolsForAccount({ ...developer, orgAdmin: true }).length, 52);
   assert.ok(toolsForAccount({ ...developer, orgAdmin: true }).every((tool) => !tool.name.startsWith("relay_connector_")));
   assert.ok(!ordinary.includes("relay_board") && toolsForAccount(developer).some((tool) => tool.name === "relay_board"));
   assert.ok(toolsForAccount(developer).some((tool) => tool.name === "relay_task_unclaim"));

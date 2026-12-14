@@ -910,6 +910,16 @@ export class RelayClient {
   }
 
   /** action: invites | answer | leave | disable | enable | sync | mandate | accept-terms | note | sources | mapping | mapping-confirm | mapping-reject | vote | withdraw | reply | changes | edit */
+  /**
+   * One request an agent makes for the person through the invisible-Relay
+   * tools (manage-tool-contract.cjs plans it). Always named relay-local-mcp, so
+   * the API holds back what only the person may switch on.
+   */
+  async agentManageRequest(method, path, body) {
+    if (!/^\/v1\//.test(String(path || ""))) throw new Error("Relay manage requests stay on the Relay API");
+    return this.#req(method, path, body, { clientName: "relay-local-mcp" });
+  }
+
   async sessionBoardAction(boardId, action, payload = {}) {
     const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST", mapping: "POST", "mapping-confirm": "POST", "mapping-reject": "POST", vote: "POST", withdraw: "POST", reply: "POST", sync: "POST", changes: "GET", edit: "POST" };
     const method = methods[action];
@@ -1079,6 +1089,69 @@ export class RelayClient {
 
   // The risk check this computer made of a Task it received, for the
   // recipient alone (task-risk-review.js).
+  /** The agent's one-line progress for the Task's sender (relay_task_progress). */
+  taskProgress(id, payload) {
+    return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/progress`, payload);
+  }
+
+  /** Auto-execute (docs/AUTO_EXECUTE.md): this computer's permissions, matched Tasks, open runs and any Turn off. */
+  autoExecuteDevice() {
+    return this.#req("GET", "/v1/auto-execute/device");
+  }
+
+  autoExecuteReportFolders(payload) {
+    return this.#req("PUT", "/v1/auto-execute/device/folders", payload);
+  }
+
+  autoExecuteReportRun(report, runId) {
+    return runId
+      ? this.#req("PATCH", `/v1/auto-execute/runs/${encodeURIComponent(runId)}`, report)
+      : this.#req("PUT", "/v1/auto-execute/runs", report);
+  }
+
+  autoExecuteOverview() {
+    return this.#req("GET", "/v1/auto-execute");
+  }
+
+  autoExecuteForm(query = {}) {
+    const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
+    return this.#req("GET", `/v1/auto-execute/form${params.size ? `?${params}` : ""}`);
+  }
+
+  autoExecuteCreate(input) {
+    return this.#req("POST", "/v1/auto-execute/permissions", input);
+  }
+
+  autoExecuteUpdate(id, patch) {
+    return this.#req("PATCH", `/v1/auto-execute/permissions/${encodeURIComponent(id)}`, patch);
+  }
+
+  autoExecuteDelete(id) {
+    return this.#req("DELETE", `/v1/auto-execute/permissions/${encodeURIComponent(id)}`);
+  }
+
+  autoExecutePauseAll(paused) {
+    return this.#req("POST", "/v1/auto-execute/pause-all", { paused });
+  }
+
+  autoExecuteAnswer(runId, answer) {
+    return this.#req("POST", `/v1/auto-execute/runs/${encodeURIComponent(runId)}/answer`, answer);
+  }
+
+  autoExecuteComputerOff(deviceId) {
+    return this.#req("POST", `/v1/auto-execute/computers/${encodeURIComponent(deviceId)}/off`, {});
+  }
+
+  autoExecuteUsage(query = {}) {
+    const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
+    return this.#req("GET", `/v1/auto-execute/usage${params.size ? `?${params}` : ""}`);
+  }
+
+  autoExecuteUsageMine(query = {}) {
+    const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
+    return this.#req("GET", `/v1/auto-execute/usage/mine${params.size ? `?${params}` : ""}`);
+  }
+
   taskReview(id, review) {
     return this.#req("PUT", `/v1/relays/${encodeURIComponent(id)}/task/review`, review);
   }

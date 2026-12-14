@@ -36,6 +36,16 @@ export const TASK_RUN_OFF_MESSAGE = "Device execution is off on this computer. T
 // A run asked for while this computer was offline starts when it is back,
 // unless that is so much later that it would surprise the person.
 export const QUEUED_RUN_MAX_AGE_MS = 24 * 60 * 60_000;
+/**
+ * A background run signs in with the app's command-line login, which can be
+ * signed out while the desktop app (which signs in its own conversations)
+ * still works. Said before anything runs, instead of a run that fails at once.
+ */
+export function signedOutMessage(provider) {
+  const app = appLabel(provider);
+  const terminal = provider === "codex" ? "run codex login in a terminal" : "run claude in a terminal and type /login";
+  return `${app} is signed out on this computer, so nothing ran. Sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${terminal}), then run the Task again.`;
+}
 export const QUEUED_TOO_LONG_MESSAGE = "This was asked for more than a day ago, while this computer was offline, so it did not start. Run it again if you still want it.";
 // Execution-record phases after which the Task may be in an app conversation.
 const SENT_PHASES = new Set(["submitting", "uncertain", "accepted"]);
@@ -59,12 +69,13 @@ export async function runTaskOperation(client, operation, claimToken, {
   recordEvidence,
   config = readConfig(),
   load = async () => {
-    const [execute, launch, workspace, headless, background] = await Promise.all([
+    const [execute, launch, workspace, headless, background, auth] = await Promise.all([
       import("./native-task-execute.js"),
       import("./native-task-launch.js"),
       import("./native-task-workspace.js"),
       import("./task-run-headless.js"),
       import("./task-run-background.js"),
+      import("./provider-auth.js"),
     ]);
     return {
       executionRecord: execute.executionRecord,
@@ -74,6 +85,7 @@ export async function runTaskOperation(client, operation, claimToken, {
       launch,
       workspace,
       background,
+      signedOut: (provider) => auth.providerSignedOut(provider),
     };
   },
   now = Date.now,
@@ -100,6 +112,13 @@ export async function runTaskOperation(client, operation, claimToken, {
     client, taskId, operationId: run.operationId || operation.id, provider: run.provider, cwd: run.cwd, packet: { title: run.title },
     sessionId: run.nativeId, prompt, allowed: () => launch.executionEnabled(config), log, reserve: false,
   });
+  // Asked at most once per app in this call; a check that cannot tell lets the run go ahead.
+  const checked = new Map();
+  const signedOut = (provider) => {
+    if (!loaded.signedOut) return Promise.resolve(false);
+    if (!checked.has(provider)) checked.set(provider, Promise.resolve().then(() => loaded.signedOut(provider)).catch(() => false));
+    return checked.get(provider);
+  };
   const follow = (promise) => onRun(promise.catch((error) => log(`remote Task run ${taskId}: ${error?.message || error}`)));
 
   try {
@@ -119,6 +138,7 @@ export async function runTaskOperation(client, operation, claimToken, {
         return true;
       }
       if (!launch.executionEnabled(config)) throw new Error(TASK_RUN_OFF_MESSAGE);
+      if (await signedOut(prior.provider)) { await fail(signedOutMessage(prior.provider)); return true; }
       follow(background.continueBackgroundRun({ client, config, run: prior, start, prompt: background.CONTINUE_FROM_PHONE_PROMPT + (loaded.ownerInstructionsBlock ? loaded.ownerInstructionsBlock(instructions) : ""), log }));
       await finish(`Carrying on in the background in ${where}, in the same conversation as before. ${appLabel(prior.provider)} will have it when it finishes.`, prior);
       return true;
@@ -135,6 +155,9 @@ export async function runTaskOperation(client, operation, claimToken, {
       await fail(wantedApp ? `${appLabel(wantedApp)} is not installed on this computer.` : "Neither Claude Code nor Codex is installed on this computer.");
       return true;
     }
+    // An app chosen on the phone is checked before the folder question, so a
+    // signed-out app costs no second trip.
+    if (wantedApp && await signedOut(wantedApp)) { await fail(signedOutMessage(wantedApp)); return true; }
     const fetched = await client.fetchRelay(taskId);
     const packet = fetched?.packet || fetched?.relay || fetched || {};
     const preferences = launch.executionPreferences?.(config) || {};
@@ -176,6 +199,7 @@ export async function runTaskOperation(client, operation, claimToken, {
       return true;
     }
     const chosen = { provider: pick.provider, cwd: pick.cwd };
+    if (await signedOut(chosen.provider)) { await fail(signedOutMessage(chosen.provider)); return true; }
     launch.setExecutionPreferences(config, workspace.rememberWorkspaceChoice(preferences, { packet, ...chosen }));
     const title = String(packet?.title || "Relay Task").slice(0, 200);
     const started = await loaded.startHeadlessTaskRun({

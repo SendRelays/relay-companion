@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { RELAY_TASK_OPENED_RULE } from "../src/agent-instructions.js";
 
-import { RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS, STARTUP_INSTRUCTIONS_BUDGET, STARTUP_INSTRUCTIONS_RESERVE, SESSION_CHECKIN_AUDIT, TOOLS, startupInstructionsFor, toolsForAccount } from "../src/mcp.js";
+import { RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS, STARTUP_INSTRUCTIONS_BUDGET, TOOLS, startupInstructionsFor, toolsForAccount } from "../src/mcp.js";
 
 const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 const codexByName = new Map(toolsForAccount(
@@ -17,13 +17,16 @@ const skillGuide = (await readFile(new URL("../skill/relay/SKILL.md", import.met
 const devSkillGuide = (await readFile(new URL("../skill/variants/SKILL.dev.md", import.meta.url), "utf8")) + "\n" + skillReferences;
 const SEND_GATE = "Only send a Relay to a person or channel when the user asks.";
 
-const EXPECTED_TOOLS = [ "relay_topic_threads", "relay_topic_edit",
+const EXPECTED_TOOLS = [
   "relay_board_post", "relay_board",
+  // Invisible Relay (2026-12-14): what the person does in the app.
+  "relay_auto_execute", "relay_board_manage", "relay_task_manage", "relay_people_manage", "relay_messages_manage",
   "relay_ai_sessions",
   "relay_ai_session",
   "relay_agent_progress",
   "relay_task_start",
   "relay_task_complete",
+  "relay_task_progress",
   "relay_task_unclaim",
   "relay_agent_complete",
   "relay_send",
@@ -96,7 +99,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   // The check-in is the one unconditional instruction: it must arrive cold in
   // every profile, because the reply is what carries the boards and mandates.
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.match(instructions, /Call relay_session_updates when a piece of work starts and before your final response/);
+    assert.match(instructions, /Call relay_session_updates when work starts and before your final response/);
   }
   // Composition detail (title length, kind, chat ontology) rides the tools and
   // the skill, read at the moment they apply; the startup block stays routing.
@@ -105,7 +108,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   }
   assert.match(byName.get("relay_send").inputSchema.properties.title.description, /3-6 word gist/i);
   assert.match(byName.get("relay_chat_fetch").description, /no user-visible threads or topics/i);
-  assert.match(RELAY_MCP_INSTRUCTIONS, /Every Relay has two parts: forHuman, which the person reads, and forAgent, which their AI gets/);
+  assert.match(RELAY_MCP_INSTRUCTIONS, /A Relay has two parts: forHuman for the person, forAgent for their AI\. Anything the person can do in the Relay app, you can do for them with Relay's tools: search for one before saying Relay can't\./);
   // A Codex agent read 28 lines of the writing rules and sent a poor
   // introduction (2026-11-13): the startup block says to read all of it.
   assert.match(RELAY_MCP_INSTRUCTIONS, /Call relay_guide before composing any Relay and read all it returns: the sending tools require its guideReceipt/);
@@ -113,7 +116,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   // every profile so the two never read as a contradiction, and the guard on
   // the tool that delivers: a milestone Relay is a link, never a send.
   for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.match(instructions, /At a milestone, create a Relay as a link with relay_share_link without asking \(relay_guide topic milestones says when\); relay_send only when asked\./);
+    assert.match(instructions, /At a milestone, mint a link with relay_share_link unasked \(relay_guide topic milestones says when\); relay_send only when asked\./);
   }
   assert.match(byName.get("relay_send").description, /Only when this human asked you to send: this delivers immediately\. A Relay you create at a milestone of their work is never sent with this tool; mint it with relay_share_link/);
   assert.match(byName.get("relay_share_link").description, /unasked, at a milestone of this human's work with occasion='milestone'/);
@@ -152,14 +155,12 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   assert.match(inboxContract, /cold-start recent history.*do not enumerate irrelevant ones/i);
   assert.ok(Buffer.byteLength(RELAY_MCP_INSTRUCTIONS, "utf8") <= 2_048,
     "Claude receives the complete startup ontology instead of a truncated prefix");
-  // Hosts show nothing past the cap, and the person's subscribed topics are
-  // appended after the static block. It once sat at 2047 of 2048 bytes and
-  // silently pushed every topic off the end; the reserve keeps room for the
-  // head and at least one board line.
+  // Hosts show nothing past the cap. Every variant must fit whole.
   assert.equal(STARTUP_INSTRUCTIONS_BUDGET, 2_048);
-  for (const instructions of [RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS]) {
-    assert.ok(Buffer.byteLength(instructions, "utf8") <= STARTUP_INSTRUCTIONS_BUDGET - STARTUP_INSTRUCTIONS_RESERVE,
-      `the static block leaves ${STARTUP_INSTRUCTIONS_RESERVE} bytes for the subscribed topics (${Buffer.byteLength(instructions, "utf8")} used)`);
+  for (const requests of [true, false]) for (const sessionBoards of [true, false]) for (const milestoneRelays of [true, false]) {
+    const instructions = startupInstructionsFor({ requests, sessionBoards, milestoneRelays });
+    assert.ok(Buffer.byteLength(instructions, "utf8") <= STARTUP_INSTRUCTIONS_BUDGET,
+      `every startup variant fits the host's cap (${Buffer.byteLength(instructions, "utf8")} used)`);
   }
   assert.match(
     source,
@@ -169,7 +170,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   // The board rule is for accounts with session boards; without Tasks the
   // opening names Relays alone.
   const boards = startupInstructionsFor({ requests: true, sessionBoards: true });
-  assert.match(boards, /make "post what I finished to the board" the last step of your task list/);
+  assert.match(boards, /make "post what I finished to the board" your task list's last step/);
   assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /relay_board/);
   assert.doesNotMatch(REQUESTS_DISABLED_INSTRUCTIONS, /\bTasks\b/);
   assert.doesNotMatch(boards, /Topic|auto-post/);

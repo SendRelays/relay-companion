@@ -4806,6 +4806,259 @@
 .desktop-prompt-note{margin-top:16px;padding:14px 0;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);font-size:13px;line-height:1.6;color:var(--ink)}
 .desktop-local-file{margin-top:10px;font-family:var(--mono);font-size:10px;color:var(--muted)}
 .su-local-prompt .su-form{margin-top:20px}.desktop-prompt-wait{font-size:11px;line-height:1.6;color:var(--muted);margin-top:13px}
+  /* ---- AUTO-EXECUTE (docs/AUTO_EXECUTE.md; the approved canvas, 2026-12-14) ----
+     auto-execute-view.cjs draws it. Night takes the canvas's own colours; day
+     mixes the same roles from the sheet. */
+  :root {
+    --ae-line:color-mix(in srgb, var(--ink) 18%, var(--bg));
+    --ae-rule:color-mix(in srgb, var(--ink) 9%, var(--bg));
+    --ae-card:color-mix(in srgb, var(--ink) 5%, var(--bg));
+    --ae-chip:color-mix(in srgb, var(--ink) 8%, var(--bg));
+    --ae-field:color-mix(in srgb, var(--ink) 4%, var(--bg));
+    --ae-amber-box:color-mix(in srgb, var(--warn) 8%, var(--bg));
+    --ae-amber-edge:color-mix(in srgb, var(--warn) 45%, var(--bg));
+    --ae-amber-ink:var(--warn);
+    --ae-green-ink:var(--ok);
+    --ae-red-ink:var(--danger);
+    --ae-red-edge:color-mix(in srgb, var(--danger) 55%, transparent);
+    --ae-danger-box:color-mix(in srgb, var(--danger) 8%, var(--bg));
+    --ae-danger-ink:color-mix(in srgb, var(--danger) 80%, var(--ink));
+    --ae-always-ink:var(--warn);
+    --ae-ring-green:color-mix(in srgb, var(--ok) 35%, transparent);
+    --ae-ring-amber:color-mix(in srgb, var(--warn) 50%, transparent);
+    --ae-ring-red:color-mix(in srgb, var(--danger) 45%, transparent);
+    --ae-on-amber:var(--bg);
+  }
+  :root[data-theme="dark"] {
+    --ae-line:#4A433D; --ae-rule:#36312C; --ae-card:#332D28; --ae-chip:#38332E; --ae-field:#221F1C;
+    --ae-amber-box:#35302A; --ae-amber-edge:#6B5536; --ae-amber-ink:#C99A6A;
+    --ae-green-ink:#8FD398; --ae-red-ink:#EE8A80; --ae-red-edge:rgba(224,98,88,.55);
+    --ae-danger-box:#3A2826; --ae-danger-ink:#F0C4BB; --ae-always-ink:#E8C79B;
+    --ae-ring-green:rgba(88,181,117,.35); --ae-ring-amber:rgba(201,154,106,.5); --ae-ring-red:rgba(224,98,88,.45);
+    --ae-on-amber:#2A2521;
+  }
+  /* A Task card with a run wears its state as a ring (4a–4e). */
+  .th-msg.tk-card:has(.ae-run[data-tone="green"]) { box-shadow:inset 0 0 0 1px var(--ae-ring-green); }
+  .th-msg.tk-card:has(.ae-run[data-tone="amber"]) { box-shadow:inset 0 0 0 1px var(--ae-ring-amber); }
+  .th-msg.tk-card:has(.ae-run[data-tone="red"]) { box-shadow:inset 0 0 0 1px var(--ae-ring-red); }
+  .th-msg .tk-footer.ae-footer { padding-top:8px; }
+  .ae-run, .ae-sender { display:flex; flex-direction:column; gap:8px; min-width:0; font-family:var(--sans); }
+  .ae-run .tk-risk { margin:0; border-left-width:1px; }
+  .ae-run-head { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--ink-2); min-width:0; }
+  .ae-bolt { display:inline-flex; color:var(--warn); flex:none; }
+  .ae-bolt.off { color:var(--muted-2); }
+  .ae-run-name { font-weight:600; white-space:nowrap; }
+  .ae-run-mode { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .ae-status { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--ink); }
+  .ae-status-dot { width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
+  .ae-status.green { color:var(--ae-green-ink); } .ae-status.green .ae-status-dot { background:var(--ok); }
+  .ae-status.amber { color:var(--warn); }
+  .ae-status.red { color:var(--ae-red-ink); } .ae-status.red .ae-status-dot { background:var(--danger); }
+  .ae-status.muted { color:var(--muted); }
+  .ae-status.accent { color:var(--ink); } .ae-status.accent .ae-status-dot { background:var(--accent); }
+  .ae-status-text { min-width:0; }
+  .ae-status .tk-link { margin-left:auto; }
+  .ae-steps { display:flex; flex-direction:column; gap:5px; }
+  .ae-step { display:flex; align-items:flex-start; gap:7px; font-size:11.5px; line-height:1.4; color:var(--ink); }
+  .ae-step-mark { flex:none; margin-top:1px; display:inline-flex; width:12px; justify-content:center; }
+  .ae-step-text { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .ae-step-text strong { font-weight:600; }
+  .ae-step-at { flex:none; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+  .ae-mark { display:inline-flex; }
+  .ae-mark.green { color:var(--ok); } .ae-mark.red { color:var(--ae-red-ink); } .ae-mark.amber { color:var(--warn); }
+  .ae-live-dot { width:7px; height:7px; margin-top:3px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .ae-usage { font-size:11px; color:var(--muted); }
+  .ae-text { font-size:11.5px; line-height:1.45; color:var(--ink); }
+  .ae-text.muted, .ae-quiet { color:var(--muted); }
+  .ae-quiet { margin:0; padding:10px 16px; font-size:12px; line-height:1.45; }
+  .ae-note { font-size:11px; line-height:1.45; color:var(--muted); }
+  .ae-error { font-size:11.5px; line-height:1.4; color:var(--ae-red-ink); }
+  .ae-error.pad { margin:8px 16px 0; }
+  .ae-label { font-size:11px; font-weight:600; color:var(--muted); }
+  .ae-actions { display:flex; align-items:center; gap:6px; min-width:0; }
+  .ae-actions.wrap { flex-wrap:wrap; }
+  .ae-actions .tk-verbs { display:flex; gap:6px; margin-left:auto; }
+  .ae-grow { flex:1; min-width:0; }
+  .ae-btn { height:28px; padding:0 11px; border-radius:8px; font:600 12px/1 var(--sans); display:inline-flex; align-items:center; gap:5px; background:transparent; color:var(--ink-2); border:1px solid var(--ae-line); cursor:pointer; white-space:nowrap; flex:none; }
+  .ae-btn:hover:not(:disabled) { background:var(--wash-2); }
+  .ae-btn:disabled { opacity:.55; cursor:default; }
+  .ae-btn.small { height:24px; padding:0 8px; }
+  .ae-btn.danger { color:var(--ae-red-ink); border-color:var(--ae-red-edge); }
+  .ae-btn.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+  .ae-btn.primary:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+  .ae-btn.amber { background:var(--warn); color:var(--ae-on-amber); border-color:var(--warn); }
+  .ae-btn.amber:hover:not(:disabled) { background:color-mix(in srgb, var(--warn) 88%, var(--ink)); }
+  .ae-btn.accent-line { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 60%, transparent); }
+  .ae-btn.plain { border-color:transparent; }
+  .ae-own { display:grid; gap:4px; }
+  .ae-own-label { font-size:11px; font-weight:600; color:var(--muted); }
+  .ae-own-label span { font-weight:400; }
+  .ae-own textarea, .ae-answer { box-sizing:border-box; width:100%; padding:7px 9px; border:1px solid var(--edge); border-radius:8px; background:var(--bg); color:var(--ink); font:12px/1.4 var(--sans); resize:none; }
+  .ae-own textarea:focus, .ae-answer:focus, .ae-textarea:focus { outline:none; border-color:var(--accent); }
+  .ae-folder-box, .ae-ask-box { display:flex; flex-direction:column; gap:3px; padding:7px 9px; border:1px solid var(--ae-amber-edge); border-radius:8px; background:var(--ae-amber-box); }
+  .ae-ask-box { gap:5px; padding:8px 9px; }
+  .ae-folder-path { display:flex; align-items:center; gap:5px; font:12px/1.35 var(--mono); color:var(--ink); }
+  .ae-folder-why { color:var(--warn); font-size:11px; }
+  .ae-ask-title { font-size:11.5px; font-weight:600; color:var(--ink); }
+  .ae-command { font:11px/1.45 var(--mono); color:var(--ink); background:var(--ae-field); border-radius:6px; padding:6px 7px; overflow-wrap:anywhere; }
+  .ae-mono-inline { font-family:var(--mono); }
+  .ae-links { display:flex; gap:10px; font-size:12px; }
+  .ae-link { appearance:none; border:0; background:none; padding:0; font:inherit; font-size:inherit; color:var(--accent); text-decoration:underline; text-underline-offset:2px; cursor:pointer; display:inline-flex; align-items:center; gap:3px; }
+  .ae-link:hover { color:color-mix(in srgb, var(--accent) 75%, var(--ink)); }
+  .ae-link.strong { font-size:12px; font-weight:500; }
+  .ae-link.left { align-self:flex-start; text-decoration:none; }
+  .ae-link.nowrap { white-space:nowrap; font-size:12px; font-weight:500; }
+  /* the sender's ladder while the host's agent waits (6e) */
+  .tk-ladder.ae-waiting .tk-step.now { color:var(--warn); }
+  .tk-ladder.ae-waiting .tk-step.now .tk-node::after { display:none; }
+  .tk-ladder.ae-waiting .tk-line.on:has(+ .tk-step.now) { background:var(--warn); }
+  /* 1a: the line on a received Task */
+  .ae-always { display:flex; align-items:center; gap:7px; width:100%; box-sizing:border-box; margin-top:8px; padding:8px 10px; border-radius:8px; border:1px dashed var(--ae-amber-edge); background:transparent; color:var(--ae-always-ink); font:600 12px/1.3 var(--sans); text-align:left; cursor:pointer; }
+  .ae-always:hover { background:var(--ae-amber-box); }
+  .ae-always-bolt { display:inline-flex; color:var(--warn); }
+  .ae-always-text { flex:1; min-width:0; }
+  /* the expanded Task */
+  .tk-status.ae-status-module { padding:14px 16px; }
+  /* 5c, 7a: notices in your chat with yourself */
+  .ae-notice-row { margin:12px 14px 0; }
+  .ae-notice { background:var(--ae-card); border-radius:14px; padding:10px 13px 12px; display:flex; flex-direction:column; gap:6px; box-shadow:inset 0 0 0 1px var(--ae-ring-amber); font-family:var(--sans); cursor:default; }
+  .ae-notice.joined { gap:7px; box-shadow:inset 0 0 0 1px var(--ae-line); }
+  .ae-notice.resolved { box-shadow:inset 0 0 0 1px var(--ae-line); }
+  .ae-notice-kicker { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--warn); font-weight:600; }
+  .ae-notice-title { font:500 15px/1.35 var(--serif); color:var(--ink); }
+  .ae-notice-who { display:flex; align-items:center; gap:8px; }
+  .ae-notice-text { font-size:11.5px; line-height:1.5; color:var(--ink-2); }
+  .ae-notice-text strong { font-weight:600; }
+  .ae-notice .ae-btn { align-self:flex-start; }
+  .ae-av { width:var(--ae-av-size, 20px); height:var(--ae-av-size, 20px); flex:none; border-radius:50%; background:var(--ae-av); color:#ECE6DD; font:600 calc(var(--ae-av-size, 20px) * .38)/1 var(--sans); display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; }
+  .ae-av.chip { border:2px solid var(--ae-chip); font-size:7px; }
+  .ae-av.big { border:2px solid var(--ae-card); font-size:10px; }
+  /* 1e, 3b, 2c, 2d, 8c: pages */
+  .ae-page { display:flex; flex-direction:column; min-width:0; font:13px/1.35 var(--sans); color:var(--ink); padding-bottom:14px; }
+  .ae-head { flex:none; display:flex; align-items:center; gap:8px; padding:0 14px 8px 8px; border-bottom:1px solid var(--ae-rule); }
+  .ae-back { width:28px; height:28px; padding:0; background:none; border:0; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; border-radius:7px; cursor:pointer; flex:none; }
+  .ae-back:hover { background:var(--wash-2); color:var(--ink); }
+  .ae-head-copy { display:flex; flex-direction:column; min-width:0; flex:1; }
+  .ae-head-title { font-weight:600; color:var(--ink); }
+  .ae-head-sub { font-size:11.5px; color:var(--muted); }
+  .ae-sec { margin:0; padding:14px 16px 6px; font:600 10.5px/1.2 var(--sans); letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .ae-sec.amber { color:var(--warn); }
+  .ae-sec.tight { padding-top:11px; padding-bottom:4px; }
+  .ae-set-row { display:flex; align-items:center; gap:10px; padding:9px 16px; border-bottom:1px solid var(--ae-rule); }
+  .ae-set-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .ae-set-name { color:var(--ink); font-weight:500; }
+  .ae-set-sub { color:var(--muted); font-size:11.5px; line-height:1.4; }
+  .ae-select { position:relative; display:inline-flex; flex:none; }
+  .ae-select select { position:absolute; inset:0; opacity:0; cursor:pointer; font:inherit; }
+  .ae-select-face { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--ae-line); border-radius:7px; padding:4px 8px; font-size:12px; color:var(--ink); pointer-events:none; }
+  .ae-switch { width:30px; height:16px; flex:none; border-radius:999px; background:var(--muted-3); position:relative; display:inline-block; border:0; padding:0; cursor:pointer; }
+  .ae-switch[aria-checked="true"] { background:var(--accent); }
+  .ae-switch:disabled { opacity:.55; cursor:default; }
+  .ae-switch-knob { position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:var(--bg); transition:left var(--dur-1, .12s) ease; }
+  .ae-switch[aria-checked="true"] .ae-switch-knob { left:16px; background:var(--on-accent); }
+  .ae-empty { margin:0 12px; padding:12px; border-radius:10px; border:1px dashed var(--ae-line); display:flex; flex-direction:column; gap:8px; }
+  .ae-empty-title { color:var(--ink); line-height:1.45; }
+  .ae-empty-text { color:var(--muted); font-size:12px; line-height:1.45; }
+  .ae-new-row { padding:10px 16px 0; }
+  .ae-new-row.settings { padding-top:10px; }
+  .ae-foot-note { margin:8px 16px 0; color:var(--muted); font-size:11.5px; line-height:1.45; }
+  .ae-green { color:var(--ae-green-ink); } .ae-amber { color:var(--warn); } .ae-red { color:var(--ae-red-ink); } .ae-muted { color:var(--muted); }
+  .ae-section-head { flex:none; display:flex; align-items:center; padding:14px 16px 0; }
+  .ae-section-head .ae-h { margin:0; padding:0; flex:1; }
+  .ae-perm { flex:none; margin:6px 12px 0; padding:9px 11px; border-radius:10px; background:var(--ae-card); border:1px solid var(--ae-line); display:flex; flex-direction:column; gap:4px; font-family:var(--sans); }
+  .ae-perm.off { border-color:var(--ae-rule); }
+  .ae-perm-top { display:flex; align-items:center; gap:7px; }
+  .ae-perm-name { flex:1; min-width:0; font-weight:600; color:var(--ink); font-size:13px; }
+  .ae-perm.off .ae-perm-name { color:var(--muted); }
+  .ae-perm-line { font-size:11.5px; line-height:1.45; }
+  .ae-perm-links { display:flex; gap:12px; font-size:11.5px; justify-content:flex-end; }
+  .ae-board-perms { padding-top:8px; }
+  .ae-panel { flex:none; margin:4px 12px 0; padding:12px; border-radius:10px; background:var(--ae-card); border:1px solid var(--ae-line); display:flex; flex-direction:column; gap:6px; font-family:var(--sans); }
+  .ae-panel-title { display:flex; align-items:center; gap:7px; font-weight:600; color:var(--ink); font-size:13px; }
+  .ae-panel-text { color:var(--muted); font-size:12px; line-height:1.45; }
+  .agc-ask-detail.ae-ask-detail, .agc-row-meta.ae-row-meta { display:inline-flex; align-items:center; gap:3px; }
+  .agc-row-meta.ae-row-meta { color:var(--accent); }
+  /* the form */
+  .ae-fsec { display:flex; flex-direction:column; gap:7px; padding:12px 16px; border-bottom:1px solid var(--ae-rule); }
+  .ae-fsec-title { font-size:12px; font-weight:600; color:var(--ink); }
+  .ae-fsec-cap { font-size:11.5px; line-height:1.45; color:var(--muted); }
+  .ae-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .ae-chip { display:inline-flex; align-items:center; gap:6px; background:var(--ae-chip); border:1px solid var(--ae-line); border-radius:999px; padding:3px 7px 3px 4px; font:12px/1.35 var(--sans); color:var(--ink); }
+  .ae-chip.add { border-style:dashed; background:transparent; padding:3px 9px; color:var(--muted); cursor:pointer; }
+  .ae-chip-icon { color:var(--ink-2); display:inline-flex; padding-left:3px; }
+  .ae-chip-x { appearance:none; border:0; background:none; padding:0; color:var(--muted); display:inline-flex; cursor:pointer; }
+  .ae-chip-x:hover { color:var(--ink); }
+  .ae-add-menu { display:flex; flex-direction:column; gap:2px; padding:4px; border:1px solid var(--ae-line); border-radius:8px; }
+  .ae-add-item { appearance:none; border:0; background:none; display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:6px; font:12px/1.3 var(--sans); color:var(--ink); cursor:pointer; text-align:left; }
+  .ae-add-item:hover { background:var(--wash-2); }
+  .ae-picker { position:relative; display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--ae-line); border-radius:8px; color:var(--ink); cursor:pointer; }
+  .ae-picker > svg { flex:none; color:var(--ink-2); }
+  .ae-picker select { position:absolute; inset:0; opacity:0; cursor:pointer; font:inherit; }
+  .ae-picker-text { flex:1; min-width:0; }
+  .ae-folders { display:flex; flex-direction:column; gap:6px; }
+  .ae-folder { appearance:none; display:flex; gap:8px; padding:8px 9px; border:1px solid var(--ae-line); border-radius:8px; background:none; text-align:left; font:inherit; color:var(--ink); cursor:pointer; }
+  .ae-check { width:14px; height:14px; flex:none; border-radius:4px; border:1.5px solid var(--muted-3); box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; color:var(--bg); margin-top:1px; }
+  .ae-folder.on .ae-check { border-color:var(--ink); background:var(--ink); }
+  .ae-folder-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .ae-mono { font:12px/1.35 var(--mono); overflow-wrap:anywhere; }
+  .ae-folder-sub { color:var(--muted); font-size:11px; }
+  .ae-ok-line { color:var(--ae-green-ink); font-size:11px; display:inline-flex; align-items:center; gap:3px; }
+  .ae-warn-line { color:var(--warn); font-size:11px; display:inline-flex; align-items:center; gap:3px; }
+  .ae-trust-box { margin-top:6px; padding:7px 9px; border-radius:8px; background:var(--ae-amber-box); border:1px solid var(--ae-amber-edge); color:var(--ink-2); font-size:11px; line-height:1.5; }
+  .ae-trust-box .ae-mono-inline { color:var(--ink); }
+  .ae-apps { display:flex; gap:6px; }
+  .ae-app { flex:1; appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:7px; border-radius:8px; border:1px solid var(--ae-line); background:none; color:var(--muted); font:13px/1.35 var(--sans); cursor:pointer; }
+  .ae-app.on { border:1.5px solid var(--ink); background:var(--ae-chip); color:var(--ink); font-weight:600; }
+  .ae-app:disabled { opacity:.45; cursor:default; }
+  .ae-app-claude { width:10px; height:10px; border-radius:3px; background:var(--brand-anthropic); }
+  .ae-app-codex { width:10px; height:10px; border-radius:50%; border:2px solid var(--brand-codex); box-sizing:border-box; }
+  .ae-modes { display:flex; flex-direction:column; gap:3px; }
+  .ae-mode { appearance:none; display:flex; flex-direction:column; gap:6px; padding:5px 9px; border:1px solid transparent; border-radius:8px; background:none; text-align:left; font:13px/1.35 var(--sans); color:var(--ink); cursor:pointer; }
+  .ae-mode.on { border:1.5px solid var(--ink); background:var(--ae-chip); padding:8px 9px; }
+  .ae-mode.on.danger { border-color:var(--danger); background:var(--ae-danger-box); }
+  .ae-mode-row { display:flex; gap:8px; }
+  .ae-radio { width:14px; height:14px; flex:none; border-radius:50%; border:1.5px solid var(--muted-3); box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; margin-top:1px; }
+  .ae-radio.on { border-color:var(--ink); }
+  .ae-radio.on span { width:6px; height:6px; border-radius:50%; background:var(--ink); }
+  .ae-mode-copy { display:flex; flex-direction:column; gap:1px; }
+  .ae-mode.on .ae-mode-name { font-weight:600; }
+  .ae-mode-detail { color:var(--muted); font-size:11.5px; line-height:1.4; }
+  .ae-mode.on .ae-mode-detail { color:var(--ink-2); }
+  .ae-mode-warn { display:flex; gap:6px; color:var(--ae-danger-ink); font-size:11.5px; line-height:1.45; }
+  .ae-red-icon { flex:none; color:var(--ae-red-ink); display:inline-flex; }
+  .ae-textarea { box-sizing:border-box; width:100%; padding:7px 9px; border:1px solid var(--edge); border-radius:8px; background:var(--ae-field); color:var(--ink); font:12px/1.45 var(--sans); resize:none; }
+  .ae-count { align-self:flex-end; color:var(--muted); font-size:11px; }
+  .ae-hold { display:flex; gap:10px; align-items:center; }
+  .ae-hold .ae-fsec-cap { flex:1; }
+  .ae-form-foot { display:flex; flex-direction:column; gap:10px; padding:12px 12px 0; }
+  .ae-form-btns { display:flex; gap:8px; justify-content:flex-end; }
+  .ae-allows { flex:none; display:flex; flex-direction:column; gap:10px; padding:14px 16px; }
+  .ae-allow { margin:0; font-size:12.5px; line-height:1.5; color:var(--ink); }
+  .ae-allow strong { font-weight:600; }
+  .ae-allow-lead { color:var(--warn); font-weight:600; }
+  .ae-allow-note { margin:0; font-size:11.5px; color:var(--muted); line-height:1.45; padding-top:10px; border-top:1px solid var(--ae-rule); }
+  .ae-allow-btns { flex:none; display:flex; gap:8px; align-items:center; padding:4px 12px 0; }
+  /* 8c: usage */
+  .ae-periods { display:flex; gap:6px; padding:12px 16px 0; }
+  .ae-period { appearance:none; height:24px; padding:0 9px; border-radius:7px; border:0; background:none; color:var(--muted); font:500 12px/1 var(--sans); cursor:pointer; }
+  .ae-period:hover { color:var(--ink); }
+  .ae-period.on { background:var(--ae-chip); color:var(--ink); }
+  .ae-usage-sum { margin:10px 16px 0; font:400 17px/1.35 var(--serif); color:var(--ink); }
+  .ae-usage-sum strong { font-weight:600; }
+  .ae-usage-cap { margin:2px 16px 0; font-size:11.5px; color:var(--muted); }
+  .ae-person { appearance:none; display:flex; align-items:center; gap:8px; width:100%; padding:6px 16px; border:0; background:none; color:var(--ink); font:13px/1.35 var(--sans); text-align:left; cursor:pointer; box-sizing:border-box; }
+  .ae-person:hover { background:var(--wash); }
+  .ae-person.on { background:var(--wash-2); }
+  .ae-person.quiet { cursor:default; color:var(--muted); }
+  .ae-person .small { font-size:11.5px; }
+  .ae-chev { display:inline-flex; color:var(--muted); }
+  .ae-urun { appearance:none; display:flex; align-items:center; gap:10px; width:100%; padding:5px 16px; border:0; background:none; color:var(--ink); font:13px/1.35 var(--sans); text-align:left; cursor:pointer; box-sizing:border-box; }
+  .ae-urun:hover { background:var(--wash); }
+  .ae-urun-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+  .ae-urun-title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ae-urun-sub { font-size:11.5px; color:var(--muted); }
+  .ae-urun-sub.ae-green { color:var(--ae-green-ink); }
+  .ae-usage-links { display:flex; gap:14px; padding:10px 16px 0; font-size:12px; }
 </style>
 <link rel="stylesheet" href="./relay-anyone-tip.css" />
 <link rel="stylesheet" href="./first-relay-tutorial.css" />
@@ -5116,6 +5369,7 @@
 <script src="./link-tooltip.js"></script>
 <script src="./link-chats.js"></script>
 <script src="./session-boards-view.cjs"></script>
+<script src="./auto-execute-view.cjs"></script>
 <script>
   // Theme, two layers (Sven, round 5): the pill FOLLOWS the OS appearance by
   // default; the moon/sun button is the override — an explicit pick persists
@@ -11006,7 +11260,7 @@
       localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", who:s.feedWho.get(s.selected) || "everyone", showFinished:s.showFinished, openPost:s.openPost,
       proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed, collapsed:sessionsCollapsed,
       errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
-      compact:s.compact, youName:String(payload.account?.name || "You") };
+      compact:s.compact, youName:String(payload.account?.name || "You"), autoExecute:aeAgentsCtx() };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
   // session in the cloud has no Relay app: it reaches Relay only through the
@@ -12540,6 +12794,11 @@
     // state row, which always carries them.
     const roster = taskIsEveryone(row) ? taskRosterCardHtml(row) : "";
     const open = `<div class="tk-footer" data-stop="1" data-task-card="${esc(taskIdOf(row))}">`;
+    // Auto-execute: the run takes the footer on the host’s copy (4a–4f), the
+    // host agent’s progress on the sender’s (6d–6f).
+    const aeRun = aeRunBlockHtml(row, st);
+    if (aeRun) return `${open.replace("tk-footer", "tk-footer ae-footer")}${aeRun}${taskNoteHtml(row)}</div>`;
+    if (aeHasUpdates(row)) return `${open}${aeSenderHtml(row, st)}${taskNoteHtml(row)}</div>`;
     if (!mine && st.over) return `${open}<div class="tk-foot ${st.tone}">${taskSettledLineHtml(row, st)}</div>${taskNoteHtml(row)}</div>`;
     if (taskIsEveryone(row) && roster) {
       const counts = taskRosterCountsOf(row);
@@ -12561,7 +12820,338 @@
       const people = Number(claim.memberCount || 0);
       return `${open}${taskStateRowHtml(row, st)}${live && st.claim !== "other" ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${people ? `<div class="tk-tally quiet"><span class="tk-state">${taskMarkHtml("open")}<span class="tk-text">Sent to ${esc(taskRosterPeopleText(people))}</span></span></div>` : ""}${taskNoteHtml(row)}</div>`;
     }
-    return `${open}${mine ? taskLadderRowHtml(row) : ""}${live ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${taskStateRowHtml(row, st)}${taskNoteHtml(row)}</div>`;
+    return `${open}${mine ? taskLadderRowHtml(row) : ""}${live ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${taskStateRowHtml(row, st)}${taskNoteHtml(row)}${aeAlwaysLineHtml(row, st)}</div>`;
+  }
+  // ---------- AUTO-EXECUTE (docs/AUTO_EXECUTE.md) ----------
+  // The approved canvas "Auto-execute: the whole flow" (2026-12-14) is the
+  // spec. auto-execute-view.cjs draws it; this part keeps its state, loads the
+  // account's permissions and runs, and acts on its buttons (data-ae-*).
+  // Developer accounts only, like Execute: nothing here draws without
+  // payload.features.taskExecution.
+  const AEView = globalThis.RelayAutoExecuteView || null;
+  const ae = {
+    overview:null, loading:null, error:"", at:0,
+    pending:new Set(), errors:{},
+    runBusy:new Set(), runErrors:new Map(), runInstructions:new Map(), answerText:new Map(),
+    noticeBusy:new Set(), noticeErrors:new Map(),
+    // Settings › the page, the form's two steps
+    page:null, returnTo:null, form:null, formLoading:false, draft:null, editing:"", formError:"", adding:false, accepting:false,
+    runTasksBusy:false, runTasksError:"",
+    // Agents › Usage of your computer
+    usage:null, usageBoard:"", usagePeriod:"30d", usageAll:false, usagePerson:"", usageError:"", usageLoading:false,
+    focus:null,
+  };
+  const AE_REFRESH_MS = 20_000;
+  function aeOn() { return Boolean(AEView && payload.features?.taskExecution && window.relay && typeof window.relay.autoExecute === "function"); }
+  async function aeCall(method, ...args) {
+    try { return (await window.relay.autoExecute(method, ...args)) || { ok:false, error:"Relay didn’t answer." }; }
+    catch (error) { return { ok:false, error:(error && error.message) || String(error) }; }
+  }
+  function aeLoad({ force = false } = {}) {
+    if (!aeOn()) return Promise.resolve(null);
+    if (ae.loading) return ae.loading;
+    if (!force && ae.at && Date.now() - ae.at < AE_REFRESH_MS) return Promise.resolve(ae.overview);
+    ae.loading = (async () => {
+      const result = await aeCall("autoExecuteOverview");
+      const before = JSON.stringify([ae.overview, ae.error]);
+      if (result.ok && result.result) { ae.overview = result.result; ae.error = ""; }
+      else ae.error = result.error || "Couldn’t load Auto-execute.";
+      ae.at = Date.now();
+      ae.loading = null;
+      // Repaint only what changed: a quiet refresh never disturbs the page.
+      if (JSON.stringify([ae.overview, ae.error]) !== before) aeRepaint();
+      return ae.overview;
+    })();
+    return ae.loading;
+  }
+  // Repaint what is on screen. A box the person is typing in gets its words
+  // and caret back from aeHydrate.
+  function aeRepaint() {
+    if (activeView === "sessions") renderSessions({ force:true });
+    else if (activeView === "settings") renderSettings();
+    else renderAll();
+    aeHydrate(document);
+  }
+  function aeHydrate(scope) {
+    if (!scope || !scope.querySelectorAll) return;
+    const fields = [
+      ["data-ae-run-instructions", ae.runInstructions],
+      ["data-ae-answer-text", ae.answerText],
+    ];
+    for (const [attr, store] of fields) {
+      for (const field of scope.querySelectorAll(`[${attr}]`)) {
+        const key = String(field.getAttribute(attr) || "");
+        if (field.value !== String(store.get(key) || "")) field.value = String(store.get(key) || "");
+      }
+    }
+    for (const field of scope.querySelectorAll("[data-ae-field]")) {
+      const key = String(field.getAttribute("data-ae-field") || "");
+      const value = String(ae.draft?.[key] || "");
+      if (field.value !== value) field.value = value;
+    }
+    const focus = ae.focus;
+    if (focus) {
+      const field = scope.querySelector(`[${focus.attr}="${CSS.escape(focus.key)}"]`);
+      if (field && document.activeElement !== field) {
+        field.focus({ preventScroll:true });
+        try { field.setSelectionRange(focus.start, focus.end); } catch {}
+      }
+    }
+  }
+  function aeHostName() { return String(payload.account?.name || payload.account?.email || "you"); }
+  // The run on a received Task: the overview's copy when it is newer.
+  function aeRunFor(row) {
+    if (!aeOn() || !row) return null;
+    const id = taskIdOf(row);
+    const own = row.autoExecute && row.autoExecute.state ? row.autoExecute : null;
+    const fresh = (ae.overview?.runs || []).find((run) => run.relayId === id || (own && run.id === own.id)) || null;
+    const run = fresh && (!own || (Date.parse(fresh.updatedAt) || 0) >= (Date.parse(own.updatedAt) || 0)) ? fresh : own;
+    return run && run.state !== "declined" ? run : null;
+  }
+  function aeRunById(runId) {
+    return (ae.overview?.runs || []).find((run) => run.id === runId)
+      || (payload.relays || []).map((row) => row.autoExecute).find((run) => run && run.id === runId) || null;
+  }
+  function aeRunBlockHtml(row, st) {
+    const run = aeRunFor(row);
+    if (!run || taskIsMine(row)) return "";
+    const id = taskIdOf(row);
+    const asking = taskAsking.get(id);
+    const busy = taskBusy.has(id);
+    const doneHtml = st.over ? "" : `<button type="button" class="ae-btn line" data-task-verb="done" data-task-id="${esc(id)}"${busy ? " disabled" : ""}>Done</button>`;
+    const verbsHtml = asking ? `<div class="ae-actions">${taskVerbsHtml(row, st)}</div>${taskAskRowHtml(row)}` : "";
+    const error = ae.runErrors.get(run.id);
+    return AEView.runBlockHtml(run, {
+      now:Date.now(), sender:taskOtherName(row) || run.senderName, host:aeHostName(),
+      riskHtml:taskRiskHtml(row), resultHtml:taskResultLinkHtml(row, st), doneHtml, asking:Boolean(asking) && !st.over, verbsHtml,
+      busy:ae.runBusy.has(run.id),
+      answerHtml:`<textarea class="ae-answer" rows="2" maxlength="4000" data-ae-answer-text="${esc(run.id)}" aria-label="Your answer" placeholder="Your answer"></textarea>`,
+      errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "",
+    });
+  }
+  // The sender's copy: the host agent's progress (6d–6f).
+  function aeHasUpdates(row) {
+    return aeOn() && taskIsMine(row) && ((Array.isArray(row.taskUpdates) && row.taskUpdates.length > 0) || row.taskWaiting === true);
+  }
+  function aeSenderHtml(row, st) {
+    const ladder = taskLadderRowHtml(row);
+    const waiting = row.taskWaiting === true && st.tone !== "done";
+    return `${waiting ? ladder.replace('class="tk-ladder"', 'class="tk-ladder ae-waiting"') : ladder}${AEView.senderBlockHtml(row.taskUpdates || [], waiting, {
+      host:taskOtherName(row), done:st.tone === "done", doneAt:st.at || row.taskCompletedAt, resultHtml:taskResultLinkHtml(row, st),
+    })}`;
+  }
+  // 1a: offered on a received Task whose sender no permission covers yet.
+  function aeAlwaysLineHtml(row, st) {
+    if (!aeOn() || !ae.overview || taskIsMine(row) || st.over || aeRunFor(row) || row.autoExecute) return "";
+    const sender = String(taskOtherName(row) || row.senderName || "").trim();
+    if (!sender) return "";
+    // By account when the row carries it (a person, or a member of a covered
+    // board who is not excluded); by name only for rows from before that.
+    const senderId = String(row.senderUserId || "");
+    const covered = (ae.overview.permissions || []).some((permission) => {
+      const excluded = new Set(permission.excludedUserIds || []);
+      return (permission.principals || []).some((principal) => {
+        if (senderId) {
+          if (excluded.has(senderId)) return false;
+          if (principal.kind === "person") return principal.userId === senderId;
+          return (principal.members || []).some((member) => member.userId === senderId);
+        }
+        return principal.kind === "person" && String(principal.name || "").trim().toLowerCase() === sender.toLowerCase();
+      });
+    });
+    return covered ? "" : AEView.alwaysLineHtml(taskIdOf(row), sender);
+  }
+  // 5c, 7a: a self-Relay Auto-execute filed, drawn as its card.
+  function aeNoticeHtml(m) {
+    const notice = m && m.autoExecuteNotice;
+    if (!aeOn() || !notice || !notice.kind) return "";
+    const id = String(m.id || "");
+    const permission = (ae.overview?.permissions || []).find((entry) => entry.id === notice.permissionId) || null;
+    const error = ae.noticeErrors.get(id);
+    return AEView.noticeHtml(notice, { id, at:m.at || m.createdAt, title:m.title, host:aeHostName(), permission, busy:ae.noticeBusy.has(id),
+      errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "" });
+  }
+
+  // --- Settings (1e, 3b) and the form (2c, 2d) ---
+  function aeSettingsRowHtml() {
+    if (!aeOn()) return "";
+    return `<button class="sv-row" type="button" data-ae-open-settings="1"><span class="sv-row-copy"><span class="sv-row-name">Settings</span><span class="sv-row-sub">Run Tasks on this computer, Auto-execute</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2.5L5.5 6L2 9.5"/></svg></button>`;
+  }
+  function aeUsualPermission() { return { claude:permMode("claude"), codex:permMode("codex") }; }
+  function aePageHtml() {
+    if (ae.page === "settings") {
+      const on = agentAppsSwitchedOn();
+      const permissions = PERM_VENDORS.filter((vendor) => on.includes(vendor.key)).map((vendor) => ({
+        key:vendor.key, label:vendor.label, value:permMode(vendor.key), options:vendor.modes.map((mode) => [mode.id, mode.name]),
+      }));
+      return AEView.settingsPageHtml({ permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError, overview:ae.overview, overviewError:ae.error });
+    }
+    if (!ae.form || !ae.draft) {
+      return `<div class="ae-page" data-stop="1"><div class="ae-head"><button type="button" class="ae-back" aria-label="Back" data-ae-form-cancel="1"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button><span class="ae-head-copy"><span class="ae-head-title">New Auto-execute permission</span></span></div><p class="ae-quiet">${esc(ae.formError || "Loading…")}</p></div>`;
+    }
+    const ctx = { thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission(), editing:Boolean(ae.editing), adding:ae.adding, error:ae.formError, busy:ae.accepting, selfUserId:payload.account?.userId || "" };
+    return ae.page === "allow" ? AEView.formStepTwoHtml(ae.form, ae.draft, ctx) : AEView.formStepOneHtml(ae.form, ae.draft, ctx);
+  }
+  function aePaintPage(host) {
+    const html = aePageHtml();
+    if (host.dataset.aeHtml === html && host.querySelector(".ae-page")) return;
+    host.dataset.aeHtml = html;
+    host.innerHTML = html;
+    delete host.dataset.setupHtml;
+    aeHydrate(host);
+  }
+  function aeOpenPage(page, returnTo = null) {
+    if (returnTo !== false) ae.returnTo = returnTo || ae.returnTo || { view:activeView };
+    ae.page = page;
+    if (page === "settings") void aeLoad();
+    if (activeView !== "settings") { activeView = "settings"; commitNavigation(); }
+    else renderSettings();
+    scrollEl.scrollTop = 0;
+  }
+  function aeLeave() {
+    const back = ae.returnTo;
+    ae.page = null; ae.form = null; ae.draft = null; ae.editing = ""; ae.formError = ""; ae.adding = false; ae.returnTo = null;
+    settingsViewEl.dataset.aeHtml = "";
+    if (back && back.view && back.view !== "settings") { activeView = back.view; commitNavigation(); }
+    else if (back && back.page) { ae.page = back.page; renderSettings(); }
+    else renderSettings();
+  }
+  async function aeStartForm({ relayId = "", boardId = "", permission = null } = {}) {
+    const returnTo = ae.page === "settings" ? { page:"settings", view:ae.returnTo?.view || "settings" } : { view:activeView };
+    ae.form = null; ae.draft = null; ae.formError = ""; ae.adding = false; ae.editing = permission ? permission.id : "";
+    aeOpenPage("form", returnTo);
+    const args = relayId ? { relayId } : (boardId || permission?.boardId) ? { boardId:boardId || permission.boardId } : {};
+    const result = await aeCall("autoExecuteForm", args);
+    if (ae.page !== "form") return;
+    if (!result.ok || !result.result) { ae.formError = result.error || "Couldn’t load the form."; renderSettings(); return; }
+    ae.form = result.result;
+    ae.draft = permission ? AEView.draftFromPermission(permission)
+      : AEView.newDraft(ae.form, { origin:relayId ? "task" : boardId ? "board" : "", relayId, boardId, thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission() });
+    renderSettings();
+  }
+  async function aeAccept() {
+    if (!ae.form || !ae.draft || ae.accepting) return;
+    const problem = AEView.formProblem(ae.form, ae.draft);
+    if (problem) { ae.formError = problem; ae.page = "form"; renderSettings(); return; }
+    const input = AEView.formInput(ae.form, ae.draft);
+    ae.accepting = true; ae.formError = ""; renderSettings();
+    let result;
+    if (ae.editing) {
+      const { originRelayId, ...patch } = input;
+      result = await aeCall("autoExecuteUpdate", ae.editing, patch);
+    } else result = await aeCall("autoExecuteCreate", input);
+    ae.accepting = false;
+    if (!result.ok) { ae.formError = result.error || "Couldn’t save it."; renderSettings(); return; }
+    aeLeave();
+    void aeLoad({ force:true });
+  }
+
+  // --- Agents (3a, 1d, 5d) and Usage of your computer (8c) ---
+  function aeAgentsCtx() {
+    if (!aeOn()) return null;
+    if (!ae.loading) void aeLoad();
+    const s = sessionsState;
+    const screen = String(s.compact.screen || "");
+    const boards = s.overview?.boards || [];
+    const boardId = boards.some((board) => board.boardId === s.compact.board) ? s.compact.board : "";
+    const board = boardId ? boards.find((entry) => entry.boardId === boardId) : null;
+    const now = Date.now();
+    const ctx = { pending:ae.pending, errors:ae.errors };
+    const out = {
+      asks:ae.overview ? AEView.agentsAsks(ae.overview, { boardId, now }) : [],
+      working:ae.overview ? AEView.agentsWorking(ae.overview, { boardId, now }) : [],
+      sectionHtml:ae.overview ? AEView.agentsSectionHtml(ae.overview, ctx) : "",
+      boardHtml:board && ae.overview ? AEView.boardPanelHtml(board, ae.overview, ctx) : "",
+      boardQuiet:Boolean(board && ae.overview && !(ae.overview.permissions || []).some((permission) => permission.boardId === boardId
+        || (permission.principals || []).some((principal) => principal.kind === "board" && principal.boardId === boardId))),
+    };
+    if (screen === "ae:usage") {
+      const usageBoard = boards.find((entry) => entry.boardId === ae.usageBoard);
+      out.screenHtml = AEView.usageHtml(ae.usage, { boardName:usageBoard?.name || "", period:ae.usagePeriod, all:ae.usageAll, person:ae.usagePerson, error:ae.usageError, now });
+    }
+    return out;
+  }
+  async function aeLoadUsage() {
+    ae.usageLoading = true; ae.usageError = "";
+    const result = await aeCall("autoExecuteUsage", { ...(ae.usageBoard ? { boardId:ae.usageBoard } : {}), period:ae.usagePeriod, ...(ae.usagePerson ? { senderUserId:ae.usagePerson } : {}) });
+    ae.usageLoading = false;
+    if (result.ok && result.result) ae.usage = result.result; else ae.usageError = result.error || "Couldn’t load usage.";
+    renderSessions({ force:true });
+  }
+  function aeOpenUsage(boardId) {
+    ae.usageBoard = String(boardId || ""); ae.usage = null; ae.usageAll = false; ae.usagePerson = "";
+    if (wideLayoutActive()) { void window.relay.autoExecuteOpenWeb?.({ boardId:ae.usageBoard, period:ae.usagePeriod }); return; }
+    if (activeView !== "sessions") { activeView = "sessions"; commitNavigation(); }
+    compactGo({ screen:"ae:usage" });
+    void aeLoadUsage();
+  }
+  function aeOpenTask(relayId) {
+    const id = String(relayId || "");
+    if (!id) return;
+    const row = taskRowById(id);
+    openReader(id, row && taskIsMine(row) ? "sent" : "threads");
+  }
+
+  // --- Buttons ---
+  async function aeAnswer(runId, kind, button) {
+    const run = aeRunById(runId);
+    let answer = { kind };
+    if (kind === "run_anyway") { const text = String(ae.runInstructions.get(runId) || "").trim(); if (text) answer.instructions = text.slice(0, 4000); }
+    if (kind === "allow" || kind === "deny") { const option = button.getAttribute("data-ae-option"); if (option) answer.optionId = option; }
+    if (kind === "answer") {
+      const text = String(ae.answerText.get(runId) || "").trim();
+      if (!text) { ae.runErrors.set(runId, "Write an answer first."); aeRepaint(); return; }
+      answer.text = text;
+    }
+    if (kind === "stop") answer.from = "computer";
+    if (kind === "carry_on") { const at = button.getAttribute("data-ae-at"); if (at) answer.at = at; }
+    ae.runBusy.add(runId); ae.runErrors.delete(runId); aeRepaint();
+    const result = await aeCall("autoExecuteAnswer", runId, answer);
+    ae.runBusy.delete(runId);
+    if (!result.ok) ae.runErrors.set(runId, result.error || "That didn’t reach Relay. Try again.");
+    else {
+      if (result.result && result.result.id && ae.overview) ae.overview.runs = (ae.overview.runs || []).map((entry) => (entry.id === result.result.id ? result.result : entry));
+      if (kind === "answer") ae.answerText.delete(runId);
+      if (kind === "run_anyway") ae.runInstructions.delete(runId);
+    }
+    aeRepaint();
+    if (result.ok) void aeLoad({ force:true });
+    void run;
+  }
+  async function aePermissionPatch(id, patch, key = `perm:${id}`) {
+    ae.pending.add(key); delete ae.errors[key]; aeRepaint();
+    const result = await aeCall("autoExecuteUpdate", id, patch);
+    ae.pending.delete(key);
+    if (!result.ok) ae.errors[key] = result.error || "That didn’t reach Relay.";
+    await aeLoad({ force:true });
+    aeRepaint();
+    return result;
+  }
+  async function aeNoticeAct(button, patch) {
+    const noticeId = String(button.getAttribute("data-ae-notice") || "");
+    const permissionId = String(button.getAttribute("data-ae-uncover") || button.getAttribute("data-ae-keep") || button.getAttribute("data-ae-cover") || "");
+    ae.noticeBusy.add(noticeId); ae.noticeErrors.delete(noticeId); aeRepaint();
+    const result = await aeCall("autoExecuteUpdate", permissionId, patch);
+    ae.noticeBusy.delete(noticeId);
+    if (!result.ok) ae.noticeErrors.set(noticeId, result.error || "That didn’t reach Relay.");
+    aeRepaint();
+    void aeLoad({ force:true });
+  }
+  async function aeSetRunTasks(on) {
+    if (ae.runTasksBusy || typeof window.relay.runTasksSet !== "function") return;
+    ae.runTasksBusy = true; ae.runTasksError = ""; renderSettings();
+    const result = await window.relay.runTasksSet(on).catch((error) => ({ ok:false, error:error.message }));
+    ae.runTasksBusy = false;
+    if (result?.ok) payload.nativeExecutionEnabled = result.enabled === true;
+    else if (!result?.cancelled) ae.runTasksError = result?.error || "That didn’t change.";
+    renderSettings();
+    if (result?.ok) void aeLoad({ force:true });
+  }
+  function aeDraftToggle(list, value) {
+    const items = Array.isArray(list) ? list.slice() : [];
+    const at = items.indexOf(value);
+    if (at >= 0) items.splice(at, 1); else items.push(value);
+    return items;
   }
   // The settled line (Sven, 2026-10-08): once the receiver's own copy is over,
   // the card and the reader both say it once, in a sentence about them.
@@ -12604,6 +13194,9 @@
     if (!row) return "";
     const st = taskStateFor(row);
     const card = `data-stop="1" data-task-card="${esc(taskIdOf(row))}"`;
+    const aeRun = aeRunBlockHtml(row, st);
+    if (aeRun) return `<div class="tk-status ae-status-module" ${card}>${aeRun}${taskNoteHtml(row)}</div>`;
+    if (aeHasUpdates(row)) return `<div class="tk-status ae-status-module" ${card}>${aeSenderHtml(row, st)}${taskNoteHtml(row)}</div>`;
     if (!taskIsMine(row) && st.over) {
       return `<div class="tk-status settled ${st.tone}" ${card}><div class="tk-row">${taskSettledLineHtml(row, st)}</div>${taskNoteHtml(row)}</div>`;
     }
@@ -12732,6 +13325,7 @@
     rerender();
   }
   function wireTaskCards(scope, rerender) {
+    aeHydrate(scope);
     if (!scope) return;
     hydrateTaskInstructions(scope);
     // The footer and the ladder are theirs: a click inside never opens the bubble under them.
@@ -13528,6 +14122,11 @@
         taskClaim: sentTwin?.taskClaim || item.taskClaim || null,
         taskAssignment: sentTwin?.taskAssignment || item.taskAssignment || null,
         taskRoster: sentTwin?.taskRoster || item.taskRoster || null,
+        // Auto-execute: the run is the host’s; the progress is the sender’s.
+        autoExecute: outbound ? null : item.autoExecute || null,
+        taskUpdates: sentTwin?.taskUpdates || item.taskUpdates || null,
+        taskWaiting: (sentTwin ? sentTwin.taskWaiting : item.taskWaiting) === true,
+        autoExecuteNotice: item.autoExecuteNotice || null,
         taskRosterCounts: sentTwin?.taskRosterCounts || item.taskRosterCounts || null,
         type: item.type || sentTwin?.type || null,
         inReplyToRelayId: item.inReplyToRelayId || sentTwin?.inReplyToRelayId || null,
@@ -13593,6 +14192,8 @@
       taskClaim: sent.taskClaim || null,
       taskAssignment: sent.taskAssignment || null,
       taskRoster: sent.taskRoster || null,
+      taskUpdates: Array.isArray(sent.taskUpdates) ? sent.taskUpdates : null,
+      taskWaiting: sent.taskWaiting === true,
       taskRosterCounts: sent.taskRosterCounts || null,
       type: sent.type || null,
       inReplyToRelayId: sent.inReplyToRelayId || null,
@@ -18328,6 +18929,8 @@
         taskReview: r.taskReview || null,
         taskAssignment: r.taskAssignment || null,
         taskRoster: Array.isArray(r.taskRoster) ? r.taskRoster : null,
+        autoExecute: r.autoExecute || null,
+        autoExecuteNotice: r.autoExecuteNotice || null,
         taskRosterCounts: r.taskRosterCounts || null,
         type: r.type || null,
         taskClaim: r.taskClaim || null,
@@ -18436,6 +19039,8 @@
         taskRunOwner: s.taskRunOwner || null,
         taskAssignment: s.taskAssignment || null,
         taskRoster: Array.isArray(s.taskRoster) ? s.taskRoster : null,
+        taskUpdates: Array.isArray(s.taskUpdates) ? s.taskUpdates : null,
+        taskWaiting: s.taskWaiting === true,
         taskRosterCounts: s.taskRosterCounts || null,
         type: s.type || null,
         recipient: s.recipient || null,
@@ -18513,6 +19118,8 @@
           taskRunOwner: item.taskRunOwner || null,
           taskAssignment: item.taskAssignment || null,
           taskRoster: Array.isArray(item.taskRoster) ? item.taskRoster : null,
+          taskUpdates: Array.isArray(item.taskUpdates) ? item.taskUpdates : null,
+          taskWaiting: item.taskWaiting === true,
           taskRosterCounts: item.taskRosterCounts || null,
           type: item.type || null,
           taskClaim: item.taskClaim || null,
@@ -20548,6 +21155,9 @@
         })).filter((item) => item.attachmentId));
         return `<div class="th-cargo${mine ? " mine" : ""}" data-chat-key="${esc(renderKey)}:cargo" data-att-msg="${esc(m.id)}"${canReplyHere ? ` data-att-reply="${esc(m.id)}"` : ""}>${chatAttachmentCargo(cargoAttachments, { relayId, mine })}${attachmentOnly ? chatTimestampHtml(m.at, "th-cargo-time") : ""}</div>`;
       })();
+      // A notice Auto-execute filed to you is its own card (5c, 7a).
+      const aeNotice = aeNoticeHtml(m);
+      if (aeNotice) return `${chunkDivider}<div class="ae-notice-row" data-chat-key="${esc(renderKey)}:body" data-msg="${esc(m.id)}">${aeNotice}</div>`;
       return `${chunkDivider}${runHeader}
       <div class="th-msg${hasHostActions ? " has-host-actions" : ""}${holdsNews ? " holds-news" : ""}${opensThread ? " opens-thread" : ""}${m.unread ? " unread" : ""}${mine ? " mine" : ""}${cont ? " cont" : ""}${textLike ? " text" : ""}${taskEvent ? ` tk-event ${taskEvent.tone}${taskEvent.bare ? " bare" : ""}` : ""}${m.request ? " tk-card" : ""}${relayWide ? " rl-card" : ""}${attachmentOnly ? " attachment-only" : ""}${agentWorking ? " agent-working" : ""}${open ? " open" : ""}${activeMentionVisit?.selected === String(m.id) ? " mention-target" : ""}${m.deletedAt ? " deleted" : ""}${editingMessage ? " editing" : ""}${confirmingDelete ? " deleting" : ""}${aggregates.length ? " has-rx" : ""}${liveCanonicalArrivalIds.has(String(m.id || "")) ? " live-arrival" : ""}"${textLike ? "" : ' role="button" tabindex="0"'}${agentWorking ? ' aria-busy="true"' : ""}${hasHostActions ? ` aria-expanded="${hostActionsPersistent ? "true" : "false"}"` : ""} data-chat-key="${esc(renderKey)}:body" data-msg="${esc(m.id)}" data-dir="${m.direction}" data-opening-id="${esc(m.id)}">
         ${sideMenuHtml}
@@ -22460,7 +23070,12 @@
     const paired = payload.account?.paired !== false;
     if (wide && paired && !setupPageOpen) { setupPageOpen = true; setupPaneAuto = true; setupFocus = ""; setupArmed = ""; }
     const setupHost = wide ? setupPaneEl : settingsViewEl;
-    if (setupPageOpen && paired) {
+    // Auto-execute’s Settings page and form (1e, 2c, 2d, 3b) open over the You page.
+    if (aeOn() && ae.page && paired) {
+      aePaintPage(wide ? setupPaneEl : settingsViewEl);
+      if (!wide) return;
+    } else if (settingsViewEl.dataset.aeHtml) delete settingsViewEl.dataset.aeHtml;
+    if (setupPageOpen && paired && !(aeOn() && ae.page)) {
       // The page looks again every few seconds; repaint only what changed,
       // so a hover, a focus or a half-made click is never thrown away.
       const html = setupPageHtml();
@@ -22514,6 +23129,9 @@
       const connections = window.relay.setupSnapshot ? setupEntryHtml() : "";
       if (connections) html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${connections}</div></div>`;
       html += yourLinkHtml();
+      // Auto-execute’s Settings page (1e): developer accounts only.
+      const aeRow = aeSettingsRowHtml();
+      if (aeRow) html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${aeRow}</div></div>`;
       html += `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">${quietPrefsHtml(info)}${milestoneRelaysHtml(info)}${diagnosticsHtml(info)}</div></div>`;
       html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${blockedPeopleHtml()}${accountRowHtml()}</div></div>`;
       html += accountNotes;
@@ -25138,6 +25756,160 @@
   window.addEventListener("online", syncChatTypingContext);
   continuousMotionListeners.add(syncChatTypingContext);
 
+  // Auto-execute’s buttons and fields (its state and helpers sit with the Task card).
+  document.addEventListener("click", async (event) => {
+    const target = event.target?.closest?.("[data-ae-always],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-runs],[data-ae-edit],[data-ae-pause],[data-ae-resume],[data-ae-pause-all],[data-ae-new],[data-ae-open-task],[data-ae-open-agents],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-form-cancel],[data-ae-form-next],[data-ae-form-edit],[data-ae-form-accept],[data-ae-principal-adding],[data-ae-principal-add],[data-ae-principal-remove],[data-ae-folder],[data-ae-folder-browse],[data-ae-provider],[data-ae-mode],[data-ae-hold],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
+    if (!target || !aeOn()) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (target.disabled) return;
+    const attr = (name) => target.getAttribute(name);
+    const draft = ae.draft;
+    const repaintForm = () => renderSettings();
+    if (attr("data-ae-always") !== null) { void aeStartForm({ relayId:attr("data-ae-always") }); return; }
+    if (attr("data-ae-answer") !== null) { void aeAnswer(String(attr("data-ae-run") || ""), String(attr("data-ae-answer")), target); return; }
+    if (attr("data-ae-session") !== null) {
+      const row = taskRowById(attr("data-ae-session"));
+      const run = (row && aeRunFor(row)) || (ae.overview?.runs || []).find((entry) => entry.relayId === attr("data-ae-session"));
+      const result = run ? await window.relay.autoExecuteOpenSession?.(run) : null;
+      if (run && !result?.ok) { ae.runErrors.set(run.id, result?.error || "Couldn’t open the session."); aeRepaint(); }
+      return;
+    }
+    if (attr("data-ae-usage") !== null) { aeOpenUsage(attr("data-ae-usage")); return; }
+    if (attr("data-ae-runs") !== null) {
+      const permission = (ae.overview?.permissions || []).find((entry) => entry.id === attr("data-ae-runs"));
+      aeOpenUsage(permission?.boardId || "");
+      return;
+    }
+    if (attr("data-ae-edit") !== null) {
+      const permission = (ae.overview?.permissions || []).find((entry) => entry.id === attr("data-ae-edit"));
+      if (permission) void aeStartForm({ permission });
+      return;
+    }
+    if (attr("data-ae-pause") !== null) { void aePermissionPatch(attr("data-ae-pause"), { paused:true }); return; }
+    if (attr("data-ae-resume") !== null) { void aePermissionPatch(attr("data-ae-resume"), { paused:false }); return; }
+    if (attr("data-ae-pause-all") !== null) {
+      ae.pending.add("pause-all"); delete ae.errors["pause-all"]; aeRepaint();
+      const result = await aeCall("autoExecutePauseAll", attr("data-ae-pause-all") === "on");
+      ae.pending.delete("pause-all");
+      if (!result.ok) ae.errors["pause-all"] = result.error || "That didn’t reach Relay.";
+      await aeLoad({ force:true });
+      aeRepaint();
+      return;
+    }
+    if (attr("data-ae-new") !== null) {
+      const from = String(attr("data-ae-new") || "");
+      void aeStartForm(from.startsWith("board:") ? { boardId:from.slice(6) } : {});
+      return;
+    }
+    if (attr("data-ae-open-task") !== null) { aeOpenTask(attr("data-ae-open-task")); return; }
+    if (attr("data-ae-open-agents") !== null) {
+      ae.page = null; ae.returnTo = null;
+      activeView = "sessions"; commitNavigation();
+      compactGo({ board:null, screen:null });
+      return;
+    }
+    if (attr("data-ae-open-settings") !== null) { aeOpenPage("settings", { view:"settings" }); return; }
+    if (attr("data-ae-back") !== null) { ae.page = null; ae.returnTo = null; settingsViewEl.dataset.aeHtml = ""; renderSettings(); return; }
+    if (attr("data-ae-run-tasks") !== null) { void aeSetRunTasks(attr("data-ae-run-tasks") === "on"); return; }
+    // The form
+    if (attr("data-ae-form-cancel") !== null) { aeLeave(); return; }
+    if (attr("data-ae-form-edit") !== null) { ae.page = "form"; ae.formError = ""; repaintForm(); scrollEl.scrollTop = 0; return; }
+    if (attr("data-ae-form-next") !== null) {
+      const problem = draft && ae.form ? AEView.formProblem(ae.form, draft) : "The form hasn’t loaded.";
+      ae.formError = problem;
+      if (!problem) ae.page = "allow";
+      repaintForm();
+      scrollEl.scrollTop = problem ? scrollEl.scrollHeight : 0;
+      return;
+    }
+    if (attr("data-ae-form-accept") !== null) { void aeAccept(); return; }
+    // Usage of your computer, and the notices
+    if (attr("data-ae-period") !== null) { ae.usagePeriod = attr("data-ae-period"); ae.usage = null; renderSessions({ force:true }); void aeLoadUsage(); return; }
+    if (attr("data-ae-person") !== null) { ae.usagePerson = ae.usagePerson === attr("data-ae-person") ? "" : attr("data-ae-person"); ae.usage = null; renderSessions({ force:true }); void aeLoadUsage(); return; }
+    if (attr("data-ae-usage-all") !== null) { ae.usageAll = true; renderSessions({ force:true }); return; }
+    if (attr("data-ae-usage-web") !== null) { void window.relay.autoExecuteOpenWeb?.({ boardId:ae.usageBoard, period:ae.usagePeriod }); return; }
+    if (attr("data-ae-usage-back") !== null) { compactGo({ screen:null }); return; }
+    if (attr("data-ae-uncover") !== null) { void aeNoticeAct(target, { exclude:String(attr("data-ae-user") || "") }); return; }
+    if (attr("data-ae-keep") !== null) { void aeNoticeAct(target, { keep:String(attr("data-ae-user") || "") }); return; }
+    if (attr("data-ae-cover") !== null) { void aeNoticeAct(target, { include:String(attr("data-ae-user") || "") }); return; }
+    if (!draft) return;
+    if (attr("data-ae-principal-adding") !== null) { ae.adding = !ae.adding; repaintForm(); return; }
+    if (attr("data-ae-principal-add") !== null) {
+      const [kind, id] = String(attr("data-ae-principal-add")).split(/:(.*)/s);
+      const entry = kind === "board" ? (ae.form.boards || []).find((board) => board.boardId === id) : (ae.form.people || []).find((person) => person.userId === id);
+      if (entry) draft.principals = [...(draft.principals || []), kind === "board" ? { kind:"board", boardId:id, name:entry.name } : { kind:"person", userId:id, name:entry.name }];
+      if (kind === "board" && !draft.boardId) draft.boardId = id;
+      ae.adding = false; ae.formError = ""; repaintForm(); return;
+    }
+    if (attr("data-ae-principal-remove") !== null) {
+      const index = Number(attr("data-ae-principal-remove"));
+      draft.principals = (draft.principals || []).filter((_, at) => at !== index);
+      repaintForm(); return;
+    }
+    if (attr("data-ae-folder") !== null) { draft.folders = aeDraftToggle(draft.folders, attr("data-ae-folder")); ae.formError = ""; repaintForm(); return; }
+    if (attr("data-ae-folder-browse") !== null) {
+      const picked = await window.relay.autoExecutePickFolder?.();
+      if (picked?.ok && picked.path) {
+        draft.addedFolders = [...new Set([...(draft.addedFolders || []), picked.path])];
+        draft.folders = [...new Set([...(draft.folders || []), picked.path])];
+        repaintForm();
+      }
+      return;
+    }
+    if (attr("data-ae-provider") !== null) {
+      const provider = attr("data-ae-provider") === "codex" ? "codex" : "claude";
+      if (draft.provider !== provider) {
+        draft.provider = provider;
+        const computer = (ae.form.computers || []).find((entry) => entry.deviceId === draft.deviceId);
+        const usual = computer?.taskPermissions?.[provider] || aeUsualPermission()[provider];
+        draft.mode = AEView.MODES[provider].some((mode) => mode.id === usual) ? usual : AEView.MODES[provider][0].id;
+      }
+      repaintForm(); return;
+    }
+    if (attr("data-ae-mode") !== null) { draft.mode = attr("data-ae-mode"); repaintForm(); return; }
+    if (attr("data-ae-hold") !== null) { draft.holdHighRisk = draft.holdHighRisk === false; repaintForm(); return; }
+  }, true);
+  document.addEventListener("input", (event) => {
+    const field = event.target;
+    if (!field || !field.getAttribute || !aeOn()) return;
+    const remember = (attr, key) => { ae.focus = { attr, key, start:field.selectionStart, end:field.selectionEnd }; };
+    if (field.hasAttribute("data-ae-run-instructions")) { const key = field.getAttribute("data-ae-run-instructions"); ae.runInstructions.set(key, field.value); remember("data-ae-run-instructions", key); return; }
+    if (field.hasAttribute("data-ae-answer-text")) { const key = field.getAttribute("data-ae-answer-text"); ae.answerText.set(key, field.value); remember("data-ae-answer-text", key); return; }
+    if (field.hasAttribute("data-ae-field") && ae.draft) {
+      const key = field.getAttribute("data-ae-field");
+      ae.draft[key] = field.value;
+      remember("data-ae-field", key);
+      const count = document.querySelector(`[data-ae-count="${CSS.escape(key)}"]`);
+      if (count) count.textContent = `${field.value.length.toLocaleString("en-US")} / 4,000`;
+    }
+  }, true);
+  document.addEventListener("focusout", (event) => {
+    const field = event.target;
+    if (field && field.getAttribute && ae.focus && field.getAttribute(ae.focus.attr) === ae.focus.key) {
+      // A blur the person made keeps their words but lets the caret go.
+      setTimeout(() => { if (!document.activeElement || !document.activeElement.getAttribute?.(ae.focus?.attr || "")) ae.focus = null; }, 0);
+    }
+  }, true);
+  document.addEventListener("change", (event) => {
+    const field = event.target;
+    if (!field || !field.getAttribute || !aeOn()) return;
+    if (field.hasAttribute("data-ae-computer") && ae.draft) {
+      event.stopPropagation();
+      ae.draft.deviceId = field.value;
+      ae.draft.folders = [];
+      ae.draft.addedFolders = [];
+      renderSettings();
+      return;
+    }
+    if (field.hasAttribute("data-ae-task-permission")) {
+      event.stopPropagation();
+      const vendor = field.getAttribute("data-ae-task-permission");
+      savePillSetting({ taskPermissions:{ [vendor]:field.value } });
+      setProtoPref(`proto.perm.${vendor}`, field.value);
+      renderSettings();
+    }
+  }, true);
   function renderAll() {
     renderChatSearch();
     if (blockedPeoplePage && (activeView !== blockedPeopleView() || blockedPeoplePage.account !== signupAccountKey())) {
@@ -25369,6 +26141,7 @@
       features: next.features || payload.features,
       nativeExecutions: next.nativeExecutions || {},
       nativeExecutionEnabled: next.nativeExecutionEnabled === true,
+      autoExecuteDeviceId: String(next.autoExecuteDeviceId || ""),
       relays: projectedRelays,
       sent: Array.isArray(next.sent) ? next.sent : [],
       // Link-recipient chats (link-chats.js); null when the API cannot say.
@@ -25384,6 +26157,13 @@
     };
     handOverLegacySettings();
     applyStoredTheme();
+    // Auto-execute: a run that moved on a Task row reloads the overview at once.
+    if (aeOn()) {
+      const aeSignature = (payload.relays || []).map((row) => (row.autoExecute ? `${row.autoExecute.id}:${row.autoExecute.state}:${row.autoExecute.updatedAt}` : "")).filter(Boolean).join("|");
+      const moved = aeSignature !== ae.signature;
+      ae.signature = aeSignature;
+      void aeLoad({ force:moved && ae.at > 0 });
+    }
     renderSettingRequests();
     // An agent can change a setting while You is open. The values it shows
     // ride accountInfo, so read that again and repaint.

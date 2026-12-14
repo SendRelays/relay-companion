@@ -1,18 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTaskOperation, TASK_RUN_OFF_MESSAGE, QUEUED_TOO_LONG_MESSAGE, workspaceKey } from "../src/task-run-remote.js";
+import { runTaskOperation, TASK_RUN_OFF_MESSAGE, QUEUED_TOO_LONG_MESSAGE, workspaceKey, signedOutMessage } from "../src/task-run-remote.js";
 import { runSessionDirectoryOnce } from "../src/session-controller.js";
 
 // A computer with Claude Code and Codex, a background runner that records
 // what it was asked, and a fake of the on-disk record of background runs.
 function harness({ enabled = true, providers = [{ provider: "claude", label: "Claude Code" }, { provider: "codex", label: "Codex", binary: "codex" }], choices,
-  untrusted = [], phase = "prepared", taskState = { state: "open" }, prior = null, live = false, startError = null } = {}) {
+  untrusted = [], phase = "prepared", taskState = { state: "open" }, prior = null, live = false, startError = null, signedOut = [] } = {}) {
   const evidence = [];
   const remembered = [];
-  const calls = { background: [], followed: [], continued: [], removed: 0 };
+  const calls = { background: [], followed: [], continued: [], removed: 0, signInChecks: [] };
   const runs = new Map(prior ? [[prior.taskId, prior]] : []);
   const load = async () => ({
     executionRecord: () => ({ phase }),
+    signedOut: async (provider) => { calls.signInChecks.push(provider); return signedOut.includes(provider); },
     remoteExecutionPrompt: (packet, id, session) => `background prompt for ${id} in ${session.cwd}`,
     startHeadlessTaskRun: async (input) => {
       calls.background.push(input);
@@ -102,6 +103,31 @@ test("a remote run says why it could not start", async () => {
   await run(elsewhere);
   assert.deepEqual([elsewhere.evidence[0].state, elsewhere.evidence[0].error], ["failed", "This Task was started somewhere else, so it was not run again."]);
   assert.equal(elsewhere.runs.size, 0, "nothing recorded for a run that never started");
+});
+
+test("a signed-out app is said at once and nothing runs, before any folder question", async () => {
+  // Dino's Task, 2026-12-14: Claude Code's command-line login was signed out,
+  // the run failed at once, and the phone said it was running.
+  const h = harness({ signedOut: ["claude"] });
+  await run(h);
+  assert.deepEqual(h.evidence.map((entry) => [entry.state, entry.error]), [["failed", signedOutMessage("claude")]]);
+  assert.match(signedOutMessage("claude"), /^Claude Code is signed out on this computer, so nothing ran. .*type \/login/);
+  assert.equal(h.calls.background.length, 0);
+  assert.equal(h.runs.size, 0);
+
+  const chosen = harness({ signedOut: ["claude"], choices: () => ({ auto: null, suggested: null, options: [{ provider: "claude", cwd: "C:/work/relay", name: "relay" }] }) });
+  await run(chosen, { taskAppChosen: true });
+  assert.equal(chosen.evidence[0].error, signedOutMessage("claude"), "an app picked on the phone is checked before the folder list");
+
+  const again = harness({ signedOut: ["claude"], prior: { taskId: "relay_task", provider: "claude", cwd: "C:/work/relay", nativeId: "native_0", attempts: 3, state: "failed" } });
+  await run(again);
+  assert.equal(again.evidence[0].error, signedOutMessage("claude"));
+  assert.equal(again.calls.continued.length, 0, "carrying on is refused too");
+
+  const fine = harness();
+  await run(fine, { taskAppChosen: true });
+  assert.deepEqual(fine.calls.signInChecks, ["claude"], "asked once per app");
+  assert.equal(fine.calls.background.length, 1);
 });
 
 test("a run asked for while the computer was offline starts when it is back, unless that was over a day ago", async () => {
@@ -247,4 +273,17 @@ test("in tasks-only mode the controller ignores other operations and does not sc
   assert.equal(scanned, false);
   assert.deepEqual(published, []);
   assert.deepEqual(claimed, []);
+});
+
+test("a Task run from the phone is claimed before this computer scans its sessions", async () => {
+  // The phone is waiting: a scan of every local session (seconds on a busy
+  // laptop) must not come first.
+  const calls = [];
+  const client = {
+    sessionControllerInbox: async () => ({ operations: [operation()] }),
+    claimSessionOperation: async (id) => { calls.push(`claim ${id}`); return { terminal: true }; },
+    publishSessionObservations: async () => { calls.push("publish"); return { sessions: [] }; },
+  };
+  await runSessionDirectoryOnce({ client, discover: async () => { calls.push("discover"); return []; }, controller: () => ({}), executionAllowed: () => true });
+  assert.deepEqual(calls, ["claim sop_1", "discover", "publish"]);
 });

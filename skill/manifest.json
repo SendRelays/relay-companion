@@ -11,7 +11,7 @@
       "variants": {
         "dev": {
           "source": "SKILL.dev.md",
-          "sha256": "64e0fb929e803890137bd074214bd33ac1f9d1ec349982817e33eaf3b5352765"
+          "sha256": "0f168f5383d05063abfbb282a8a6dd81f618890fbc74214b2066f05a1849ad2f"
         }
       }
     },
@@ -29,7 +29,7 @@
     },
     {
       "path": "references/transport.md",
-      "sha256": "e21e07b111f8add66531d8d35287c594b5956d655e55009eb7fcdfb20c87e019"
+      "sha256": "e86e3698c1af967aacfa9eb33cd8f673040d2d5b241b357093b8ac2c96261a24"
     },
     {
       "path": "agents/openai.yaml",

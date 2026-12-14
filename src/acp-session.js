@@ -120,7 +120,8 @@ export async function startAcpRun({ provider, sessionId, cwd = process.cwd(), ti
         } catch (error) { worker.error = error; }
         await settleIntoDesktop(result);
         if (worker.error) throw worker.error;
-        return { sessionId: worker.sessionId, text: worker.projection.finalText, stopReason: result.stopReason };
+        // usage: the turn's token counts as the adapter reported them (Auto-execute records them).
+        return { sessionId: worker.sessionId, text: worker.projection.finalText, stopReason: result.stopReason, ...(result?.usage ? { usage: result.usage } : {}) };
       } catch (error) { worker.error = error; throw error; }
       finally {
         worker.settled = true;

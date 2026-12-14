@@ -12,6 +12,7 @@ import {
   connectProvider,
   providerAuthStatus,
   providerAuthStatuses,
+  providerSignedOut,
   providerSpawnEnvironment,
   _test,
 } from "../src/provider-auth.js";
@@ -469,4 +470,19 @@ test("Settings auth status is cheap and does not inventory integrations", async 
   assert.equal(result.providers.codex.connected, true);
   assert.equal(Object.hasOwn(result.providers.claude, "integrations"), false);
   assert.equal(calls.some((args) => args[0] === "mcp"), false);
+});
+
+test("a background run is refused only when the app itself says it is signed out", async () => {
+  const answer = (value) => async () => value;
+  const fail = (error) => async () => { throw error; };
+  // Claude Code on Shane's laptop, 2026-12-14.
+  assert.equal(await providerSignedOut("claude", { command: "claude", execFile: answer({ stdout: '{"loggedIn": false, "authMethod": "none"}' }) }), true);
+  assert.equal(await providerSignedOut("claude", { command: "claude", execFile: answer({ stdout: 'Update available\n{"loggedIn": true, "authMethod": "claude.ai"}' }) }), false);
+  // Anything uncertain lets the run go ahead.
+  assert.equal(await providerSignedOut("claude", { command: "claude", execFile: answer({ stdout: "not json" }) }), false);
+  assert.equal(await providerSignedOut("claude", { command: "claude", execFile: fail(Object.assign(new Error("timed out"), { killed: true })) }), false);
+  assert.equal(await providerSignedOut("claude", { command: "claude", execFile: fail(Object.assign(new Error("missing"), { code: "ENOENT" })) }), false);
+  assert.equal(await providerSignedOut("codex", { command: "codex", execFile: fail(Object.assign(new Error("exit 1"), { code: 1, stdout: "", stderr: "Not logged in" })) }), true);
+  assert.equal(await providerSignedOut("codex", { command: "codex", execFile: answer({ stdout: "Logged in using ChatGPT" }) }), false);
+  assert.equal(await providerSignedOut("gemini", { command: "x", execFile: answer({ stdout: "" }) }), false);
 });

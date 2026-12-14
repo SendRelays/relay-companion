@@ -298,6 +298,13 @@ export function stagePlainRelayItem(
     taskClaim: item.taskClaim || existing.taskClaim || null,
     // The risk check this person's own computer made of a Task sent to them.
     taskReview: item.taskReview || existing.taskReview || null,
+    // Auto-execute (docs/AUTO_EXECUTE.md): the reader's own run of a Task sent
+    // to them, the agent's progress on it, whether the sender's Task waits on
+    // its recipient, and a notice Auto-execute filed. All live projections.
+    autoExecute: item.autoExecute ?? existing.autoExecute ?? null,
+    taskUpdates: Array.isArray(item.taskUpdates) ? item.taskUpdates : (existing.taskUpdates || null),
+    taskWaiting: item.taskWaiting === true,
+    autoExecuteNotice: item.autoExecuteNotice ?? existing.autoExecuteNotice ?? null,
     // The sender-declared nature (event, decision, plan, finding, opinion,
     // question) travels with the packet so the reader can label the message.
     nature: item.nature || existing.nature || null,
@@ -311,6 +318,8 @@ export function stagePlainRelayItem(
     // account handle: a Relay account is named by whatever the person signed up
     // with, which is usually their email prefix.
     senderEmail: item.sender?.email || packet?.sender?.email || "",
+    // Auto-execute matches a Task's sender to a permission by account, never by name.
+    senderUserId: item.sender?.relayUserId || packet?.senderUserId || "",
     // An untitled relay is a typed text: staging must NOT manufacture a title
     // ("Relay", or the preview promoted to a subject) or every downstream
     // body-first fallback is defeated and the pill shows the word "Relay"

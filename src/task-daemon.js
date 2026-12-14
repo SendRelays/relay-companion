@@ -26,6 +26,7 @@ import { activeSessionOperationCount, runSessionDirectoryOnce, runTurnInNativeSe
 import { runTaskCheckInSweep, TASK_CHECK_IN_SWEEP_MS } from "./task-check-in.js";
 import { runTaskReviewSweep } from "./task-risk-review.js";
 import { executionEnabled } from "./native-task-launch.js";
+import { AUTO_EXECUTE_BUSY_MS, AUTO_EXECUTE_IDLE_MS, autoExecuteTick } from "./auto-execute.js";
 import { productFeatures } from "./product-features.js";
 import { migratePersistedContentFields } from "./content-field-migration.js";
 import { startReleaseTidy } from "./release-tidy.js";
@@ -85,9 +86,24 @@ function freshPlainRelays(ledger, items) {
       (seen.taskClaim || "null") !== JSON.stringify(item.taskClaim || null) ||
       // The recipient's own risk check lands after the Task, on its own.
       (seen.taskReviewAt || "") !== (item.taskReview?.checkedAt || "") ||
+      // Auto-execute runs, progress and notices change without touching the Relay row.
+      (seen.autoExecuteKey || "") !== autoExecuteKeyOf(item) ||
       (seen.restoredAt || "") !== (item.restoredAt || "")
     );
   });
+}
+
+/** What changes on a Task's Auto-execute run, its progress or its notice, in one string. */
+export function autoExecuteKeyOf(item) {
+  const run = item.autoExecute;
+  const updates = Array.isArray(item.taskUpdates) ? item.taskUpdates : [];
+  const notice = item.autoExecuteNotice;
+  return [
+    run ? `${run.state}:${run.updatedAt}` : "",
+    updates.length ? `${updates.length}:${updates[updates.length - 1].at}` : "",
+    item.taskWaiting ? "w" : "",
+    notice ? `${notice.kind}:${notice.resolution?.at || ""}` : "",
+  ].join("|").replace(/^\|+$/, "");
 }
 
 function markPlainRelaysProcessed(ledger, items) {
@@ -107,6 +123,7 @@ function markPlainRelaysProcessed(ledger, items) {
       taskRunOwner: JSON.stringify(item.taskRunOwner || null),
       taskClaim: JSON.stringify(item.taskClaim || null),
       taskReviewAt: item.taskReview?.checkedAt || "",
+      autoExecuteKey: autoExecuteKeyOf(item),
       restoredAt: item.restoredAt || "",
       processedAt,
     };
@@ -565,6 +582,21 @@ export async function taskReviewTick({ client, log, features, me, sweep = runTas
   return { ran: true };
 }
 
+// Auto-execute (auto-execute.js) rides on Task execution too. A pass may wait
+// on a risk check or a folder pick for a minute or more, so it runs beside the
+// loop like the risk checks, one at a time; while it has work it comes round
+// every AUTO_EXECUTE_BUSY_MS, otherwise every AUTO_EXECUTE_IDLE_MS.
+let autoExecuteBusy = false;
+export function autoExecuteIntervalMs() { return autoExecuteBusy ? AUTO_EXECUTE_BUSY_MS : AUTO_EXECUTE_IDLE_MS; }
+export async function taskAutoExecuteTick({ client, log, features, tick = autoExecuteTick } = {}) {
+  if (!features || features.taskExecution !== true) return { ran: false };
+  void Promise.resolve()
+    .then(() => tick({ client, log, features }))
+    .then((result) => { if (result?.ran) autoExecuteBusy = result.busy === true; })
+    .catch((error) => log(`Auto-execute unavailable: ${error?.message || error}`));
+  return { ran: true };
+}
+
 export async function taskCheckInTick({ client, log, features, sweep = runTaskCheckInSweep } = {}) {
   if (!features || features.taskExecution !== true) return { ran: false };
   let config = {};
@@ -946,6 +978,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   getFeatures = daemonProductFeatures, refreshFeatures = refreshDaemonProductFeatures,
   followAccount = followAccountDrift, makeClient = () => new RelayClient(),
   sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce, checkInTick = taskCheckInTick, reviewTick = taskReviewTick,
+  autoTick = taskAutoExecuteTick,
   attachments = processInboxAttachments, completionWakes = defaultProcessTaskCompletionWakes,
   wokeAt = () => lastWokeAt(), interrupted = (since) => wokeSince(since),
 } = {}) {
@@ -962,6 +995,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   // The first sweep waits a while after start, so a restart never wakes a session.
   let checkInsAt = Date.now();
   let reviewsAt = 0;
+  let autoExecuteAt = 0;
   let meId = me?.user?.id || "";
   const components = createDaemonComponents({ health, log, wokeAt });
   for (; !stop();) {
@@ -1006,6 +1040,10 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
       reviewsAt = Date.now();
       const reviewer = meId;
       void components.run("task-reviews", () => reviewTick({ client: makeClient(), log, features: featureSnapshot, me: reviewer }));
+    }
+    if (features.taskExecution === true && settled && Date.now() - autoExecuteAt >= autoExecuteIntervalMs()) {
+      autoExecuteAt = Date.now();
+      void components.run("auto-execute", () => autoTick({ client: makeClient(), log, features: featureSnapshot }));
     }
     // Topics was retired on 2026-12-07 (folded into session boards): nothing
     // polls it any more, and the snapshot an older build left is emptied once

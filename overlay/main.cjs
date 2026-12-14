@@ -1182,12 +1182,17 @@ async function checkNativeDrafts() {
 // The one question that switches device execution on, asked by the first
 // Execute or by Allow on an @agent reply waiting for this computer.
 async function askDeviceExecutionConsent(conductorOffered = false) {
-  const answer = await dialog.showMessageBox(win, {
-    type: "question", title: "Enable device execution?", message: "Let Relay start work on this device?",
-    detail: `Work starts only when you ask: Execute on a Task here, or a message to your agent from another of your devices. Relay opens the Task in your Codex or Claude Code app, which runs it with its own permissions and your subscription. Relay reads that session to show progress.${conductorOffered ? " In Conductor, Relay opens a new workspace with the Task named in its prompt; you click Create there, and the agent reports progress to Relay itself." : ""} Turn this off any time in Relay Settings; work already running carries on. Developer preview.`,
-    buttons: ["Cancel", "Enable device execution"], defaultId: 0, cancelId: 0,
-  });
+  // The approved copy (Auto-execute canvas, frame C1, 2026-12-14). Conductor
+  // keeps its one sentence, for the accounts that are offered it.
+  const answer = await dialog.showMessageBox(win, deviceExecutionConsentOptions(conductorOffered));
   return answer.response === 1;
+}
+function deviceExecutionConsentOptions(conductorOffered = false) {
+  return {
+    type: "question", title: "Enable device execution?", message: "Let Relay start work on this computer?",
+    detail: `Tasks start here when you press Execute, when you send one from your phone, and when one matches an Auto-execute permission you set up.\n\nThey run in your Claude Code or Codex app, with its permissions and your subscription.${conductorOffered ? " In Conductor, Relay opens a new workspace with the Task named in its prompt; you click Create there." : ""} Turn this off any time in Settings.`,
+    buttons: ["Cancel", "Allow"], defaultId: 0, cancelId: 0,
+  };
 }
 
 async function executeTaskInNativeApp(event, id, choice) {
@@ -2092,6 +2097,13 @@ function readRelays() {
       taskStartedAt: p.taskStartedAt || null,
       taskRunOwner: p.taskRunOwner || null,
       taskReview: p.taskReview || null,
+      // Auto-execute (docs/AUTO_EXECUTE.md): the run on a received Task, the
+      // sender-side progress, and the notice a self-Relay carries.
+      autoExecute: p.autoExecute || null,
+      taskUpdates: Array.isArray(p.taskUpdates) ? p.taskUpdates : null,
+      taskWaiting: p.taskWaiting === true,
+      autoExecuteNotice: p.autoExecuteNotice || null,
+      senderUserId: p.senderUserId || "",
       taskCompletedAt: p.taskCompletedAt || null,
       // A person's own close: Reject before any Start, Cancel after one, and
       // who closed it (a name for a person, nothing for an agent's Done).
@@ -2311,6 +2323,9 @@ function sentFingerprintOf(items) {
       r.taskAssignment,
       r.taskRosterCounts,
       r.taskClaim,
+      // The sender reads the host agent’s progress (Auto-execute).
+      Array.isArray(r.taskUpdates) ? r.taskUpdates.length : 0,
+      r.taskWaiting === true,
     ]),
   );
 }
@@ -2981,6 +2996,8 @@ function buildPayload() {
     // any agent request waiting for the person's answer.
     settings: relaySettings.pillSnapshot(relaySettings.accountKeyFor(currentAccount), {}, settingsStoreCache),
     nativeExecutionEnabled: nativeTaskModules?.launch.executionEnabled(readConfigFile()) === true,
+    // Which of the account’s computers this is, for Auto-execute’s form (developer accounts only).
+    autoExecuteDeviceId: currentProductFeatures().taskExecution ? String(readConfigFile().deviceId || "") : "",
     nativeExecutions: nativeExecutionSummary(relaysNow),
     // The background service the transcript depends on: "ok", "repairing"
     // while this pill puts it back, or "stopped" once that repair failed.
@@ -3537,6 +3554,11 @@ async function pushInboxNow(force) {
       r.taskStartedAt,
       r.taskRunOwner,
       r.taskReview ? r.taskReview.checkedAt : "",
+      // A run moves (state, steps, answer) with nothing else on the row.
+      r.autoExecute ? [r.autoExecute.state, r.autoExecute.updatedAt, r.autoExecute.steps ? r.autoExecute.steps.length : 0] : "",
+      r.taskUpdates ? r.taskUpdates.length : 0,
+      r.taskWaiting === true,
+      r.autoExecuteNotice ? [r.autoExecuteNotice.resolution ? r.autoExecuteNotice.resolution.at : "", r.autoExecuteNotice.heldSince || ""] : "",
       r.taskCompletedAt,
       r.taskRejectedAt,
       r.taskCancelledAt,
@@ -3575,6 +3597,8 @@ async function pushInboxNow(force) {
       r.workStartedAt,
       r.workCompletedAt,
       r.agentHandoff,
+      Array.isArray(r.taskUpdates) ? r.taskUpdates.length : 0,
+      r.taskWaiting === true,
       reactionStateFingerprint(r.reactions),
     ]),
     contacts: payload.contacts.map((c) => [c.id, c.name, c.email, c.relayUserId, c.onRelay, c.source]),
@@ -9937,6 +9961,115 @@ ipcMain.handle("relay:executionEnable", async (event) => {
     launch.setExecutionPreferences(snapshot.config, { enabled: true, acceptedAt: new Date().toISOString(), version: 1 });
   }
   await pushInbox(true);
+  return { ok: true };
+});
+// --- Auto-execute (docs/AUTO_EXECUTE.md; the approved canvas, 2026-12-14) ---
+// The pill's screens are thin proxies over the account's Auto-execute API,
+// behind the taskExecution row like Execute. Only this window's main frame
+// may call them; writes repaint the inbox so the Task cards move at once.
+const AUTO_EXECUTE_READS = new Set(["autoExecuteOverview", "autoExecuteForm", "autoExecuteUsage", "autoExecuteUsageMine"]);
+const AUTO_EXECUTE_WRITES = new Set(["autoExecuteCreate", "autoExecuteUpdate", "autoExecuteDelete", "autoExecutePauseAll", "autoExecuteAnswer", "autoExecuteComputerOff"]);
+function fromRelayWindow(event) {
+  return Boolean(win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === event.sender.mainFrame);
+}
+async function autoExecuteCall(method, args = []) {
+  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Auto-execute is available only to Relay developer accounts.", code: "developer_account_required" };
+  try {
+    const client = await relayClient();
+    if (typeof client[method] !== "function") return { ok: false, error: "This Relay build can't reach Auto-execute yet." };
+    return { ok: true, result: await client[method](...args) };
+  } catch (error) {
+    const code = error && error.body && typeof error.body.error === "string" ? error.body.error : "";
+    return { ok: false, error: error && error.message ? error.message : String(error), code, status: Number(error && error.status) || 0 };
+  }
+}
+ipcMain.handle("relay:autoExecute", async (event, method, ...args) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  const name = String(method || "");
+  if (!AUTO_EXECUTE_READS.has(name) && !AUTO_EXECUTE_WRITES.has(name)) return { ok: false, error: "Unknown Auto-execute call." };
+  const result = await autoExecuteCall(name, args.slice(0, 2));
+  if (result.ok && AUTO_EXECUTE_WRITES.has(name)) void pushInbox(true).catch(() => {});
+  return result;
+});
+// The runs on this computer that a Turn off would leave going.
+async function autoExecuteRunsHere() {
+  const overview = await autoExecuteCall("autoExecuteOverview");
+  if (!overview.ok) return [];
+  const deviceId = String(readConfigFile().deviceId || "");
+  return (overview.result?.runs || []).filter((run) => run && ["running", "needs_you", "checking"].includes(run.state) && (!run.deviceId || run.deviceId === deviceId));
+}
+function runTasksOffOptions(runs) {
+  const running = runs.filter((run) => run.state === "running");
+  const first = running[0] || runs[0];
+  const sender = String(first?.senderName || "").trim().split(/\s+/)[0] || "Someone";
+  const more = runs.length > 1 ? ` ${runs.length - 1} more ${runs.length === 2 ? "run is" : "runs are"} going too.` : "";
+  return {
+    type: "question", title: "Turn off Run Tasks on this computer?", message: "Stop starting Tasks on this computer?",
+    detail: `Nothing new starts here, Auto-execute included. ${sender}’s “${first?.taskTitle || "Task"}” is ${first?.state === "running" ? "running" : "waiting for you"} and carries on unless you stop it.${more}`,
+    buttons: ["Cancel", runs.length > 1 ? "Turn off and stop them" : "Turn off and stop it", "Turn off"], defaultId: 0, cancelId: 0,
+  };
+}
+// Settings › This computer › Run Tasks on this computer: the same switch as
+// the first Execute's question (frame C1 on, C2 off while a run is going).
+ipcMain.handle("relay:runTasksSet", async (event, on) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Device execution is available only to Relay developer accounts." };
+  const snapshot = featureAccountSnapshot();
+  if (!accountFeatureKey(snapshot)) return { ok: false, error: "Reconnect your Relay account first." };
+  const { launch } = await nativeTaskModulesPromise;
+  if (on === true) {
+    if (!launch.executionEnabled(snapshot.config)) {
+      if (!await askDeviceExecutionConsent(conductorUsable())) return { ok: false, cancelled: true };
+      if (accountFeatureKey(snapshot) !== accountFeatureKey(featureAccountSnapshot())) return { ok: false, error: "The Relay account changed. Nothing was enabled." };
+      launch.setExecutionPreferences(snapshot.config, { enabled: true, acceptedAt: new Date().toISOString(), version: 1 });
+    }
+    await pushInbox(true);
+    return { ok: true, enabled: true };
+  }
+  let stopped = 0;
+  if (launch.executionEnabled(snapshot.config)) {
+    const runs = await autoExecuteRunsHere();
+    if (runs.length) {
+      const answer = await dialog.showMessageBox(win, runTasksOffOptions(runs));
+      if (answer.response === 0) return { ok: false, cancelled: true };
+      if (answer.response === 1) {
+        for (const run of runs) {
+          const result = await autoExecuteCall("autoExecuteAnswer", [run.id, { kind: "stop", from: "computer" }]);
+          if (result.ok) stopped += 1;
+        }
+      }
+    }
+    if (accountFeatureKey(snapshot) !== accountFeatureKey(featureAccountSnapshot())) return { ok: false, error: "The Relay account changed. Nothing was turned off." };
+    launch.setExecutionPreferences(snapshot.config, { enabled: false, disabledAt: new Date().toISOString() });
+  }
+  await pushInbox(true);
+  return { ok: true, enabled: false, stopped };
+});
+// Open session: the run's own conversation in its app.
+ipcMain.handle("relay:autoExecuteOpenSession", async (event, run) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Auto-execute is available only to Relay developer accounts." };
+  const id = String(run?.nativeSessionId || "").trim();
+  if (!/^[A-Za-z0-9._:-]{1,240}$/.test(id)) return { ok: false, error: "This run has no session to open yet." };
+  const url = run?.provider === "codex" ? `codex://threads/${encodeURIComponent(id)}` : `claude://resume?session=${encodeURIComponent(id)}`;
+  try { await openExternalOrTestSeam(url); return { ok: true }; } catch (error) { return { ok: false, error: (error && error.message) || String(error) }; }
+});
+// + Another folder… in the form: a folder on this computer, picked by the person.
+ipcMain.handle("relay:autoExecutePickFolder", async (event) => {
+  if (!fromRelayWindow(event)) return { ok: false };
+  if (!currentProductFeatures().taskExecution) return { ok: false };
+  const picked = await dialog.showOpenDialog(win, { title: "Choose a folder for Auto-execute", properties: ["openDirectory"] });
+  if (picked.canceled || !picked.filePaths || !picked.filePaths[0]) return { ok: false, cancelled: true };
+  return { ok: true, path: picked.filePaths[0] };
+});
+// Details on the website: the board's usage on the Agents page.
+ipcMain.handle("relay:autoExecuteOpenWeb", async (event, target) => {
+  if (!fromRelayWindow(event)) return { ok: false };
+  const params = new URLSearchParams();
+  if (target && typeof target.boardId === "string" && target.boardId) params.set("board", target.boardId.slice(0, 200));
+  params.set("view", "usage");
+  if (target && typeof target.period === "string" && /^(7d|30d|month)$/.test(target.period)) params.set("period", target.period);
+  await openExternalOrTestSeam(`${webBase()}/app/agents?${params}`).catch(() => {});
   return { ok: true };
 });
 ipcMain.handle("relay:taskReject", (_e, id, note) => closeTaskByHand(id, "rejected", note));

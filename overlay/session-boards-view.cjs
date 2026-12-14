@@ -1961,14 +1961,30 @@
     const board = boardId ? boards.find((item) => item.boardId === boardId) : null;
     const parent = boardId ? parentBoard(boards, boardId) : null;
     const asks = compactAsks(overview, boardId, now);
-    const { groups, count } = compactWorking(overview, boardId);
+    const { groups, count: sessionCount } = compactWorking(overview, boardId);
+    // Auto-execute (docs/AUTO_EXECUTE.md, frames 1d, 3a, 5d): its runs join
+    // Needs you and Working now, and its section follows them. The pill builds
+    // them (auto-execute-view.cjs); only the developer pill passes any.
+    const ae = ctx?.autoExecute || null;
+    const aeAsks = list(ae?.asks);
+    const aeWorking = list(ae?.working);
+    const count = sessionCount + aeWorking.length;
     const finished = list(overview?.now?.done).filter((session) => now - timeOf(session.endedAt || session.lastActivityAt) <= FINISHED_WINDOW_MS);
+    // A board with nothing going and Auto-execute off shows its panel in place of an empty Working now (frame 1d).
+    const quietBoard = Boolean(board && ae?.boardHtml && ae.boardQuiet && !count && !asks.length && !aeAsks.length);
     const label = `<span class="agc-filter-name">${board ? `${parent ? `<span class="agc-filter-parent">${esc(parent.name)} › </span>` : ""}${esc(board.name)}` : "All boards"}</span>`;
-    let body = `<div class="agc-filter"><button type="button" class="agc-filter-btn${board ? " on" : ""}" data-sx-cpick aria-haspopup="menu" aria-expanded="${compact.picker ? "true" : "false"}">${label}${C_CHEVRON}</button><span class="agc-grow"></span><span class="agc-filter-count">${count} working</span></div>`;
-    if (asks.length) body += `${cHead(`Needs you · ${asks.length}`, "amber")}<div class="agc-asks">${asks.map(compactAskHtml).join("")}</div>`;
-    body += cHead(`Working now · ${count}`, asks.length ? "gap" : "");
-    if (!count) body += `<p class="agc-quiet">No session is working right now.</p>`;
-    for (const group of groups) body += `${group.label ? `<p class="agc-group">${esc(group.label)}</p>` : ""}${group.sessions.map((session) => compactWorkingRowHtml(session, now)).join("")}`;
+    let body = `<div class="agc-filter"><button type="button" class="agc-filter-btn${board ? " on" : ""}" data-sx-cpick aria-haspopup="menu" aria-expanded="${compact.picker ? "true" : "false"}">${label}${C_CHEVRON}</button><span class="agc-grow"></span><span class="agc-filter-count">${quietBoard ? "nothing working" : `${count} working`}</span></div>`;
+    const askCount = asks.length + aeAsks.length;
+    if (askCount) body += `${cHead(`Needs you · ${askCount}`, "amber")}<div class="agc-asks">${aeAsks.map((item) => item.html).join("")}${asks.map(compactAskHtml).join("")}</div>`;
+    if (quietBoard) body += ae.boardHtml;
+    else {
+      body += cHead(`Working now · ${count}`, askCount ? "gap" : "");
+      if (!count) body += `<p class="agc-quiet">No session is working right now.</p>`;
+      for (const group of groups) body += `${group.label ? `<p class="agc-group">${esc(group.label)}</p>` : ""}${group.sessions.map((session) => compactWorkingRowHtml(session, now)).join("")}`;
+      body += aeWorking.map((item) => item.html).join("");
+      if (board && ae?.boardHtml) body += ae.boardHtml;
+      if (!board && ae?.sectionHtml) body += ae.sectionHtml;
+    }
     if (board) {
       const posts = compact.posts && compact.postsFor === boardId ? feedPosts(compact.posts, "results").slice(0, 3) : [];
       if (posts.length) {
@@ -2104,6 +2120,7 @@
     if (screen.startsWith("session:")) return { body: compactSessionHtml(overview, ctx, screen.slice(8)), foot: "", menu: "" };
     if (screen.startsWith("change:")) { const [, boardId, changeId] = screen.split(":"); return { body: compactChangeHtml(overview, ctx, boardId, changeId), foot: "", menu: "" }; }
     if (screen.startsWith("invite:")) return { body: compactInviteHtml(overview, ctx, screen.slice(7)), foot: "", menu: "" };
+    if (screen.startsWith("ae:") && ctx?.autoExecute?.screenHtml) return { body: ctx.autoExecute.screenHtml, foot: "", menu: "" };
     return compactHomeHtml(overview, ctx);
   }
 

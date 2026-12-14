@@ -52,10 +52,7 @@ next to this file. When a job below comes up, read the matching file in full:
 <!-- BEGIN GENERATED RELAY WRITING -->
 <!-- END GENERATED RELAY WRITING -->
 
-[[dev]]<!-- BEGIN GENERATED RELAY TOPICS -->
-<!-- END GENERATED RELAY TOPICS -->
-
-[[/dev]]<!-- BEGIN GENERATED RELAY READING -->
+<!-- BEGIN GENERATED RELAY READING -->
 <!-- END GENERATED RELAY READING -->
 
 ## Everyday Relay work

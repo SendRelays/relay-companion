@@ -17,7 +17,8 @@ function client({ states = [{ state: "working" }] } = {}) {
   return {
     sent, stopped, started,
     taskRunState: async () => states[Math.min(read++, states.length - 1)],
-    sendRelay: async (payload) => { sent.push(payload); return {}; },
+    // As the server: a send without an idempotency key is refused.
+    sendRelay: async (payload) => { if (String(payload.idempotencyKey || "").length < 8) throw new Error("invalid_request"); sent.push(payload); return {}; },
     taskStopped: async (id, payload) => { stopped.push({ id, payload }); return {}; },
     taskStarted: async (id, payload) => { started.push({ id, payload }); return {}; },
   };
@@ -73,6 +74,16 @@ test("a failure only the person can fix is not retried", async () => {
   const outcome = await followBackgroundRun({ client: c, config, run, done: Promise.reject(new Error("This run needs permission. Open Relay on this computer to review the request, then continue the session.")), start: async () => assert.fail("no retry"), sleep: noWait });
   assert.equal(outcome, "failed");
   assert.match(c.sent[0].forHuman, /needs permission/);
+});
+
+test("a sign-in that ran out is not retried, and the owner is told how to sign back in", async () => {
+  const c = client();
+  const run = writeBackgroundRun({ ...base });
+  const outcome = await followBackgroundRun({ client: c, config, run, done: Promise.reject(new Error("Internal error: Failed to authenticate: OAuth session expired and could not be refreshed")), start: async () => assert.fail("no retry"), sleep: noWait });
+  assert.equal(outcome, "failed");
+  assert.equal(c.sent.length, 1, "the message to the owner is sent (it carries an idempotency key)");
+  assert.match(c.sent[0].idempotencyKey, /^task-run:native_1:failed:1$/);
+  assert.match(c.sent[0].forHuman, /Claude Code is signed out on Shane's laptop: sign in there .*type \/login\), then run the Task again from your phone\.$/);
 });
 
 test("after a restart, runs still going carry on, finished ones are forgotten, and it happens once per process", async () => {

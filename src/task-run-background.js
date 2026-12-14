@@ -85,6 +85,11 @@ export function needsThePerson(error) {
   return /needs permission|was turned off|not trusted|has not trusted|another conversation|started somewhere else|authenticat|sign in again|log in again|login/i.test(String(error?.message || error || ""));
 }
 
+/** The agent could not sign in: the app's command-line login ran out or was signed out. */
+export function signedOutError(error) {
+  return /authenticat|sign in again|log in again|not logged in|oauth/i.test(String(error?.message || error || ""));
+}
+
 /** What the server says about the Task: "open", "working", "stopped", "done" or "closed"; null when it cannot say. */
 export async function taskRunState(client, taskId) {
   try { return await client.taskRunState(taskId); } catch { return null; }
@@ -93,6 +98,10 @@ const finished = (state) => state?.state === "done" || state?.state === "closed"
 
 /** A Relay to the person themselves: only they see it. Never throws. */
 export async function tellThePerson(client, { key, title, forHuman, forAgent }, log = () => {}) {
+  // Every send needs an idempotency key: without one the server refuses it
+  // (invalid_request) and the person never hears how the run ended. The same
+  // key on a retry or a restart sends the message once.
+  const id = `task-run:${key}`.slice(0, 200);
   try {
     await client.sendRelay({
       recipient: { self: true },
@@ -100,7 +109,8 @@ export async function tellThePerson(client, { key, title, forHuman, forAgent }, 
       title,
       forHuman,
       forAgent,
-      source: { host: "relay-companion", clientMessageId: `task-run:${key}`.slice(0, 240) },
+      idempotencyKey: id,
+      source: { host: "relay-companion", clientMessageId: id },
     });
   } catch (error) {
     log(`background Task run: could not tell the person (${error?.message || error})`);
@@ -154,10 +164,14 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
     }
     const saved = writeBackgroundRun({ ...run, state: "failed", error: reason });
     await markStopped(client, saved, log);
+    const app = appLabel(run.provider);
+    const signIn = signedOutError(error)
+      ? ` ${app} is signed out on ${computerName(config)}: sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${run.provider === "codex" ? "run codex login in a terminal" : "run claude in a terminal and type /login"}), then run the Task again from your phone.`
+      : ` What it had done so far is in ${where}. Run the Task again from your phone to have it carry on.`;
     await tellThePerson(client, {
       key: `${run.nativeId}:failed:${run.attempts}`,
       title: "Task could not finish running",
-      forHuman: `"${title}" stopped running before it was done: ${reason.replace(/\.?$/, ".")} What it had done so far is in ${where}. Run the Task again from your phone to have it carry on.`,
+      forHuman: `"${title}" stopped running before it was done: ${reason.replace(/\.?$/, ".")}${signIn}`,
       forAgent: `Background Task run failed.\n\nTask: ${run.taskId} ("${title}")\nApp: ${run.provider}\nConversation: ${run.nativeId}\nFolder: ${folderName(run.cwd)}\nRuns: ${run.attempts} of at most ${MAX_ATTEMPTS}\nError: ${reason}`,
     }, log);
     return "failed";

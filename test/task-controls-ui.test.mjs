@@ -34,6 +34,8 @@ test("a Task has no Start dock: its verbs are a Relay's Open rows and the reply 
   // Open in bar steps aside so the apps and the copied prompt appear once.
   assert.match(reader, /const readerRun = request && !\(!r\.outbound && taskIsOver\(r\)\) \? taskReaderRunHtml\(r\) : "";/);
   assert.match(reader, /const readerRunsHere = readerRun\.includes\("tk-reader-run"\);/);
-  assert.match(inbox, /function taskReaderRunHtml\(row\) \{[\s\S]*?taskRunBlockHtml\(row\)[\s\S]*?return `\$\{run\}\$\{nativeExecuteHtml\(row\)\}`;/, "Execute stays only where no plan can be read");
+  assert.match(inbox, /function taskReaderRunHtml\(row\) \{[\s\S]*?taskRunBlockHtml\(row\)[\s\S]*?return `.*?\$\{run\}\$\{nativeExecuteHtml\(row\)\}`;/, "Execute stays only where no plan can be read");
+  // Your own instructions sit above the Run block or Execute, wherever it renders.
+  assert.match(inbox, /function taskReaderRunHtml\(row\) \{[\s\S]*?const prep = taskPrepHtml\(row\);[\s\S]*?\$\{prep\}\$\{run\}/);
   assert.match(reader, /<div id="qrInput"[^>]+contenteditable="true"[^>]+data-placeholder="\$\{replyThread \? "Reply in thread…" : "Reply…"\}">/);
 });

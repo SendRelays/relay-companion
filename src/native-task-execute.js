@@ -121,6 +121,14 @@ export function remoteExecutionPrompt(packet, id, session, instructions = "") {
   return `The Relay user started Task ${id} from their phone, to run on this computer in the background. Nobody is at this computer to approve actions or answer questions until they are back, so carry out the Task on your own: make reasonable choices and say what you chose, and if you are blocked, stop and say exactly what you need. ${TASK_RULES}${workspaceLine(packet, session)}${ownerInstructionsBlock(instructions)}\n\n${taskDetails(packet)}`;
 }
 
+// A Task that started by itself under the person's Auto-execute permission
+// (auto-execute.js): nobody watched it start, and the person who sent it can
+// see progress the agent posts with relay_task_progress.
+export function autoExecutePrompt(packet, id, session, instructions = "", { senderName = "" } = {}) {
+  const sender = senderName || "the sender";
+  return `Task ${id} started on this computer by itself, under an Auto-execute permission the Relay user set up for Tasks from ${sender}. Nobody is at this computer, so carry out the Task on your own: make reasonable choices and say what you chose. If you are blocked or need the user's decision, stop and say exactly what you need: Relay shows the user your question, and they answer it here. At real steps (a fix found, tests passing, something ${sender} should know), tell ${sender} how it is going in one plain sentence with relay_task_progress for this exact Task; not for every command. ${TASK_RULES}${workspaceLine(packet, session)}${ownerInstructionsBlock(instructions)}\n\n${taskDetails(packet)}`;
+}
+
 // Stop waiting for Codex: the Task stays unsent and Execute sends it to the
 // same conversation later. Synchronous, so it cannot interleave with the
 // watch's last check before it reserves the Task.

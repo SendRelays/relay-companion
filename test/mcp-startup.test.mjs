@@ -31,7 +31,7 @@ for (const gated of ["relay_topics_list", "relay_topic_fetch", "relay_topic_cont
 for (const staffOnly of ORG_ADMIN_TOOL_NAMES) PRODUCTION_ORDINARY_RELAY_TOOL_NAMES.delete(staffOnly);
 // Tasks are on for every account on every deployment (2026-09-17): the Task
 // tools and the inbox housekeeping that rides the same row ship to production.
-for (const task of ["relay_task_start", "relay_task_complete", "relay_task_unclaim", "relay_inbox_delete", "relay_recently_deleted_list", "relay_recently_deleted_restore", "relay_file_download"]) {
+for (const task of ["relay_task_start", "relay_task_complete", "relay_task_unclaim", "relay_task_manage", "relay_inbox_delete", "relay_recently_deleted_list", "relay_recently_deleted_restore", "relay_file_download"]) {
   PRODUCTION_ORDINARY_RELAY_TOOL_NAMES.add(task);
 }
 // Production has Tasks but not Topics, so its startup block teaches the Task

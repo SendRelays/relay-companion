@@ -39,14 +39,18 @@ export function taskRunAcpMode(provider) {
  * Codex's app.
  */
 export async function startHeadlessTaskRun({ client, taskId, operationId, provider, cwd, packet, prompt, allowed, log = () => {},
-  reserve = true, sessionId, start = startAcpRun }) {
+  reserve = true, sessionId, start = startAcpRun,
+  // Auto-execute: the permission's own mode, and its own handlers for prompts and updates.
+  mode, onPermission, onUpdate, requireUnstarted = true }) {
   const title = String(packet?.title || "Relay Task").slice(0, 200);
   const worker = await start({
     // With a sessionId the run continues that conversation (taken over from
     // the app) instead of starting a new one.
     provider, cwd, title, prompt, ...(sessionId ? { sessionId } : {}),
     logPath: path.join(configDir(), "acp-operations", `${createHash("sha256").update(String(operationId)).digest("hex")}.jsonl`),
-    mode: taskRunAcpMode(provider),
+    mode: mode || taskRunAcpMode(provider),
+    ...(onPermission ? { onPermission } : {}),
+    ...(onUpdate ? { onUpdate } : {}),
     mcpServers: acpMcpServers({ relay: relayMcpLaunchSpec() }),
     onSession: async (nativeId) => {
       if (!allowed()) throw new Error("Device execution was turned off on this computer. Nothing was sent.");
@@ -55,7 +59,7 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
       if (!reserve) return;
       let reserved;
       try {
-        reserved = await client.taskExecute(taskId, { sourceProvider: provider, sourceNativeId: nativeId, idempotencyKey: `remote-background:${nativeId}`, requireUnstarted: true });
+        reserved = await client.taskExecute(taskId, { sourceProvider: provider, sourceNativeId: nativeId, idempotencyKey: `remote-background:${nativeId}`, requireUnstarted });
       } catch (error) {
         if (error?.status === 409) throw new Error("This Task was started somewhere else, so it was not run again.");
         throw error;
@@ -68,5 +72,5 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
   const nativeId = worker.sessionId;
   worker.done.catch((error) => log(`background Task run ${taskId} ended: ${error?.message || error}`));
   // done settles when the run ends: the caller follows it (task-run-background.js).
-  return { nativeId, done: worker.done };
+  return { nativeId, done: worker.done, worker };
 }

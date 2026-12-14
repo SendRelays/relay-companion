@@ -607,6 +607,37 @@ export async function connectProvider(provider, {
   return { ok: true, provider: id, started: true, busy: true, interaction: paths ? "terminal" : "inline" };
 }
 
+/**
+ * True only when the provider's own status command says it is signed out on
+ * this computer. Anything less certain (no binary, a timeout, output that
+ * cannot be read) is false, so a run is never refused on a guess. Claude
+ * desktop conversations sign in through the app, so the app working says
+ * nothing about the command-line sign-in a background run uses.
+ */
+export async function providerSignedOut(provider, { command = "", execFile = execFileDefault, timeoutMs = 8_000 } = {}) {
+  const id = String(provider || "");
+  const spec = PROVIDERS[id];
+  if (!spec) return false;
+  let runtime = "";
+  try { runtime = resolveProviderCommand(id, { command }); } catch { return false; }
+  if (!runtime) return false;
+  let stdout = "", stderr = "";
+  try {
+    const result = await execFile(runtime, spec.statusArgs, { timeout: timeoutMs, maxBuffer: 256 * 1024 });
+    stdout = String(result?.stdout || ""); stderr = String(result?.stderr || "");
+  } catch (error) {
+    if (error?.killed || error?.code === "ENOENT") return false;
+    stdout = String(error?.stdout || ""); stderr = String(error?.stderr || "");
+  }
+  if (id === "claude") {
+    const text = stdout.trim();
+    const start = text.indexOf("{"), end = text.lastIndexOf("}");
+    if (start < 0 || end <= start) return false;
+    try { return JSON.parse(text.slice(start, end + 1))?.loggedIn === false; } catch { return false; }
+  }
+  return /\bnot logged in\b/i.test(`${stdout}\n${stderr}`);
+}
+
 export async function assertProviderReady(provider, options = {}) {
   const status = await providerAuthStatus(provider, options);
   if (!status.installed) {

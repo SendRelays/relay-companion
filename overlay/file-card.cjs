@@ -140,12 +140,12 @@
           status: {
             title: surface === "computer" ? "Downloaded" : "Downloaded to your phone",
             detail: surface === "app"
-              ? installs ? "It’s saved in Relay. Open it to install the app." : "It’s saved in Relay."
+              ? installs ? "It’s in Downloads. Tap it there to install the app." : "It’s saved in Relay."
               : surface === "phone"
               ? installs ? "It’s in Downloads. Open it to install the app." : "It’s in Downloads."
               : installs ? "It’s in your Downloads folder. Open it to install the app." : "It’s in your Downloads folder.",
           },
-          button: { label: "Open the file", action: "open-file", primary: true },
+          button: { label: surface === "app" && installs ? "Open Downloads" : "Open the file", action: "open-file", primary: true },
           hint: surface === "phone" ? "Not opening? Pull down your notifications, or open Files › Downloads." : null,
         };
       }

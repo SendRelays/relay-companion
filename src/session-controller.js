@@ -1250,7 +1250,9 @@ export async function runSessionDirectoryOnce({
   void resumeTaskRuns({ client, log, executionAllowed }).catch((error) => log(`resuming background Task runs failed: ${error?.message || error}`));
   const inbox = await client.sessionControllerInbox();
   const operations = (inbox.operations || []).filter((operation) => !tasksOnly || operation.input?.taskRelayId || operation.input?.taskCheckIn);
-  const urgent = operations.filter((operation) => operation.input?.agentRunRelayId);
+  // A Task run from the phone is foreground work too: the person is watching
+  // the phone wait for this computer, so it is claimed before the scan.
+  const urgent = operations.filter((operation) => operation.input?.agentRunRelayId || operation.input?.taskRelayId);
   const ordinary = operations.filter((operation) => !urgent.includes(operation));
   const claim = async (operation) => {
     // Opening a Relay for reading is unchanged. Device-triggered inference,

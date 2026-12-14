@@ -52,6 +52,19 @@ contextBridge.exposeInMainWorld("relay", {
   // A Task waiting for Codex to finish opening: stop waiting, leave it unsent.
   taskExecuteStopWaiting: (id) => ipcRenderer.invoke("relay:taskExecuteStopWaiting", String(id || "")),
   executionEnable: () => ipcRenderer.invoke("relay:executionEnable"),
+  // Auto-execute (docs/AUTO_EXECUTE.md): the account's permissions, runs and
+  // usage; Run Tasks on this computer; a run's own session; usage on the web.
+  autoExecute: (method, ...args) => ipcRenderer.invoke("relay:autoExecute", String(method || ""), ...args.slice(0, 2)),
+  runTasksSet: (on) => ipcRenderer.invoke("relay:runTasksSet", on === true),
+  autoExecuteOpenSession: (run) => ipcRenderer.invoke("relay:autoExecuteOpenSession", {
+    provider: run && run.provider === "codex" ? "codex" : "claude",
+    nativeSessionId: String((run && run.nativeSessionId) || "").slice(0, 240),
+  }),
+  autoExecutePickFolder: () => ipcRenderer.invoke("relay:autoExecutePickFolder"),
+  autoExecuteOpenWeb: (target) => ipcRenderer.invoke("relay:autoExecuteOpenWeb", {
+    boardId: String((target && target.boardId) || "").slice(0, 200),
+    period: String((target && target.period) || "").slice(0, 10),
+  }),
   taskUnclaim: (id, expectedVersion) => ipcRenderer.invoke("relay:taskUnclaim", String(id || ""), expectedVersion),
   taskStop: (id) => ipcRenderer.invoke("relay:taskStop", String(id || "")),
   // A person's close, from the card or the expanded Task; the note is optional.

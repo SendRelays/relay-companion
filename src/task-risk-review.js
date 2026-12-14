@@ -91,7 +91,7 @@ export function normaliseReview(value) {
   return { level, summary, risks };
 }
 
-function safeJson(text) {
+export function safeJson(text) {
   const raw = String(text || "").trim();
   try { return JSON.parse(raw); } catch {}
   const start = raw.indexOf("{");
@@ -127,7 +127,7 @@ function cleanEnv() {
   return env;
 }
 
-function runProcess(command, args, { input, cwd, timeoutMs = REVIEW_TIMEOUT_MS, spawnImpl = spawn }) {
+export function runProcess(command, args, { input, cwd, timeoutMs = REVIEW_TIMEOUT_MS, spawnImpl = spawn }) {
   return new Promise((resolve, reject) => {
     let child;
     try { child = spawnImpl(command, args, { cwd, env: cleanEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true }); } catch (error) { reject(error); return; }
@@ -143,7 +143,7 @@ function runProcess(command, args, { input, cwd, timeoutMs = REVIEW_TIMEOUT_MS, 
   });
 }
 
-function scratchDir() {
+export function scratchDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-task-check-"));
   return { dir, done: () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} } };
 }

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { createAgentToolSurface } from '../src/agent-tool-surface.js';
 import { TOOLS, toolsForAccount } from '../src/mcp.js';
 
-const features = { orgAdmin: true, requests: true, topics: true, sessionBoards: true, messageMutations: true };
+const features = { orgAdmin: true, requests: true, topics: true, sessionBoards: true, messageMutations: true, taskExecution: true };
 const caller = { host: 'codex', nativeId: 'thread_test', cwd: os.tmpdir() };
 const key = 'stable-test-key';
 const message = { title: 'A useful test message', forHuman: 'Here is the update.', forAgent: 'The complete context.', idempotencyKey: key };
@@ -17,7 +17,14 @@ const cases = {
   relay_agent_progress: [{ runRelayId: 'run_test', summary: 'Working' }, 'agentRunProgress'],
   relay_task_start: [{ taskRelayId: 'relay_test', idempotencyKey: key }, 'taskStarted'],
   relay_task_complete: [{ taskRelayId: 'relay_test', ...message }, 'taskCompleted'],
+  relay_task_progress: [{ taskRelayId: 'relay_test', text: 'Found the fix', idempotencyKey: key }, 'taskProgress'],
   relay_task_unclaim: [{ taskRelayId: 'relay_test', idempotencyKey: key }, 'taskUnclaimed'],
+  // Invisible Relay: one planner, one agent-named request (manage-tool-contract.cjs).
+  relay_auto_execute: [{ action: 'overview' }, 'agentManageRequest'],
+  relay_board_manage: [{ action: 'rename', boardId: 'sb_test', name: 'Plantpal' }, 'agentManageRequest'],
+  relay_task_manage: [{ action: 'reject', taskRelayId: 'relay_test', note: 'Not this week', idempotencyKey: key }, 'agentManageRequest'],
+  relay_people_manage: [{ action: 'list_contacts' }, 'agentManageRequest'],
+  relay_messages_manage: [{ action: 'react', relayId: 'relay_test', emoji: '👍' }, 'agentManageRequest'],
   relay_agent_complete: [{ runRelayId: 'run_test', ...message }, 'agentRunComplete'],
   relay_board_post: [{ overviewLine: 'Testing the board', title: 'Board test', forAgent: 'Complete context.', nature: 'plan', idempotencyKey: key }, 'boardPost'],
   relay_board: [{ action: 'read' }, 'boardCheckin'],

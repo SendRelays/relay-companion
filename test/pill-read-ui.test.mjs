@@ -170,9 +170,10 @@ test("reader attachments join Details and stay reachable on either document", ()
   const shelf = html.slice(html.indexOf("function relaySharedShelf"), html.indexOf("function safeAttachmentImageUrl"));
   assert.match(shelf, /aria-haspopup="dialog"/);
   assert.match(shelf, /window\.relay\.openAttachment/);
-  assert.match(html, /const sharedShelf = relaySharedShelf\(r\)/);
+  // Pictures keep the shelf; every other file is a card above the letter.
+  assert.match(html, /const sharedShelf = relaySharedShelf\(\{ \.\.\.r, attachments: readerPictures \}\)/);
   assert.match(html, /sharedShelf && \(onAgent \|\| !details\)/);
-  assert.match(html, /wireReaderAttachments\(readerBodyEl, r\)/);
+  assert.match(html, /wireReaderAttachments\(readerBodyEl, \{ \.\.\.r, attachments: readerPictureAttachments\(r\) \}\)/);
 });
 
 test("canonical chat files stay chat cargo while agent documents open the deployed Relay reader", () => {
@@ -182,7 +183,7 @@ test("canonical chat files stay chat cargo while agent documents open the deploy
   assert.match(html, /storeCanonicalChatDetail\(chat\);[\s\S]*openFull\(\);[\s\S]*openReader\(messageId, "threads"\)/,
     "View Relay deliberately unfolds the native Pill before opening the requested reader");
   assert.match(html, /const attachments = Array\.isArray\(item\.attachments\) \? item\.attachments : \[\]/);
-  assert.match(html, /const sharedShelf = relaySharedShelf\(r\)/);
+  assert.match(html, /const sharedShelf = relaySharedShelf\(\{ \.\.\.r, attachments: readerPictures \}\)/);
 });
 
 test("an open server-backed chat refreshes on a live-chat cadence without repainting unchanged generations", () => {

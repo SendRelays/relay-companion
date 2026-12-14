@@ -268,6 +268,10 @@ const NOT_FAILURE_RECORDS = [
   // Relay's last working addresses, a cache for when DNS fails (relay-host-lookup.cjs);
   // the failure itself is reported as connection.dns.
   "addresses.json",
+  // The Task risk check's scratch files for Codex (task-risk-review.js): the
+  // answer schema and Codex's answer, in a temporary folder removed after
+  // each check. A failed check falls back to the next reader, not a record.
+  "schema.json", "answer.json",
 ];
 
 function sourceFiles(directory) {

@@ -1922,6 +1922,41 @@
   .rd-headline.long { max-width:22em; margin-left:auto; margin-right:auto; font-size:21px; line-height:1.32; }
   .rd-headline.very-long { font-size:18px; line-height:1.38; }
   .rd-rule { width:44px; height:1px; background:var(--edge); margin:18px auto 8px; }
+  /* A file the letter carries is a card before the letter (Shane's approved
+     canvas, 2026-12-14): what it is, its size, one button, and while it
+     downloads the bar, how much, how fast, and what a dropped connection does. */
+  .rd-files { max-width:34em; margin:18px auto 20px; display:flex; flex-direction:column; gap:14px; }
+  .fc-wrap { display:flex; flex-direction:column; gap:14px; }
+  .fc-card { --tone:var(--accent); background:color-mix(in srgb, var(--ink) 4%, var(--bg)); border:1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:14px; color:var(--ink); font-family:var(--sans); text-align:left; }
+  .fc-card[data-tone="warn"] { --tone:var(--warn); }
+  .fc-card[data-tone="danger"] { --tone:var(--danger); }
+  .fc-card[data-tone="ok"] { --tone:var(--ok); }
+  .fc-head { display:flex; align-items:center; gap:12px; min-width:0; }
+  .fc-icon { flex:none; width:44px; height:44px; border-radius:10px; color:var(--accent); background:color-mix(in srgb, var(--accent) 16%, transparent); display:flex; align-items:center; justify-content:center; }
+  .fc-id { min-width:0; display:flex; flex-direction:column; gap:3px; }
+  .fc-name { font-size:15px; font-weight:600; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:plaintext; }
+  .fc-sub { font-family:var(--mono); font-size:11px; color:var(--muted); }
+  .fc-progress { display:flex; flex-direction:column; gap:10px; }
+  .fc-progress[data-tight="1"] { gap:8px; }
+  .fc-bar { height:8px; border-radius:999px; background:color-mix(in srgb, var(--ink) 10%, transparent); overflow:hidden; }
+  .fc-bar-fill { height:100%; border-radius:999px; background:var(--tone); transition:width 200ms linear; }
+  .fc-meta { display:flex; justify-content:space-between; gap:8px; font-family:var(--mono); font-size:11.5px; }
+  .fc-meta-left { color:var(--ink); }
+  .fc-meta-right { color:var(--muted); text-align:right; }
+  .fc-status { display:flex; gap:10px; align-items:flex-start; }
+  .fc-status-icon { flex:none; margin-top:1px; color:var(--tone); }
+  .fc-status-text { display:flex; flex-direction:column; gap:3px; }
+  .fc-status-title { font-size:14px; font-weight:600; color:var(--tone); }
+  .fc-status-detail { font-size:13px; line-height:1.45; color:var(--muted); }
+  .fc-button { appearance:none; height:44px; border-radius:10px; cursor:pointer; border:1px solid color-mix(in srgb, var(--ink) 22%, transparent); background:transparent; color:var(--ink);
+    font-family:var(--sans); font-size:14px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:8px; }
+  .fc-button[data-primary="1"] { height:48px; border:0; background:var(--accent); color:var(--on-accent); font-size:15px; font-weight:700; }
+  .fc-button:hover { background:var(--wash-2); }
+  .fc-button[data-primary="1"]:hover { background:color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+  .fc-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .fc-hint { font-size:13px; line-height:1.45; color:var(--muted); text-align:center; }
+  .fc-error { font-size:12.5px; color:var(--danger); text-align:center; }
   /* Letters keep their editorial measure. The live runner does not: Codex's
      installed Electron surface uses --thread-content-max-width:48rem with
      20px panel gutters, so the conversation uses the available screen instead
@@ -4379,6 +4414,30 @@
   .tk-run-mark.sm .th-host-logo { width:16px; height:16px; border-radius:4px; }
   .tk-run-caption { margin-top:6px; font-size:11px; line-height:1.35; color:var(--muted-2); }
   .tk-run-pop { margin:8px 0 0; }
+  /* Before Execute (Shane, 2026-12-14): what this computer's own agent found
+     when it read the Task, and the person's own instructions for the agent.
+     Both are the recipient's alone; the sender never sees either. */
+  .tk-prep { display:grid; gap:8px; margin:0 0 9px; min-width:0; }
+  .tk-reader-prep .tk-prep { margin:0; }
+  .tk-risk { --risk:var(--ok); border:1px solid color-mix(in srgb, var(--risk) 34%, var(--hair)); border-left:3px solid var(--risk); border-radius:var(--r-2, 8px); background:color-mix(in srgb, var(--risk) 6%, var(--bg)); padding:7px 9px 8px; font:400 11.5px/1.4 var(--sans); color:var(--ink-soft, var(--ink)); min-width:0; }
+  .tk-risk.medium { --risk:var(--warn); }
+  .tk-risk.high { --risk:var(--danger); }
+  .tk-risk.pending { --risk:var(--muted-2); color:var(--muted); }
+  .tk-risk-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; }
+  .tk-risk-level { font-weight:700; color:var(--risk); }
+  .tk-risk.pending .tk-risk-level { color:var(--muted); font-weight:600; }
+  .tk-risk-by { font-size:10.5px; color:var(--muted-2); }
+  .tk-risk-sum { margin-top:3px; color:var(--ink); }
+  .tk-risk-list { margin:5px 0 0; padding-left:16px; }
+  .tk-risk-list li { margin:2px 0; }
+  .tk-risk-list strong { color:var(--ink); font-weight:650; }
+  .tk-risk details summary { cursor:pointer; margin-top:4px; color:var(--muted); font-size:11px; }
+  .tk-own { display:grid; gap:4px; min-width:0; }
+  .tk-own-label { font:600 11px/1.2 var(--sans); color:var(--muted); }
+  .tk-own-label span { font-weight:400; color:var(--muted-2); }
+  .tk-own-text { width:100%; box-sizing:border-box; min-height:44px; max-height:160px; resize:vertical; padding:7px 9px; border:1px solid var(--edge); border-radius:var(--r-2, 8px); background:var(--bg); color:var(--ink); font:400 12px/1.4 var(--sans); }
+  .tk-own-text::placeholder { color:var(--muted-3); }
+  .tk-own-text:focus { outline:none; border-color:var(--edge-accent); box-shadow:var(--focus-ring); }
   .tk-run-folder-mark { display:grid; place-items:center; color:var(--muted); }
   .tk-run-folder-mark svg { width:14px; height:14px; }
   .xp-row.tk-run-browse { display:block; font-size:12px; font-weight:600; color:var(--accent); }
@@ -5053,6 +5112,7 @@
 <script src="./relay-anyone-tip.cjs"></script>
 <script src="./first-relay-tutorial.cjs"></script>
 <script src="./reader-status-motion.cjs"></script>
+<script src="./file-card.cjs"></script>
 <script src="./link-tooltip.js"></script>
 <script src="./link-chats.js"></script>
 <script src="./session-boards-view.cjs"></script>
@@ -6764,7 +6824,95 @@
       button.addEventListener("click", () => openReaderAttachments(relay, button));
     }
   }
+  // ---- the reader's file cards ---------------------------------------------
+  // Pictures keep the shelf; every other file is a card above the letter.
+  const readerFileStates = new Map();
+  const readerFileErrors = new Map();
+  function readerPictureAttachments(relay) {
+    return (Array.isArray(relay?.attachments) ? relay.attachments : []).filter(attachmentIsImage);
+  }
+  function readerFileAttachments(relay) {
+    return (Array.isArray(relay?.attachments) ? relay.attachments : []).filter((a) => a && a.id && !attachmentIsImage(a));
+  }
+  function readerFileOpens(attachment) {
+    const type = String(attachment?.contentType || "").split(";")[0].trim().toLowerCase();
+    return type === "application/pdf" || type === "text/plain";
+  }
+  function readerFileCardHtml(relayId, attachment) {
+    const key = `${relayId}:${attachment.id}`;
+    const name = attachment.filename || attachment.name || "File";
+    const bytes = Number(attachment.sizeBytes ?? attachment.bytes) || 0;
+    const html = window.RelayFileCard.cardHtml(
+      { key, relayId, attachmentId: attachment.id, name, bytes, opens: readerFileOpens(attachment) },
+      readerFileStates.get(key) || null,
+      "computer",
+    );
+    const error = readerFileErrors.get(key);
+    return error ? html.replace(/<\/div>$/, `<div class="fc-error" role="alert">${esc(error)}</div></div>`) : html;
+  }
+  function readerFileCardsHtml(relay) {
+    if (!window.RelayFileCard) return "";
+    const files = readerFileAttachments(relay);
+    if (!files.length) return "";
+    return `<div class="rd-files" data-stop="1">${files.map((a) => readerFileCardHtml(String(relay.id), a)).join("")}</div>`;
+  }
+  function refreshReaderFileCard(relayId, attachmentId) {
+    const key = `${relayId}:${attachmentId}`;
+    const holder = document.querySelector(`[data-file-card-wrap="${cssEscape(key)}"]`);
+    if (!holder) return;
+    const relay = readerRow(relayId);
+    const attachment = readerFileAttachments(relay).find((a) => String(a.id) === String(attachmentId));
+    if (!attachment) return;
+    const focused = holder.contains(document.activeElement);
+    const next = document.createElement("div");
+    next.innerHTML = readerFileCardHtml(String(relayId), attachment);
+    holder.replaceWith(next.firstElementChild);
+    if (focused) document.querySelector(`[data-file-card-wrap="${cssEscape(key)}"] .fc-button`)?.focus({ preventScroll: true });
+  }
   // ---- end compact reader attachments -------------------------------------
+  // The file cards' progress and buttons, once for the whole window.
+  window.relay.onFileDownload?.((event) => {
+    const relayId = String(event?.relayId || "");
+    const attachmentId = String(event?.attachmentId || "");
+    if (!relayId || !attachmentId || !event.snapshot) return;
+    readerFileStates.set(`${relayId}:${attachmentId}`, event.snapshot);
+    refreshReaderFileCard(relayId, attachmentId);
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest?.("[data-file-card-action]");
+    if (!button) return;
+    event.stopPropagation();
+    const relayId = button.dataset.relayId;
+    const attachmentId = button.dataset.attachmentId;
+    const key = `${relayId}:${attachmentId}`;
+    const action = button.dataset.fileCardAction;
+    const attachment = readerFileAttachments(readerRow(relayId)).find((a) => String(a.id) === String(attachmentId));
+    readerFileErrors.delete(key);
+    let result = null;
+    if (action === "open") {
+      button.disabled = true;
+      result = await window.relay.openAttachment(relayId, attachmentId);
+      button.disabled = false;
+    } else if (action === "cancel") {
+      readerFileStates.delete(key);
+      result = await window.relay.fileDownload("cancel", relayId, attachmentId);
+      refreshReaderFileCard(relayId, attachmentId);
+    } else if (action === "download") {
+      readerFileStates.set(key, { ...window.RelayFileCard.idle(Number(attachment?.sizeBytes ?? attachment?.bytes) || 0), phase: "downloading" });
+      refreshReaderFileCard(relayId, attachmentId);
+      result = await window.relay.fileDownload("start", relayId, attachmentId, { name: attachment?.filename || attachment?.name || "attachment", bytes: Number(attachment?.sizeBytes ?? attachment?.bytes) || 0 });
+    } else if (action === "resume") {
+      result = await window.relay.fileDownload("resume", relayId, attachmentId);
+      if (result && result.ok === false) result = await window.relay.fileDownload("start", relayId, attachmentId, { name: attachment?.filename || attachment?.name || "attachment", bytes: Number(attachment?.sizeBytes ?? attachment?.bytes) || 0 });
+    } else {
+      result = await window.relay.fileDownload(action, relayId, attachmentId);
+    }
+    if (result && result.ok === false) {
+      readerFileErrors.set(key, result.error || "That didn’t work. Try again.");
+      if (action === "download") readerFileStates.delete(key);
+      refreshReaderFileCard(relayId, attachmentId);
+    }
+  });
 
   function safeAttachmentImageUrl(result) {
     const mimeType = /^image\/(?:png|jpeg|gif|webp)$/i.test(String(result?.mimeType || "")) ? String(result.mimeType) : "";
@@ -11620,6 +11768,78 @@
     const browse = `<button class="xp-row tk-run-browse" type="button" data-execute-pick="${esc(st.id)}" data-provider="${esc(app.provider)}" data-browse="1"${disabled}>Another folder…</button>`;
     return `<div class="tk-execute-pick" data-stop="1"><div class="tk-execute-ask"><span class="tk-execute-title">${esc(appOf(app))} in which folder?</span><span class="tk-execute-caption">${esc(pick.caption || "It will read and change files in this folder.")}</span>${cancel}</div><div class="xp-rows">${rows}${browse}</div></div>`;
   }
+  // ---------- BEFORE EXECUTE (Shane, 2026-12-14) ----------
+  // Shane runs Tasks people send him with his own agents, and reads each one
+  // before pressing Execute. Above the Run row: the risk check his own
+  // computer made of the Task (task-risk-review.js, saved to Relay for the
+  // recipient alone), then a box for his own instructions, which go into the
+  // agent's prompt after the Task's rules and win where they differ. Neither
+  // reaches the sender. The box's text lives here, not in the card's markup,
+  // so a repaint while typing leaves the field, its text and its caret alone.
+  const TASK_INSTRUCTIONS_KEY = "relay.taskInstructions.v1";
+  const taskInstructions = (() => {
+    try { return new Map(Object.entries(JSON.parse(localStorage.getItem(TASK_INSTRUCTIONS_KEY) || "{}"))); } catch { return new Map(); }
+  })();
+  let taskInstructionsFocus = null; // { id, start, end } while the person is in a box
+  function saveTaskInstructions() {
+    try { localStorage.setItem(TASK_INSTRUCTIONS_KEY, JSON.stringify(Object.fromEntries([...taskInstructions].filter(([, text]) => text)))); } catch {}
+  }
+  function taskInstructionText(id) { return String(taskInstructions.get(String(id || "")) || ""); }
+  const TASK_RISK_LEVELS = { low: "Looks safe to run", medium: "Check before running", high: "Risky: read it before running" };
+  // A Task this new with no check yet is still being read by this computer.
+  const TASK_RISK_PENDING_MS = 15 * 60 * 1000;
+  function taskRiskHtml(received) {
+    const review = received && received.taskReview;
+    if (!review) {
+      const created = Date.parse(received && received.createdAt || "");
+      return Number.isFinite(created) && Date.now() - created < TASK_RISK_PENDING_MS
+        ? '<div class="tk-risk pending" role="status"><div class="tk-risk-head"><span class="tk-risk-level">Checking this Task for risks…</span></div></div>'
+        : "";
+    }
+    const level = ["low", "medium", "high"].includes(review.level) ? review.level : "low";
+    const risks = Array.isArray(review.risks) ? review.risks.filter((risk) => risk && risk.title) : [];
+    const list = risks.length
+      ? `<ul class="tk-risk-list">${risks.map((risk) => `<li><strong>${esc(risk.title)}</strong>${risk.detail ? ` ${esc(risk.detail)}` : ""}</li>`).join("")}</ul>`
+      : "";
+    // Nothing worrying: the list folds away under one line.
+    const body = list && level === "low" ? `<details><summary>What it would use (${risks.length})</summary>${list}</details>` : list;
+    return `<div class="tk-risk ${level}" role="status"><div class="tk-risk-head"><span class="tk-risk-level">${esc(TASK_RISK_LEVELS[level])}</span><span class="tk-risk-by">${esc(review.method === "words" ? `${review.checkedBy || "Word check"} · no AI could read it` : `Checked by ${review.checkedBy || "your agent"}`)}</span></div>${review.summary ? `<div class="tk-risk-sum">${esc(review.summary)}</div>` : ""}${body}</div>`;
+  }
+  // Only before the Task runs here: once it is running the agent has it.
+  function taskPrepHtml(row) {
+    const st = nativeExecuteState(row);
+    if (!st || st.busy || st.label !== "Execute") return "";
+    const received = taskExecutableRow(row);
+    const id = taskIdOf(received);
+    const box = `<label class="tk-own" data-stop="1"><span class="tk-own-label">Your instructions <span>· optional, only your agent sees them</span></span><textarea class="tk-own-text" rows="2" maxlength="4000" data-tk-instructions="${esc(id)}" placeholder="Anything your agent should know, or do differently from the Task"></textarea></label>`;
+    return `<div class="tk-prep" data-stop="1">${taskRiskHtml(received)}${box}</div>`;
+  }
+  // After a paint: put each box's text back, and the caret where the person left it.
+  function hydrateTaskInstructions(scope) {
+    for (const field of scope.querySelectorAll("[data-tk-instructions]")) {
+      const id = String(field.getAttribute("data-tk-instructions") || "");
+      if (field.dataset.wired !== "1") {
+        field.dataset.wired = "1";
+        field.value = taskInstructionText(id);
+        const remember = () => {
+          taskInstructions.set(id, field.value);
+          saveTaskInstructions();
+          taskInstructionsFocus = { id, start: field.selectionStart, end: field.selectionEnd };
+        };
+        field.addEventListener("input", remember);
+        field.addEventListener("keyup", remember);
+        field.addEventListener("click", (event) => { event.stopPropagation(); remember(); });
+        field.addEventListener("keydown", (event) => event.stopPropagation());
+        field.addEventListener("focus", remember);
+        // A repaint that replaced the field is not the person leaving it.
+        field.addEventListener("blur", () => setTimeout(() => { if (field.isConnected && taskInstructionsFocus?.id === id) taskInstructionsFocus = null; }, 0));
+      }
+      if (taskInstructionsFocus && taskInstructionsFocus.id === id && document.activeElement !== field) {
+        field.focus({ preventScroll: true });
+        try { field.setSelectionRange(taskInstructionsFocus.start ?? field.value.length, taskInstructionsFocus.end ?? field.value.length); } catch {}
+      }
+    }
+  }
   // ---------- RUN FROM THE CARD (Shane, 2026-10-08) ----------
   // The card runs the Task itself, in place of an Execute verb: one icon per
   // coding app on this computer that Settings › Your agent has on, under a
@@ -11746,17 +11966,19 @@
   // list when it doesn't. Execute stays only where no plan can be read.
   function taskReaderRunHtml(row) {
     const run = taskRunBlockHtml(row);
+    const prep = taskPrepHtml(row);
     if (run && !run.startsWith('<div class="tk-run-plan"')) {
-      return `<div class="rd-host-actions tk-reader-run" data-stop="1" data-task-card="${esc(taskIdOf(row))}">${run}${nativeExecutePickerHtml(row)}</div>`;
+      return `<div class="rd-host-actions tk-reader-run" data-stop="1" data-task-card="${esc(taskIdOf(row))}">${prep}${run}${nativeExecutePickerHtml(row)}</div>`;
     }
-    return `${run}${nativeExecuteHtml(row)}`;
+    // The same column as the Execute block under it.
+    return `${prep ? `<div class="rd-host-actions tk-reader-prep">${prep}</div>` : ""}${run}${nativeExecuteHtml(row)}`;
   }
   // The card's agent area: the Run block where this Task can run here,
   // otherwise the agent row. While the plan is being read the agent row
   // stands in, so the card never jumps empty.
   function taskAgentAreaHtml(row, wide = null) {
     const run = taskRunBlockHtml(row, wide);
-    if (run && !run.startsWith('<div class="tk-run-plan"')) return run;
+    if (run && !run.startsWith('<div class="tk-run-plan"')) return `${taskPrepHtml(row)}${run}`;
     return `${run}${taskAgentRowHtml(row)}`;
   }
   // A tap on an app: with the folder known, run it there; otherwise open
@@ -11791,7 +12013,9 @@
     taskRunPicking.delete(id);
     rerender();
     try {
-      const result = await window.relay.taskExecute(id, choice);
+      // Once the person has typed in the box (even to clear it), every press
+      // carries its text; an untouched box changes nothing.
+      const result = await window.relay.taskExecute(id, taskInstructions.has(String(id)) ? { ...(choice || {}), instructions: taskInstructionText(id) } : choice);
       // Asked again after an app was already chosen (the folder dialog backed
       // out of): that app's folders, not the app question.
       if (result?.choose) nativeExecuteChoice.set(id, choice?.provider ? { ...result.choose, provider: choice.provider } : result.choose);
@@ -12509,6 +12733,7 @@
   }
   function wireTaskCards(scope, rerender) {
     if (!scope) return;
+    hydrateTaskInstructions(scope);
     // The footer and the ladder are theirs: a click inside never opens the bubble under them.
     for (const zone of scope.querySelectorAll("[data-task-card]")) zone.addEventListener("click", (event) => event.stopPropagation());
     for (const button of scope.querySelectorAll("[data-native-execute]")) {
@@ -13293,6 +13518,8 @@
         recipient: sentTwin?.recipient || null,
         taskStartedAt: sentTwin?.taskStartedAt || item.taskStartedAt || null,
         taskRunOwner: sentTwin?.taskRunOwner || item.taskRunOwner || null,
+        // Only on the recipient's own copy; never the sender's.
+        taskReview: outbound ? null : item.taskReview || null,
         taskCompletedAt: sentTwin?.taskCompletedAt || item.taskCompletedAt || null,
         taskRejectedAt: sentTwin?.taskRejectedAt || item.taskRejectedAt || null,
         taskCancelledAt: sentTwin?.taskCancelledAt || item.taskCancelledAt || null,
@@ -14570,7 +14797,9 @@
     // DETAILS. Always "Details", never "for your agent": the specifics under
     // the words, in the agent's register, closed until this contact opens it.
     // Remembered per letter while the pill runs.
-    const sharedShelf = relaySharedShelf(r);
+    const readerPictures = readerPictureAttachments(r);
+    const sharedShelf = relaySharedShelf({ ...r, attachments: readerPictures });
+    const fileCards = readerFileCardsHtml(r);
     // Reply threads: the typed replies to this Relay read under its Details,
     // above the Open in bar, and the composer below replies into them.
     const replyThread = !request && !chatOwnedWork ? readerReplyThread(r) : null;
@@ -14592,7 +14821,7 @@
     const humanDoc = `
         <div class="rd-kicker">${barName === sender ? "" : `${esc(sender)} · `}${request && taskKindOf(r) ? `${taskKindOf(r) === "everyone" ? "Each of you" : "One of you"} · ` : ""}${esc(timeAgoWords(r.createdAt))}${esc(sentLinkKickerWord(sentLinkOf(r)))}</div>
         <div class="rd-headline${headlineClass}">${esc(subject)}</div>
-        <div class="rd-rule"></div>
+        ${fileCards || '<div class="rd-rule"></div>'}
         <div class="rd-body">${readerParagraphs(r.forHuman)}</div>
         ${details}
         ${scheduleContractHtml(r)}
@@ -14748,7 +14977,7 @@
     wireHostOpen(readerBodyEl);
     wireTaskCards(readerBodyEl, renderReader);
     wireAttachmentChips(readerBodyEl);
-    wireReaderAttachments(readerBodyEl, r);
+    wireReaderAttachments(readerBodyEl, { ...r, attachments: readerPictureAttachments(r) });
     for (const button of readerBodyEl.querySelectorAll("[data-code-wrap]")) {
       button.addEventListener("click", () => {
         const block = button.closest(".md-codeblock");
@@ -18096,6 +18325,7 @@
         taskClosedBy: r.taskClosedBy || null,
         taskResultRelayId: r.taskResultRelayId || null,
         taskRunOwner: r.taskRunOwner || null,
+        taskReview: r.taskReview || null,
         taskAssignment: r.taskAssignment || null,
         taskRoster: Array.isArray(r.taskRoster) ? r.taskRoster : null,
         taskRosterCounts: r.taskRosterCounts || null,

@@ -1077,6 +1077,12 @@ export class RelayClient {
     return this.#req("GET", `/v1/relays/${encodeURIComponent(id)}/task/run-state`);
   }
 
+  // The risk check this computer made of a Task it received, for the
+  // recipient alone (task-risk-review.js).
+  taskReview(id, review) {
+    return this.#req("PUT", `/v1/relays/${encodeURIComponent(id)}/task/review`, review);
+  }
+
   taskExecute(id, payload = {}) {
     return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/execute`, payload);
   }

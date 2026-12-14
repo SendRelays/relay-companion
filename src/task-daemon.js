@@ -24,6 +24,7 @@ import { apiUrl, readConfig } from "./config.js";
 import { signInInProgress } from "./installation-authorization.js";
 import { activeSessionOperationCount, runSessionDirectoryOnce, runTurnInNativeSession } from "./session-controller.js";
 import { runTaskCheckInSweep, TASK_CHECK_IN_SWEEP_MS } from "./task-check-in.js";
+import { runTaskReviewSweep } from "./task-risk-review.js";
 import { executionEnabled } from "./native-task-launch.js";
 import { productFeatures } from "./product-features.js";
 import { migratePersistedContentFields } from "./content-field-migration.js";
@@ -82,6 +83,8 @@ function freshPlainRelays(ledger, items) {
       (seen.taskCompletedAt || "") !== (item.taskCompletedAt || "") ||
       (seen.taskRunOwner || "null") !== JSON.stringify(item.taskRunOwner || null) ||
       (seen.taskClaim || "null") !== JSON.stringify(item.taskClaim || null) ||
+      // The recipient's own risk check lands after the Task, on its own.
+      (seen.taskReviewAt || "") !== (item.taskReview?.checkedAt || "") ||
       (seen.restoredAt || "") !== (item.restoredAt || "")
     );
   });
@@ -103,6 +106,7 @@ function markPlainRelaysProcessed(ledger, items) {
       taskCompletedAt: item.taskCompletedAt || "",
       taskRunOwner: JSON.stringify(item.taskRunOwner || null),
       taskClaim: JSON.stringify(item.taskClaim || null),
+      taskReviewAt: item.taskReview?.checkedAt || "",
       restoredAt: item.restoredAt || "",
       processedAt,
     };
@@ -544,6 +548,23 @@ export async function sessionControllerTick({ client, log, features, run = runSe
 // Task check-ins (task-check-in.js) ride on Task execution, a developer-account
 // feature on every deployment. The sweep itself needs this computer's opt-in
 // to running agents, and returns at once: a wake runs in the background.
+// The risk check of each Task this computer received (task-risk-review.js)
+// rides on Task execution too: only an account that can run a Task here gets
+// its Tasks checked before it runs them.
+export const TASK_REVIEW_SWEEP_MS = 60_000;
+export async function taskReviewTick({ client, log, features, me, sweep = runTaskReviewSweep } = {}) {
+  if (!features || features.taskExecution !== true) return { ran: false };
+  let config = {};
+  try { config = readConfig(); } catch {}
+  // An agent's check can take a minute or two, longer than a daemon job may
+  // run: the sweep goes on in the background, one at a time (it skips a tick
+  // while one is still going).
+  void Promise.resolve()
+    .then(() => sweep({ client, log, me, computer: String(config.deviceName || "").trim() || "this computer" }))
+    .catch((error) => log(`Task risk checks unavailable: ${error?.message || error}`));
+  return { ran: true };
+}
+
 export async function taskCheckInTick({ client, log, features, sweep = runTaskCheckInSweep } = {}) {
   if (!features || features.taskExecution !== true) return { ran: false };
   let config = {};
@@ -924,7 +945,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   bindLocalAgentConnection, health, stop = () => false, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   getFeatures = daemonProductFeatures, refreshFeatures = refreshDaemonProductFeatures,
   followAccount = followAccountDrift, makeClient = () => new RelayClient(),
-  sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce, checkInTick = taskCheckInTick,
+  sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce, checkInTick = taskCheckInTick, reviewTick = taskReviewTick,
   attachments = processInboxAttachments, completionWakes = defaultProcessTaskCompletionWakes,
   wokeAt = () => lastWokeAt(), interrupted = (since) => wokeSince(since),
 } = {}) {
@@ -940,6 +961,8 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   let topicsPolledAt = 0;
   // The first sweep waits a while after start, so a restart never wakes a session.
   let checkInsAt = Date.now();
+  let reviewsAt = 0;
+  let meId = me?.user?.id || "";
   const components = createDaemonComponents({ health, log, wokeAt });
   for (; !stop();) {
     let settled = true;
@@ -950,6 +973,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
     if (rebound) {
       await during("bind-agent-connection", () => bindLocalAgentConnection(rebound.user));
       features = getFeatures(log, rebound.user);
+      meId = rebound.user?.id || "";
       featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
     } else if (Date.now() >= featureRefreshAt && !featureRefresh) {
       featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
@@ -977,6 +1001,11 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
     if (features.taskExecution === true && settled && Date.now() - checkInsAt >= TASK_CHECK_IN_SWEEP_MS) {
       checkInsAt = Date.now();
       void components.run("task-check-ins", () => checkInTick({ client: makeClient(), log, features: featureSnapshot }));
+    }
+    if (features.taskExecution === true && settled && Date.now() - reviewsAt >= TASK_REVIEW_SWEEP_MS) {
+      reviewsAt = Date.now();
+      const reviewer = meId;
+      void components.run("task-reviews", () => reviewTick({ client: makeClient(), log, features: featureSnapshot, me: reviewer }));
     }
     // Topics was retired on 2026-12-07 (folded into session boards): nothing
     // polls it any more, and the snapshot an older build left is emptied once

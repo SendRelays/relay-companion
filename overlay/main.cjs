@@ -1200,7 +1200,10 @@ async function executeTaskInNativeApp(event, id, choice) {
     if (!accountFeatureKey(snapshot) || !currentProductFeatures().taskExecution) return { ok: false, error: "Execute is unavailable for this Relay account." };
     const client = await relayClient({ url: snapshot.apiUrl, token: process.env.RELAY_DEVICE_TOKEN || executionConfig.deviceToken });
     const key = String(id || "");
-    const pick = choice && typeof choice === "object" ? choice : null;
+    // A choice with no app is only the person's instructions: Execute still
+    // offers, or takes the one sure pair, as if nothing were chosen.
+    const pick = choice && typeof choice === "object" && (choice.provider || choice.browse === true) ? choice : null;
+    const ownInstructions = choice && typeof choice === "object" && typeof choice.instructions === "string" ? choice.instructions : undefined;
     let offered = null;
     let packetPromise = null;
     const packetFor = () => (packetPromise ||= client.fetchRelay(key).then((response) => response.packet || response.relay || response).catch(() => null));
@@ -1212,6 +1215,8 @@ async function executeTaskInNativeApp(event, id, choice) {
       : modules.launch;
     const result = await modules.execute.executeNativeTask({
       id: key, config: executionConfig, client, nativeApi,
+      // What the person typed on the Task before pressing it, for the agent only.
+      ...(ownInstructions !== undefined ? { instructions: ownInstructions } : {}),
       isCurrentAccount: () => accountFeatureKey(snapshot) === accountFeatureKey(featureAccountSnapshot()),
       open: (url) => shell.openExternal(url),
       confirmDraftRetry: async () => {
@@ -2086,6 +2091,7 @@ function readRelays() {
       taskAcceptedAt: p.taskAcceptedAt || null,
       taskStartedAt: p.taskStartedAt || null,
       taskRunOwner: p.taskRunOwner || null,
+      taskReview: p.taskReview || null,
       taskCompletedAt: p.taskCompletedAt || null,
       // A person's own close: Reject before any Start, Cancel after one, and
       // who closed it (a name for a person, nothing for an agent's Done).
@@ -3530,6 +3536,7 @@ async function pushInboxNow(force) {
       // forever. The Sent side already fingerprints them (sentFingerprintOf).
       r.taskStartedAt,
       r.taskRunOwner,
+      r.taskReview ? r.taskReview.checkedAt : "",
       r.taskCompletedAt,
       r.taskRejectedAt,
       r.taskCancelledAt,
@@ -6116,6 +6123,67 @@ async function downloadRelayAttachments(input, options, report) {
     }
   }
   return { ok: failed.length === 0, folder, saved, failed };
+}
+
+// ---- one file into Downloads, with progress (the reader's file card) -------
+// Shane's approved canvas, 2026-12-14: the reader shows each file as a card
+// above the letter, and Download fetches it here, resuming after a dropped
+// connection and saying how far it has got. The renderer hands ids, the
+// file's display name and size; the name is sanitized here and the bytes
+// only ever land under the Downloads folder.
+const fileDownloads = new Map();
+function fileDownloadKey(relayId, attachmentId) { return `${relayId}:${attachmentId}`; }
+function reportFileDownload(relayId, attachmentId, snapshot) {
+  const { path: savedPath, ...rest } = snapshot || {};
+  const payload = { relayId, attachmentId, snapshot: { ...rest, saved: Boolean(savedPath) } };
+  if (win && !win.isDestroyed()) {
+    try { win.webContents.send("relay:fileDownload", payload); } catch {}
+  }
+}
+async function relayFileDownloadAction(action, relayIdInput, attachmentIdInput, meta) {
+  const relayId = safeAttachmentId(relayIdInput);
+  const attachmentId = safeAttachmentId(attachmentIdInput);
+  if (!relayId || !attachmentId) return { ok: false, error: "missing id" };
+  const key = fileDownloadKey(relayId, attachmentId);
+  const current = fileDownloads.get(key);
+  if (action === "state") return { ok: true, snapshot: current ? current.control.snapshot() : null };
+  if (action === "cancel") { current?.control.cancel(); fileDownloads.delete(key); return { ok: true }; }
+  if (action === "retry-now") { current?.control.retryNow(); return { ok: true }; }
+  if (action === "resume") { current?.control.resume(); return { ok: Boolean(current) }; }
+  if (action === "open-file") {
+    const saved = current?.control.snapshot().path;
+    if (!saved || !fs.existsSync(saved)) return { ok: false, error: "The downloaded file is no longer in your Downloads folder." };
+    if (process.env.RELAY_OVERLAY_TEST_NO_HOST_OPEN === "1") return { ok: true, suppressed: true };
+    const openError = await shell.openPath(saved);
+    return openError ? { ok: false, error: openError } : { ok: true };
+  }
+  if (action !== "start") return { ok: false, error: "unknown action" };
+  if (current && current.control.snapshot().phase !== "failed" && current.control.snapshot().phase !== "removed") return { ok: true };
+  const { sanitizeDownloadFileName, uniqueDownloadName } = require("./attachment-downloads.cjs");
+  const { startFileDownload } = require("./file-download.cjs");
+  const folder = relayDownloadsRoot();
+  const name = sanitizeDownloadFileName(String(meta?.name || "attachment"));
+  const expectedBytes = Math.max(0, Number(meta?.bytes) || 0);
+  const partPath = path.join(folder, `${name}.${randomUUID().slice(0, 8)}.part`);
+  let client = null;
+  const getUrl = async () => {
+    if (!client) client = await relayClient();
+    const minted = await client.attachmentDownloadUrl(relayId, attachmentId);
+    const href = String(minted?.url || "").trim();
+    if (!/^https?:\/\//i.test(href)) throw new Error("no download link");
+    return href;
+  };
+  const control = startFileDownload({
+    getUrl,
+    partPath,
+    // Named at the end, so a file that arrived meanwhile under the same name
+    // is never overwritten.
+    finalPath: () => path.join(folder, uniqueDownloadName(name, (candidate) => fs.existsSync(path.join(folder, candidate)))),
+    expectedBytes,
+    onUpdate: (snapshot) => reportFileDownload(relayId, attachmentId, snapshot),
+  });
+  fileDownloads.set(key, { control });
+  return { ok: true };
 }
 
 function reportAttachmentDownload(event) {
@@ -10105,6 +10173,10 @@ ipcMain.handle("relay:openAttachmentViewer", (event, relayId, attachmentId, cont
 });
 ipcMain.handle("relay:revealAttachment", (_e, relayId, attachmentId) => revealRelayAttachment(relayId, attachmentId));
 ipcMain.handle("relay:copyAttachmentImage", (_e, relayId, attachmentId) => copyRelayAttachmentImage(relayId, attachmentId));
+ipcMain.handle("relay:fileDownload", (event, action, relayId, attachmentId, meta) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return { ok: false, error: "Not the pill." };
+  return relayFileDownloadAction(String(action || ""), relayId, attachmentId, meta);
+});
 ipcMain.handle("relay:downloadAttachments", (_e, items, options) =>
   downloadRelayAttachments(items, options, reportAttachmentDownload));
 

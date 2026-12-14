@@ -46,7 +46,8 @@ contextBridge.exposeInMainWorld("relay", {
   // The pill tray's Start task: the full start flow with the default runtime.
   taskClaim: (id, expectedVersion) => ipcRenderer.invoke("relay:taskClaim", String(id || ""), expectedVersion),
   taskExecute: (id, choice) => ipcRenderer.invoke("relay:taskExecute", String(id || ""), choice && typeof choice === "object"
-    ? { provider: String(choice.provider || ""), cwd: String(choice.cwd || ""), browse: choice.browse === true } : undefined),
+    ? { provider: String(choice.provider || ""), cwd: String(choice.cwd || ""), browse: choice.browse === true,
+      ...(typeof choice.instructions === "string" ? { instructions: choice.instructions.slice(0, 4000) } : {}) } : undefined),
   taskRunPlan: (id) => ipcRenderer.invoke("relay:taskRunPlan", String(id || "")),
   // A Task waiting for Codex to finish opening: stop waiting, leave it unsent.
   taskExecuteStopWaiting: (id) => ipcRenderer.invoke("relay:taskExecuteStopWaiting", String(id || "")),
@@ -148,6 +149,19 @@ contextBridge.exposeInMainWorld("relay", {
     })) : [],
     { chatTitle: String(options?.chatTitle || "") },
   ),
+  // The reader's file card: download one file into Downloads, with progress.
+  fileDownload: (action, relayId, attachmentId, meta = {}) => ipcRenderer.invoke(
+    "relay:fileDownload",
+    String(action || ""),
+    String(relayId || ""),
+    String(attachmentId || ""),
+    { name: String(meta?.name || ""), bytes: Number(meta?.bytes) || 0 },
+  ),
+  onFileDownload: (cb) => {
+    const listener = (_event, payload) => cb(payload || {});
+    ipcRenderer.on("relay:fileDownload", listener);
+    return () => ipcRenderer.removeListener("relay:fileDownload", listener);
+  },
   // Per-item progress for the bubble meta — never a modal.
   onAttachmentDownloadProgress: (cb) => {
     const listener = (_event, payload) => cb(payload || {});

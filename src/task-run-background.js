@@ -81,7 +81,8 @@ function gist(text, max = 400) {
 
 /** Failures another try cannot fix: the person has to do something on the computer. */
 export function needsThePerson(error) {
-  return /needs permission|was turned off|not trusted|has not trusted|another conversation|started somewhere else/i.test(String(error?.message || error || ""));
+  // A sign-in that ran out is fixed by the person, not by running it again.
+  return /needs permission|was turned off|not trusted|has not trusted|another conversation|started somewhere else|authenticat|sign in again|log in again|login/i.test(String(error?.message || error || ""));
 }
 
 /** What the server says about the Task: "open", "working", "stopped", "done" or "closed"; null when it cannot say. */

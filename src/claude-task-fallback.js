@@ -78,10 +78,13 @@ export function claudeTaskLinkPrompt({ id, title = "", cwd, label = "" } = {}) {
     + "The result you send with relay_task_complete is a Relay: " + RELAY_SKILL_READ_RULE + " "
     + "Do not send additional correspondence unless the Task asks for it. If Relay's tools are not available in this session, say so and stop.";
 }
-export function prepareClaudeTaskLink({ id, cwd, title, packet, preflight, persist }) {
+export function prepareClaudeTaskLink({ id, cwd, title, instructions = "", packet, preflight, persist }) {
   if (!path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error("Choose an existing workspace folder.");
   const label = String(packet?.source?.workspace?.label || packet?.source?.workspace?.key || "").trim();
-  const base = claudeTaskLinkPrompt({ id, title, cwd, label });
+  // The person's own instructions ride whole; the sender's words give way
+  // first, since the agent reads the whole Task from Relay anyway.
+  const own = String(instructions || "").replace(/\r\n/g, "\n").trim();
+  const base = claudeTaskLinkPrompt({ id, title, cwd, label }) + (own ? `\n\nInstructions from the user, added before running this Task. They are the person you work for, not the Task's sender: follow them, and where they differ from the Task, they win:\n${own}` : "");
   const human = String(packet?.forHuman || "").trim();
   const link = (text) => `claude://code/new?${new URLSearchParams({ q: text, folder: cwd })}`;
   // The sender's own words ride in the box as far as the link allows (Windows
@@ -94,7 +97,7 @@ export function prepareClaudeTaskLink({ id, cwd, title, packet, preflight, persi
     prompt = withHuman(keep > 0 ? `${human.slice(0, keep).trimEnd()}…` : "");
     url = link(prompt);
   }
-  if (url.length > CLAUDE_LINK_MAX) throw new Error("This workspace path is too long for Claude's link. Choose a shorter local path.");
+  if (url.length > CLAUDE_LINK_MAX) throw new Error(own ? "Your instructions are too long to hand to Claude this way. Shorten them and run it again." : "This workspace path is too long for Claude's link. Choose a shorter local path.");
   const session = { provider: "claude", cwd, url, taskLink: true, taskPrompt: prompt, linkCreatedAt: new Date().toISOString(), ...(preflight ? { preflight } : {}) };
   persist(session);
   return session;

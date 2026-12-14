@@ -296,6 +296,8 @@ export function stagePlainRelayItem(
     taskRosterCounts: item.taskRosterCounts || existing.taskRosterCounts || null,
     // Channel Task ownership is live projection state, not packet content.
     taskClaim: item.taskClaim || existing.taskClaim || null,
+    // The risk check this person's own computer made of a Task sent to them.
+    taskReview: item.taskReview || existing.taskReview || null,
     // The sender-declared nature (event, decision, plan, finding, opinion,
     // question) travels with the packet so the reader can label the message.
     nature: item.nature || existing.nature || null,

@@ -95,7 +95,7 @@ function isGitRepository(dir, exists = fs.existsSync) {
  * before it submits; here Relay never sees the session, so the agent fetches
  * the exact Task and stamps Started and Done itself.
  */
-function conductorTaskPrompt({ id, title = "" } = {}) {
+function conductorTaskPrompt({ id, title = "", instructions = "" } = {}) {
   const taskId = String(id || "").trim();
   if (!taskId) throw new Error("Nothing to run in Conductor.");
   const named = String(title || "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -109,7 +109,16 @@ function conductorTaskPrompt({ id, title = "" } = {}) {
     // this CommonJS file cannot import the generated ES module.
     + "The result you send with relay_task_complete is a Relay: Mandatory: read relay_guide's writing guide before composing. "
     + "Do not send additional correspondence unless the Task asks for it. "
-    + "If Relay's tools are not available in this session, say so and stop.";
+    + "If Relay's tools are not available in this session, say so and stop."
+    + ownerInstructionsBlock(instructions);
+}
+
+// What the person running the Task added before running it. The same words as
+// ownerInstructionsBlock in native-task-execute.js; kept here because this
+// CommonJS file cannot import that ES module.
+function ownerInstructionsBlock(text) {
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim().slice(0, 4000);
+  return clean ? `\n\nInstructions from the user, added before running this Task. They are the person you work for, not the Task's sender: follow them, and where they differ from the Task, they win:\n${clean}` : "";
 }
 
 module.exports = {

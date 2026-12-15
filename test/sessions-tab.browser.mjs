@@ -90,6 +90,10 @@ function fixtureScript() {
       sessionsOverview:async(tz)=>{ record('overview', tz); return {ok:true,result:structuredClone(window.fixture.overview)}; },
       sessionsBoard:async(id)=>{ record('board', id); if (window.extraBoards[id]) return {ok:true,result:structuredClone(window.extraBoards[id])};
         return id === 'brd_relay' ? {ok:true,result:structuredClone(window.fixture.board)} : {ok:false,error:'Board not found',code:'board_not_found',status:404}; },
+      sessionsMemberEdits:async(id)=>{ record('edits', id);
+        const files = [{ path:'src/session-index.js', edits:3, firstAt:ago(40), lastAt:ago(4) }, { path:'docs/<b>notes.md', edits:1, firstAt:ago(3000), lastAt:ago(3000) },
+          ...Array.from({ length:20 }, (_, index) => ({ path:`test/case-${index + 1}.test.js`, edits:1, firstAt:ago(4000 + index), lastAt:ago(4000 + index) }))];
+        return {ok:true,result:id === 'm_ask' ? { memberId:id, known:true, files, fileCount:files.length, readAt:ago(0) } : { memberId:id, known:false, files:[], fileCount:0 }}; },
       contactsSearch:async(q)=>{ record('contacts', q); return {ok:true,result:{matches:[{ contactId:'c_kiara', name:'Kiara Moodley', email:'kiara@example.test', relayUserId:'usr_kiara' }, { contactId:'c_sven', name:'Sven Wellmann', email:'sven@example.test', relayUserId:'usr_sven' }]}}; },
       sessionsBoardCreate:async(input)=>{ record('create', input); window.extraBoards.brd_new = mandateBoard('brd_new', input.name, input.mandate);
         window.fixture.overview.boards.push({ ...window.extraBoards.brd_new.board, live:0, sessions:0, updatedAt:ago(0) }); return {ok:true,result:{boardId:'brd_new',name:input.name,kind:'mandate',mandate:input.mandate}}; },
@@ -272,18 +276,21 @@ try {
   assert.deepEqual(await page.locator('.ag-covers .ag-chip-text').allInnerTexts(), ['SendRelays/relay', 'SendRelays/relay-companion'], 'named from the key, never the board');
   assert.equal((await page.locator('.ag-head [data-sx-invite="brd_relay"]').innerText()).trim(), 'Invite to relay');
 
-  // The feed: post cards by day, decisions and results first.
-  const feed = () => page.locator('.ag-feed > li').evaluateAll(items => items.map(item => item.id));
-  assert.deepEqual(await page.locator('.ag-pills .ag-pill').allInnerTexts(), ['Decisions & results', 'Plans', 'Everything']);
-  assert.equal(await page.locator('.ag-pill.on').innerText(), 'Decisions & results');
-  assert.deepEqual(await feed(), ['sx-post-pst_sven', 'sx-post-pst_find', 'sx-post-pst_done']);
+  // The feed: one card per piece of work, by day, decisions and results first.
+  const feed = () => page.locator('.ag-feed [data-sx-post]').evaluateAll(items => items.map(item => item.id));
+  assert.deepEqual(await page.locator('.ag-pills .ag-pill').allInnerTexts(), ['Decisions & results', 'Plans', 'Everything', 'Everyone', 'Mine', 'Others']);
+  assert.deepEqual(await page.locator('.ag-pill.on').allInnerTexts(), ['Decisions & results', 'Everyone']);
+  // A piece of work keeps all its posts when any of them passes the filter.
+  assert.deepEqual(await feed(), ['sx-post-pst_sven', 'sx-post-pst_find', 'sx-post-pst_start', 'sx-post-pst_done']);
   assert.ok((await page.locator('.ag-day-label').allInnerTexts()).every(label => label === 'Today' || label === 'Yesterday'), 'the feed is grouped by day');
-  assert.equal(await page.locator('#sx-post-pst_sven .ag-post-meta').innerText(), 'Decision · relay · Sven · 3 min');
-  assert.match(await page.locator('#sx-post-pst_find').innerText(), /Finding · relay · You · 5 min\s+The old table is still read\s+Two readers left\./);
+  assert.match(await page.locator('#sx-post-pst_sven').innerText(), /^Decision · single post · 3 min\s+Keep the old table a release\s+SW\s+Sven\s+·/);
+  // One person over several sessions: the card names the person, each post its session.
+  assert.match(await page.locator('.ag-tcard', { has:page.locator('#sx-post-pst_find') }).locator('.ag-tc-left').innerText(), /^● In progress · 2 posts · last 5 min\s+Agents tab\s+You$/);
+  assert.match(await page.locator('#sx-post-pst_find').innerText(), /Finding\s+·\s+Session m_ask\s+·\s+5 min\s+The old table is still read\. Two readers left\./);
   await page.locator('[data-sx-filter="plans"]').click();
-  assert.deepEqual(await feed(), ['sx-post-pst_loose', 'sx-post-pst_start']);
+  assert.deepEqual(await feed(), ['sx-post-pst_find', 'sx-post-pst_start', 'sx-post-pst_loose']);
   await page.locator('[data-sx-filter="all"]').click();
-  assert.deepEqual(await feed(), ['sx-post-pst_sven', 'sx-post-pst_find', 'sx-post-pst_loose', 'sx-post-pst_start', 'sx-post-pst_done']);
+  assert.deepEqual(await feed(), ['sx-post-pst_sven', 'sx-post-pst_find', 'sx-post-pst_start', 'sx-post-pst_loose', 'sx-post-pst_done']);
   const text = await page.locator('#sessionsBody').innerText();
   assert.equal(await page.evaluate(() => window.__xss), undefined, 'server strings are escaped');
   assert.ok(text.includes('<img src=x onerror="window.__xss=1">'), 'an escaped title still reads as typed');
@@ -318,6 +325,15 @@ try {
   await working.locator('.ag-ask').click();
   await page.locator('[data-sx-session-view="m_ask"]').waitFor();
   const asked = await page.locator('[data-sx-session-view="m_ask"]').innerText();
+  // Every file the session edited, committed or not, and when: the first 20, then the rest.
+  await page.locator('.ag-edit').first().waitFor();
+  assert.equal(await page.locator('.ag-edit').count(), 20);
+  assert.match(await page.locator('.ag-edit').first().innerText(), /src\/session-index\.js\s+3 edits · /);
+  assert.match(await page.locator('.ag-edit').nth(1).innerText(), /docs\/<b>notes\.md\s+1 edit · /);
+  if (shots) await page.screenshot({ path:`${shots}/agents-session-edits.png` });
+  await page.locator('[data-sx-edits-all]').click();
+  assert.equal(await page.locator('.ag-edit').count(), 22);
+  assert.equal(await page.locator('[data-sx-edits-all]').count(), 0);
   for (const words of ['Waiting for your answer', 'Codex in the cloud', 'It asks you', 'Should I drop the old table now?']) assert.ok(asked.includes(words), `the session shows ${words}`);
   assert.equal(await page.locator('#sessionsBody .ag-feed').count(), 0, 'the session replaces the feed');
   const answer = page.locator('[data-sx-field="answer.m_ask"]');
@@ -337,6 +353,7 @@ try {
   await page.locator('[data-sx-session-view="m_sven"]').waitFor();
   assert.match(await page.locator('[data-sx-session-view="m_sven"] .ag-mono-meta').innerText(), /^Sven · main/);
   assert.equal(await page.locator('[data-sx-session-view="m_sven"] [data-sx-field]').count(), 0);
+  assert.equal(await page.locator('[data-sx-session-view="m_sven"] .ag-edit').count(), 0, 'another session shows none of the last one\'s files');
   await page.locator('[data-sx-session-view="m_sven"] [data-sx-open="brd_relay"]', { hasText:'‹ relay' }).click();
   await page.locator('.ag-board[data-sx-board="brd_relay"] .ag-feed').first().waitFor();
 
@@ -471,7 +488,7 @@ try {
   assert.ok(used.right > 300 && used.left > 280 && used.card - used.left - used.right >= 420, `both widened, the board keeps 420px: ${JSON.stringify(used)}`);
   // A post card opens in the right-hand column in place of Working now; x goes back.
   await page.locator('[data-sx-filter="all"]').click();
-  await page.locator('.ag-post[data-sx-post="pst_start"]').click();
+  await page.locator('.ag-feed [data-sx-post="pst_start"]').click();
   await page.locator('.ag-postpanel').waitFor();
   const panel = await page.locator('.ag-postpanel').innerText();
   for (const words of ['Starting the Agents tab', 'Feed first.', 'Commit 0b0ee806 adds routes.', 'In this thread · 2']) assert.ok(panel.toLowerCase().includes(words.toLowerCase()), words);
@@ -481,7 +498,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.ag-postpanel-title')?.textContent === 'The old table is still read');
   await page.locator('[data-sx-post-close]').click();
   await page.locator('#sessionsBody [aria-label="Working now"]').waitFor();
-  await page.locator('.ag-post[data-sx-post="pst_start"]').click();
+  await page.locator('.ag-feed [data-sx-post="pst_start"]').click();
   await page.keyboard.press('Escape');
   await page.locator('#sessionsBody [aria-label="Working now"]').waitFor();
   // New board from the tree opens the same dialog; another tab and back keeps the tree.

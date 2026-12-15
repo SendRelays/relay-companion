@@ -517,6 +517,10 @@ export class RelayClient {
     return this.#req("GET", `/v1/sessions/${encodeURIComponent(sessionId)}`);
   }
 
+  publishSessionEdits(sessions) {
+    return this.#req("POST", "/v1/sessions/edits", { sessions });
+  }
+
   publishSessionObservations(observations, controller) {
     return this.#req("POST", "/v1/sessions/observations", { observations, controller });
   }
@@ -880,6 +884,11 @@ export class RelayClient {
 
   async overrideSessionIntent(intentId) {
     return this.#req("POST", `/v1/session-boards/intents/${encodeURIComponent(intentId)}/override`, {}, { clientName: "relay-app" });
+  }
+
+  /** Every file one of the person's own sessions edited, and when. */
+  async sessionMemberEdits(memberId) {
+    return this.#req("GET", `/v1/session-boards/members/${encodeURIComponent(memberId)}/edits`);
   }
 
   async updateSessionMember(memberId, payload) {

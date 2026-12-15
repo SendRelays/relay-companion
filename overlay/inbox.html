@@ -3480,6 +3480,9 @@
   .ag-status.amber { color:var(--ag-amber); } .ag-status.green { color:var(--ag-green); } .ag-status.red { color:var(--ag-red); } .ag-status.muted { color:var(--ag-muted); }
   .ag-mono-meta { font:12px/normal var(--ag-mono) !important; color:var(--ag-muted); }
   .ag-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .ag-edits { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+  .ag-edit { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 16px; }
+  .ag-edit-path { min-width:0; overflow-wrap:anywhere; font:12px/normal var(--ag-mono); color:var(--ag-text); }
   /* The invitee's pages */
   .ag-choose { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
   .ag-shell:not(.wide) .ag-choose { grid-template-columns:minmax(0, 1fr); }
@@ -11070,6 +11073,9 @@
     selected:null,
     // A session opened from Working now: its member id.
     session:null,
+    // That session's edited files and when, for the person's own sessions;
+    // editsAsked is the session last asked for, editsAll the one shown in full.
+    edits:null, editsAsked:null, editsAll:null,
     board:null, boardId:null, boardError:"", boardGeneration:0,
     // Inline errors by action key, writes in flight, a two-tap confirm ("decline:<id>").
     errors:{}, pending:new Set(), armed:null,
@@ -11190,9 +11196,22 @@
     const id = sessionsState.selected;
     return id && !id.startsWith("invite:") ? id : null;
   }
+  // The open session's edit history: asked for when it opens and with each
+  // refresh of its board. A failed read keeps what is shown.
+  async function loadSessionEdits() {
+    const memberId = sessionsState.session;
+    if (!memberId || !window.relay.sessionsMemberEdits) return;
+    sessionsState.editsAsked = memberId;
+    const { result } = await sessionsCall(window.relay.sessionsMemberEdits, memberId);
+    if (!result || sessionsState.session !== memberId) return;
+    const changed = JSON.stringify(result) !== JSON.stringify(sessionsState.edits);
+    sessionsState.edits = result;
+    if (changed) renderSessions();
+  }
   async function loadSessionBoard() {
     const id = sessionsSelectedBoard();
     if (!id) return;
+    if (sessionsState.session) void loadSessionEdits();
     const generation = ++sessionsState.boardGeneration;
     if (sessionsState.boardId !== id) Object.assign(sessionsState, { board:null, boardId:id, boardError:"" });
     const { result, error, status } = await sessionsCall(window.relay.sessionsBoard, id);
@@ -11256,7 +11275,7 @@
   }
   function sessionsCtx() {
     const s = sessionsState;
-    return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, modal:s.modal, drafts:s.drafts,
+    return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, edits:s.edits, editsAll:s.editsAll, modal:s.modal, drafts:s.drafts,
       localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", who:s.feedWho.get(s.selected) || "everyone", showFinished:s.showFinished, openPost:s.openPost,
       proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed, collapsed:sessionsCollapsed,
       errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
@@ -11395,6 +11414,7 @@
     // Expanding from the small card: the full page fetches what only it shows.
     if (wide && s.overview && sessionsEnabled()) {
       if (sessionsSelectedBoard() && s.boardId !== sessionsSelectedBoard()) void loadSessionBoard().then(() => renderSessions());
+      if (s.session && s.editsAsked !== s.session) void loadSessionEdits();
       const firstRun = !(s.overview.boards || []).length && !(s.overview.invites || []).length;
       if (firstRun && s.localRepos === null && !s.localReposLoading) {
         s.localReposLoading = true;
@@ -11701,6 +11721,7 @@
       else { Object.assign(s, { session:memberId, modal:null, answer:null, openPost:null }); renderSessions({ force:true }); sessionsScrollTop(); }
       return;
     }
+    if ((el = hit("data-sx-edits-all"))) { s.editsAll = el.getAttribute("data-sx-edits-all"); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-collapse"))) { sessionsCollapsed.toggle(el.getAttribute("data-sx-collapse")); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-open"))) { selectSessions(el.getAttribute("data-sx-open")); return; }
     if ((el = hit("data-sx-link"))) {

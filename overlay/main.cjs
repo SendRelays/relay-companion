@@ -10688,6 +10688,7 @@ const orgRepoSync = createOrgRepoSync({
 });
 ipcMain.handle("relay:sessionsOverview", (_e, timeZone) => sessionBoardCall((c) => c.sessionOverview({ timeZone: String(timeZone || "").slice(0, 64) }).then((overview) => { orgRepoSync.afterOverview(overview).catch(() => {}); return overview; })));
 ipcMain.handle("relay:sessionsBoard", (_e, boardId) => sessionBoardCall((c) => c.sessionBoard(String(boardId || ""))));
+ipcMain.handle("relay:sessionsMemberEdits", (_e, memberId) => sessionBoardCall((c) => c.sessionMemberEdits(String(memberId || ""))));
 ipcMain.handle("relay:sessionsBoardUpdate", (_e, boardId, input) => sessionBoardCall((c) => c.updateSessionBoard(String(boardId || ""), {
   ...(typeof input?.name === "string" ? { name: input.name.trim().slice(0, 120) } : {}),
   ...(typeof input?.endeavour === "string" ? { endeavour: input.endeavour.trim().slice(0, 120) } : {}),

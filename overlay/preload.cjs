@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld("relay", {
   // the tab is open; the four writes are the person's own acts.
   sessionsOverview: (timeZone) => ipcRenderer.invoke("relay:sessionsOverview", String(timeZone || "")),
   sessionsBoard: (boardId) => ipcRenderer.invoke("relay:sessionsBoard", String(boardId || "")),
+  sessionsMemberEdits: (memberId) => ipcRenderer.invoke("relay:sessionsMemberEdits", String(memberId || "")),
   sessionsBoardUpdate: (boardId, input = {}) => ipcRenderer.invoke("relay:sessionsBoardUpdate", String(boardId || ""), input || {}),
   sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || "")),
   sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {}),

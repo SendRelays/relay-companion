@@ -114,7 +114,7 @@ test("main proxies the six calls behind the sessionBoards row, with the server's
   assert.match(main, /const sessionBoardCall = async \(fn\) => \{\s*if \(currentProductFeatures\(\)\.sessionBoards !== true\)/);
   assert.match(main, /code = error && error\.body && typeof error\.body\.error === "string" \? error\.body\.error : ""/);
   for (const [channel, method] of [
-    ["relay:sessionsOverview", "sessionOverview"], ["relay:sessionsBoard", "sessionBoard"], ["relay:sessionsBoardUpdate", "updateSessionBoard"],
+    ["relay:sessionsOverview", "sessionOverview"], ["relay:sessionsBoard", "sessionBoard"], ["relay:sessionsMemberEdits", "sessionMemberEdits"], ["relay:sessionsBoardUpdate", "updateSessionBoard"],
     ["relay:sessionsIntentOverride", "overrideSessionIntent"], ["relay:sessionsMemberUpdate", "updateSessionMember"], ["relay:sessionsPersonNote", "personSessionNote"],
   ]) {
     assert.match(main, new RegExp(`ipcMain\\.handle\\("${channel}",[^\\n]*sessionBoardCall\\(\\(c\\) => c\\.${method}\\(`), channel);

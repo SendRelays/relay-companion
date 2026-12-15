@@ -1284,6 +1284,33 @@
     return session.person ? `${provider} on ${firstName(session.person)}’s computer` : `${provider} on this computer`;
   }
 
+  /** "Today, 14:02–14:40", "12 Dec, 09:10 – 15 Dec, 14:40": when a file was first and last edited. */
+  function editedWhen(file, now) {
+    const stamp = file?.lastAt || file?.firstAt;
+    if (!stamp) return "";
+    const first = file.firstAt || stamp;
+    const day = (at) => (sameDay(at, now) ? "Today" : new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }));
+    if (!sameDay(first, stamp)) return `${day(first)}, ${clock(first)} – ${day(stamp)}, ${clock(stamp)}`;
+    return clock(first) === clock(stamp) ? `${day(stamp)}, ${clock(stamp)}` : `${day(stamp)}, ${clock(first)}–${clock(stamp)}`;
+  }
+
+  const EDITS_SHOWN = 20;
+  /** Every file the person's own session edited, committed or not, and when. */
+  function editHistoryHtml(session, ctx) {
+    const edits = ctx?.edits;
+    if (session.person || !edits?.known || edits.memberId !== session.memberId || !list(edits.files).length) return "";
+    const now = ctx?.now ?? Date.now();
+    const files = list(edits.files);
+    const shown = ctx.editsAll === session.memberId ? files : files.slice(0, EDITS_SHOWN);
+    const total = Number.isInteger(edits.fileCount) ? edits.fileCount : files.length;
+    const beyond = shown.length === files.length ? total - files.length : 0;
+    const rows = shown.map((file) => {
+      const count = Number(file.edits) || 1;
+      return `<li class="ag-edit"><span class="ag-edit-path">${esc(file.path)}</span><span class="ag-small ag-muted">${esc([`${count} edit${count === 1 ? "" : "s"}`, editedWhen(file, now)].filter(Boolean).join(" · "))}</span></li>`;
+    }).join("");
+    return `${sectionLabel(esc(`Every file it edited · ${total}`))}<ul class="ag-edits">${rows}</ul>${shown.length < files.length ? `<p class="ag-small">${textLink(esc(`Show ${files.length - shown.length} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` The ${beyond} edited longest ago ${beyond === 1 ? "is" : "are"} not listed.` : ""} Files changed by commands it ran are not listed. Only you see this.`)}</p>`;
+  }
+
   function sessionPageHtml(session, board, parent, ctx) {
     const now = ctx?.now ?? Date.now();
     const key = `member:${session.memberId}`;
@@ -1321,6 +1348,7 @@
       ${sent ? para(esc(`Sent: “${sent}”. It reads your answer at its next step.`), "muted") : ""}
       ${plan.length ? `${sectionLabel("Its plan")}${plan.map((goal) => para(esc(goal), "text")).join("")}` : ""}
       ${files.length ? `${sectionLabel("Files it changed")}<p class="ag-chips">${files.map((file) => chipHtml(file)).join("")}</p>` : ""}
+      ${editHistoryHtml(session, ctx)}
       ${overlaps ? `${sectionLabel("Overlaps")}${overlaps}` : ""}
     </div>`;
   }

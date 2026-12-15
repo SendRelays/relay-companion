@@ -1,5 +1,6 @@
 import { HEARTBEAT_DIRTY_CACHE_MS, sessionCheckout, sessionWorkspace } from "./session-workspace.js";
-import { sessionOwnEdits } from "./session-edits.js";
+import { editReadBudget, sessionOwnEdits } from "./session-edits.js";
+import { publishEditHistories, rowTranscript } from "./session-edit-history.js";
 import { randomUUID, createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { commandExists } from "./command-path.js";
@@ -1141,13 +1142,6 @@ const heartbeatWorkspace = (folder) => sessionWorkspace(folder, { dirtyTtlMs: HE
 const heartbeatIdentity = (folder) => sessionCheckout(folder, { ttlMs: IDENTITY_CACHE_MS });
 const HEARTBEAT_EDITED_FILES = 100;
 
-/** The transcript a directory row was read from, for its own edits (session-edits.js). */
-function observationTranscript(row) {
-  if (row.provider === "claude") return row.nativeRef?.transcriptPath || "";
-  if (row.provider === "codex") return row.nativeRef?.sessionPath || "";
-  return "";
-}
-
 export async function withCheckouts(observations, { checkout = heartbeatWorkspace, identify = heartbeatIdentity, ownEdits = sessionOwnEdits } = {}) {
   const folders = [];
   for (const row of observations) {
@@ -1177,6 +1171,8 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
       } catch {}
     }),
   ]);
+  // One allowance for every transcript read in this pass.
+  const budget = editReadBudget();
   return Promise.all(observations.map(async (row) => {
     const value = found.get(row.cwd);
     if (!value) return repos.has(row.cwd) ? { ...row, repo: repos.get(row.cwd) } : row;
@@ -1190,10 +1186,11 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
     try {
       editedFiles = await ownEdits({
         provider: row.provider,
-        transcriptPath: observationTranscript(row),
+        transcriptPath: rowTranscript(row),
         workspace: value,
         cwd: row.cwd,
         cachedOnly: !live,
+        budget,
       });
     } catch {
       editedFiles = undefined;
@@ -1240,6 +1237,7 @@ export async function runSessionDirectoryOnce({
   tasksOnly = false,
   publishLedger = defaultSessionPublishLedger,
   cache = cachePublishedSessions,
+  publishEdits = publishEditHistories,
   now = Date.now,
 } = {}) {
   // Owned chat agents are user-visible foreground work. Claim them before the
@@ -1291,6 +1289,11 @@ export async function runSessionDirectoryOnce({
   cache(directory);
   for (const operation of ordinary) {
     await claim(operation);
+  }
+  // Last, so a long transcript never holds up the sessions or the work above.
+  if (!tasksOnly) {
+    try { await publishEdits({ client, observations }); }
+    catch (error) { log(`session edit history not sent: ${error?.message || error}`); }
   }
   return { sessions: directory.sessions || [], queuedOperations: inbox.operations?.length || 0 };
 }

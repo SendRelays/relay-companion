@@ -247,6 +247,8 @@ const ALREADY_REPORTED_ELSEWHERE = [
 const NOT_YET_REPORTED = [];
 // Configuration, identities, ownership, leases, caches and content: no failure reason.
 const NOT_FAILURE_RECORDS = [
+  // What was last sent of each session's edited files (session-edit-history.js).
+  "session-edits-sent.json",
   ".claude.json", ".codex-global-state.json", ".meta.json", ".request.json", "agent-authorization.json",
   "agent-companion-pairing.json", "agent-protocol.json", "agent-rules.json", "anonymous-sessions.json",
   "application-handoff-complete.json", "authorization.json", "bridge.json", "broker-v1.json", "busy.json",

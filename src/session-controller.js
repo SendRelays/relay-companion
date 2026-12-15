@@ -1,5 +1,5 @@
 import { HEARTBEAT_DIRTY_CACHE_MS, sessionCheckout, sessionWorkspace } from "./session-workspace.js";
-import { editReadBudget, sessionOwnEdits } from "./session-edits.js";
+import { editReadBudget, sessionOwnEdits, settleCommandEdits } from "./session-edits.js";
 import { publishEditHistories, rowTranscript } from "./session-edit-history.js";
 import { randomUUID, createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -1142,7 +1142,7 @@ const heartbeatWorkspace = (folder) => sessionWorkspace(folder, { dirtyTtlMs: HE
 const heartbeatIdentity = (folder) => sessionCheckout(folder, { ttlMs: IDENTITY_CACHE_MS });
 const HEARTBEAT_EDITED_FILES = 100;
 
-export async function withCheckouts(observations, { checkout = heartbeatWorkspace, identify = heartbeatIdentity, ownEdits = sessionOwnEdits } = {}) {
+export async function withCheckouts(observations, { checkout = heartbeatWorkspace, identify = heartbeatIdentity, ownEdits = sessionOwnEdits, settleEdits = settleCommandEdits } = {}) {
   const folders = [];
   for (const row of observations) {
     if (!row?.cwd || !CHECKOUT_STATES.has(row.state) || folders.includes(row.cwd)) continue;
@@ -1173,6 +1173,11 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
   ]);
   // One allowance for every transcript read in this pass.
   const budget = editReadBudget();
+  try {
+    await settleEdits(observations
+      .filter((row) => row?.cwd && CHECKOUT_STATES.has(row.state) && found.get(row.cwd)?.worktree)
+      .map((row) => ({ provider: row.provider, transcriptPath: rowTranscript(row), cwd: row.cwd, workspace: found.get(row.cwd) })), { budget });
+  } catch {}
   return Promise.all(observations.map(async (row) => {
     const value = found.get(row.cwd);
     if (!value) return repos.has(row.cwd) ? { ...row, repo: repos.get(row.cwd) } : row;

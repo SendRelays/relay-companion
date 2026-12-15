@@ -1308,7 +1308,7 @@
       const count = Number(file.edits) || 1;
       return `<li class="ag-edit"><span class="ag-edit-path">${esc(file.path)}</span><span class="ag-small ag-muted">${esc([`${count} edit${count === 1 ? "" : "s"}`, editedWhen(file, now)].filter(Boolean).join(" · "))}</span></li>`;
     }).join("");
-    return `${sectionLabel(esc(`Every file it edited · ${total}`))}<ul class="ag-edits">${rows}</ul>${shown.length < files.length ? `<p class="ag-small">${textLink(esc(`Show ${files.length - shown.length} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` The ${beyond} edited longest ago ${beyond === 1 ? "is" : "are"} not listed.` : ""} Files changed by commands it ran are not listed. Only you see this.`)}</p>`;
+    return `${sectionLabel(esc(`Every file it edited · ${total}`))}<ul class="ag-edits">${rows}</ul>${shown.length < files.length ? `<p class="ag-small">${textLink(esc(`Show ${files.length - shown.length} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` The ${beyond} edited longest ago ${beyond === 1 ? "is" : "are"} not listed.` : ""} Files its commands changed are included when Relay can tell the change was this session's. Only you see this.`)}</p>`;
   }
 
   function sessionPageHtml(session, board, parent, ctx) {

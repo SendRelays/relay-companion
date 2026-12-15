@@ -60,6 +60,19 @@ export function parsePorcelainZ(output) {
   return summarizePorcelainZ(output).files;
 }
 
+const splitZ = (output) => String(output || "").split("\0").map((name) => name.replace(/^\n+/, "")).filter(Boolean);
+
+/** The files in untracked folders, which git status names only as "folder/". */
+export async function untrackedFiles(worktree, folders) {
+  if (!folders.length) return [];
+  return splitZ(await git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...folders.slice(0, 50)], worktree, 4_000));
+}
+
+/** The files in commits made in this checkout since then; pulled ones are not among them. */
+export async function commitsSince(worktree, sinceMs) {
+  return splitZ(await git(["log", "--walk-reflogs", "--grep-reflog=^commit", `--since=${new Date(sinceMs).toISOString()}`, "-n", "50", "--name-only", "--format=", "-z"], worktree, 4_000));
+}
+
 function cached(map, key, ttlMs, load, now) {
   const hit = map.get(key);
   if (hit?.value && now - hit.at < ttlMs) return Promise.resolve(hit.value);

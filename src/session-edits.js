@@ -7,9 +7,11 @@
 // committed or thrown away, by whoever does it, with no timer.
 //
 // What is read: Claude Code's Edit, MultiEdit, Write and NotebookEdit tool
-// calls, and Codex's apply_patch file headers. Edits a session makes through
-// a shell command (sed -i, a redirect, git checkout) are not visible here; the
-// checkout's own uncommitted list still shows them.
+// calls and the files it records a Bash command changed (bashEditDiff); Codex's
+// FileChange items, or the apply_patch file headers of a Codex too old to write
+// those. Files that only git moved (a pull, a checkout) are not edits. When a
+// command ran is kept too: session-command-edits.js uses it to settle what one
+// transcript cannot tell.
 //
 // Each file also carries when this session first and last edited it and how
 // many times, for the session's page. An edit Claude Code reports as failed or
@@ -32,6 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import atomicJson from "./atomic-json.cjs";
 import { configDir } from "./config.js";
+import { comparable, resetCommandEditsCache, settle, TOOL_EDIT_MS, withOutcome } from "./session-command-edits.js";
 
 const CHUNK_BYTES = 1024 * 1024;
 // A longer line is skipped: decoding and parsing it is what the heap cannot hold.
@@ -48,10 +51,19 @@ const SAVED_FOR_MS = 60 * 86_400_000;
 const ANCHOR_BYTES = 64;
 const READ_BUDGET_MS = 2_000;
 const CLAUDE_EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+const CLAUDE_COMMAND_TOOLS = new Set(["Bash", "PowerShell"]);
+const MAX_OPEN_CALLS = 50;
+const MAX_RECENT_EDITS = 120;
+const MAX_WINDOWS = 40;
+// A file that changes during a longer command (a build, a test run, a server)
+// may well have been changed by someone else.
+const ATTRIBUTE_WITHIN_MS = 120_000;
+// git commands that put other people's or earlier work in the folder.
+const GIT_MOVES = /(?:^|[\n;&|({])\s*(?:git(?:\s+-{1,2}[\w-]+(?:=\S+)?(?:\s+(?!(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|clone|am|worktree)\b)[^\s;&|-]\S*)?)*\s+(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|clone|am|worktree)|gh\s+pr\s+checkout)\b/;
 const PATCH_HEADER = /\*\*\* (?:Update|Add|Delete) File: ([^\r\n]+)|\*\*\* Move to: ([^\r\n]+)/g;
 const WANTED = {
   claude: ['"tool_use"', '"is_error":true'].map((text) => Buffer.from(text)),
-  codex: ["File: ", "Move to: "].map((text) => Buffer.from(text)),
+  codex: ["File: ", "Move to: ", '"FileChange"', '"CommandExecution"'].map((text) => Buffer.from(text)),
 };
 const scans = new Map();
 
@@ -62,17 +74,18 @@ export function editReadBudget(ms = READ_BUDGET_MS, now = Date.now) {
 }
 
 function newScan() {
-  return { offset: 0, skipping: false, anchor: "", files: new Map(), pending: [], complete: false, live: false, size: -1, mtimeMs: -1, savedOffset: 0, savedAt: 0 };
+  return { offset: 0, skipping: false, anchor: "", files: new Map(), pending: [], open: new Map(), recent: [], windows: [], records: false, items: false, complete: false, live: false, size: -1, mtimeMs: -1, savedOffset: 0, savedAt: 0 };
 }
 
 function remember(key, value) {
   scans.delete(key);
   scans.set(key, value);
   let paths = 0;
-  for (const scan of scans.values()) paths += scan.files.size;
+  const size = (scan) => scan.files.size + scan.recent.length;
+  for (const scan of scans.values()) paths += size(scan);
   for (const [oldest, scan] of scans) {
     if (oldest === key || (scans.size <= MAX_CACHED_TRANSCRIPTS && paths <= MAX_CACHED_PATHS)) break;
-    paths -= scan.files.size;
+    paths -= size(scan);
     scans.delete(oldest);
   }
 }
@@ -108,6 +121,56 @@ function undoEdit(scan, callId) {
   else if (before) file.last = before;
 }
 
+const copied = (text) => Buffer.from(text).toString();
+function pushLimited(list, item, limit) {
+  list.push(item);
+  if (list.length > limit) list.shift();
+}
+
+/** An edit tool changed a file. */
+function toolEdit(scan, value, at, callId = "") {
+  addEdit(scan, value, at, callId);
+  if (typeof value === "string" && value.trim() && at) {
+    pushLimited(scan.recent, { path: copied(value.trim()), start: at, end: at + TOOL_EDIT_MS, before: 0, named: false, tool: true }, MAX_RECENT_EDITS);
+  }
+}
+
+/** A call whose result is wanted: the line holding it is found by its id. */
+function openCall(scan, id, call) {
+  if (typeof id !== "string" || !id) return;
+  scan.open.set(copied(id), call);
+  if (scan.open.size > MAX_OPEN_CALLS) scan.open.delete(scan.open.keys().next().value);
+}
+
+/** A command ran without saying what it changed. */
+function addWindow(scan, start, end, moved) {
+  if (!start || !end || end < start) return;
+  pushLimited(scan.windows, { start, end, attribute: !moved && end - start <= ATTRIBUTE_WITHIN_MS }, MAX_WINDOWS);
+}
+
+function claudeCommandEnded(scan, call, item, row) {
+  const end = rowTime(row);
+  const result = row.toolUseResult;
+  const record = result?.bashEditDiff;
+  if (record) scan.records = true;
+  if (call.moved) { addWindow(scan, call.at, end, true); return; }
+  const failed = item.is_error === true;
+  if (record && !record.unavailable && !failed) {
+    const changed = Array.isArray(record.changedFiles) ? record.changedFiles : (record.files || []).map((file) => file?.filePath);
+    for (const name of changed) {
+      if (typeof name !== "string" || !name.trim()) continue;
+      const before = scan.files.get(name.trim())?.last || 0;
+      addEdit(scan, name, end);
+      const named = Boolean(call.text?.includes(name.trim().split(/[\\/]/).pop()));
+      pushLimited(scan.recent, { path: copied(name.trim()), start: call.at, end, before, named, tool: false }, MAX_RECENT_EDITS);
+    }
+    return;
+  }
+  // A Claude Code that keeps these records leaves one out when nothing changed.
+  if (!record && scan.records && call.tool === "Bash" && !failed && !result?.backgroundTaskId) return;
+  addWindow(scan, call.at, end, false);
+}
+
 function rowTime(row) {
   const at = Date.parse(row?.timestamp || "");
   return Number.isFinite(at) ? at : 0;
@@ -137,30 +200,75 @@ function strings(value, out = [], depth = 0) {
 
 /** The edits in one Claude Code transcript line (paths absolute, as the tool received them). */
 export function claudeEdits(line, scan) {
-  if (!line.includes('"tool_use"') && !line.includes('"is_error":true')) return;
   let row;
   try { row = JSON.parse(line); } catch { return; }
-  const content = row?.message?.content;
+  // Claude Code also writes rows that repeat whole requests; those calls were read already.
+  if (row?.type !== "assistant" && row?.type !== "user") return;
+  const content = row.message?.content;
   if (!Array.isArray(content)) return;
   for (const item of content) {
-    if (item?.type === "tool_result" && item.is_error === true) undoEdit(scan, item.tool_use_id);
-    if (item?.type !== "tool_use" || !CLAUDE_EDIT_TOOLS.has(item.name)) continue;
-    addEdit(scan, item.input?.file_path || item.input?.notebook_path, rowTime(row), typeof item.id === "string" ? item.id : "");
+    if (item?.type === "tool_result") {
+      if (item.is_error === true) undoEdit(scan, item.tool_use_id);
+      const call = scan.open.get(item.tool_use_id);
+      if (call && scan.open.delete(item.tool_use_id)) claudeCommandEnded(scan, call, item, row);
+    }
+    if (item?.type !== "tool_use") continue;
+    if (CLAUDE_COMMAND_TOOLS.has(item.name) && typeof item.input?.command === "string") {
+      openCall(scan, item.id, { at: rowTime(row), tool: item.name, moved: GIT_MOVES.test(item.input.command), text: item.input.command });
+      continue;
+    }
+    if (!CLAUDE_EDIT_TOOLS.has(item.name)) continue;
+    toolEdit(scan, item.input?.file_path || item.input?.notebook_path, rowTime(row), typeof item.id === "string" ? item.id : "");
   }
 }
 
-/** The edits in one Codex rollout line (paths as the patch wrote them: usually relative to the session's folder). */
+/** What a newer Codex writes when a tool finished: the files a patch changed, or a command that ran. */
+function codexItem(scan, payload, row) {
+  const item = payload.item;
+  if (item?.type !== "FileChange" && item?.type !== "CommandExecution") return;
+  if (!scan.items) {
+    // Its patches are written twice: take back what was read from the calls still running.
+    scan.items = true;
+    for (const id of scan.open.keys()) while (scan.pending.some(([call]) => call === id)) undoEdit(scan, id);
+    scan.open.clear();
+  }
+  const end = Number(payload.completed_at_ms) || rowTime(row);
+  if (item.type === "CommandExecution") {
+    const took = (Number(item.duration?.secs) || 0) * 1000 + (Number(item.duration?.nanos) || 0) / 1e6;
+    const command = Array.isArray(item.command) ? item.command.at(-1) : item.command;
+    addWindow(scan, Number(payload.started_at_ms) || Math.round(end - took), end, GIT_MOVES.test(String(command || "")));
+    return;
+  }
+  if (item.status !== "completed") return;
+  for (const [name, change] of Object.entries(item.changes || {})) {
+    toolEdit(scan, name, end);
+    if (change?.move_path) toolEdit(scan, change.move_path, end);
+  }
+}
+
+/**
+ * The edits in one Codex rollout line. An older Codex only has the patch as
+ * the model wrote it: its paths are usually relative to the session's folder.
+ */
 export function codexEdits(line, scan) {
-  if (!line.includes("File: ") && !line.includes("Move to: ")) return;
   let row;
   try { row = JSON.parse(line); } catch { return; }
-  // Only the model's own tool calls count, not text that quotes a patch.
   const payload = row?.payload;
   const type = String(payload?.type || "");
-  if (!/call/.test(type)) return;
+  if (type === "item_completed") { codexItem(scan, payload, row); return; }
+  // Only the model's own tool calls count, not text that quotes a patch.
+  if (scan.items || !/call/.test(type)) return;
+  const callId = typeof payload.call_id === "string" ? payload.call_id : "";
+  if (type.endsWith("_output")) {
+    if (scan.open.delete(callId)) scan.pending = scan.pending.filter(([id]) => id !== callId);
+    return;
+  }
   for (const text of strings(payload)) {
     if (!text.includes("*** ")) continue;
-    for (const match of text.matchAll(PATCH_HEADER)) addEdit(scan, match[1] || match[2], rowTime(row));
+    for (const match of text.matchAll(PATCH_HEADER)) {
+      addEdit(scan, match[1] || match[2], rowTime(row), callId);
+      openCall(scan, callId, {});
+    }
   }
 }
 
@@ -186,7 +294,7 @@ async function readLines(handle, scan, end, wanted, onLine, budget) {
       const tail = chunk.subarray(from, newline);
       if (!scan.skipping && carried + tail.length <= MAX_LINE_BYTES) {
         const line = carried ? Buffer.concat([...carry, tail]) : tail;
-        if (wanted.some((text) => line.includes(text))) onLine(line.toString("utf8"));
+        if (wanted.some((text) => line.includes(text)) || [...scan.open.keys()].some((id) => line.includes(id))) onLine(line.toString("utf8"));
       }
       carry = [];
       carried = 0;
@@ -208,16 +316,24 @@ async function readLines(handle, scan, end, wanted, onLine, budget) {
 }
 
 const savedDir = () => path.join(configDir(), "session-edits");
-const savedPath = (key) => path.join(savedDir(), `${createHash("sha256").update(key).digest("hex").slice(0, 40)}.json`);
+const savedPath = (key, kind = "") => path.join(savedDir(), `${createHash("sha256").update(key).digest("hex").slice(0, 40)}${kind}.json`);
+const outcomePath = (key) => savedPath(key, "-commands");
+// 2: command edits. Places saved before that skipped them, so those start over.
+const SAVED_VERSION = 2;
 
 /** The place a transcript was read up to before this process started. */
 async function loadScan(key) {
   try {
     const saved = JSON.parse(await fs.promises.readFile(savedPath(key), "utf8"));
-    if (saved?.version !== 1 || saved.key !== key || !Number.isInteger(saved.offset) || !Array.isArray(saved.files)) return null;
+    if (saved?.version !== SAVED_VERSION || saved.key !== key || !Number.isInteger(saved.offset) || !Array.isArray(saved.files)) return null;
     const scan = { ...newScan(), offset: saved.offset, skipping: saved.skipping === true, anchor: String(saved.anchor || ""), savedOffset: saved.offset, savedAt: Date.now() };
     for (const [name, first, last, edits] of saved.files) scan.files.set(String(name), { first: Number(first) || 0, last: Number(last) || 0, edits: Number(edits) || 1 });
     scan.pending = Array.isArray(saved.pending) ? saved.pending.filter((item) => Array.isArray(item) && item.length === 3) : [];
+    for (const [id, call] of saved.open || []) scan.open.set(String(id), call);
+    for (const [name, start, end, before, named, tool] of saved.recent || []) scan.recent.push({ path: String(name), start, end, before, named: named === 1, tool: tool === 1 });
+    for (const [start, end, attribute] of saved.windows || []) scan.windows.push({ start, end, attribute: attribute === 1 });
+    scan.records = saved.records === true;
+    scan.items = saved.items === true;
     return scan;
   } catch {
     return null;
@@ -244,8 +360,13 @@ function saveScan(key, scan, now = Date.now()) {
   scan.savedAt = now;
   try {
     atomicJson.atomicWriteFileSync(savedPath(key), JSON.stringify({
-      version: 1, key, offset: scan.offset, skipping: scan.skipping, anchor: scan.anchor, pending: scan.pending,
+      version: SAVED_VERSION, key, offset: scan.offset, skipping: scan.skipping, anchor: scan.anchor, pending: scan.pending,
       files: [...scan.files].map(([name, file]) => [name, file.first, file.last, file.edits]),
+      // Not the command's text: it can be long, and only weighs in a tie.
+      open: [...scan.open].map(([id, { text, ...call }]) => [id, call]),
+      recent: scan.recent.map((edit) => [edit.path, edit.start, edit.end, edit.before, edit.named ? 1 : 0, edit.tool ? 1 : 0]),
+      windows: scan.windows.map((window) => [window.start, window.end, window.attribute ? 1 : 0]),
+      records: scan.records, items: scan.items,
     }));
     pruneSaved(now);
   } catch {}
@@ -296,7 +417,7 @@ function inTurn(work) {
 }
 
 /**
- * The files one transcript's own edit tools touched, as written there, each
+ * The files one transcript's session changed, as written there, each
  * with its first and last edit time and edit count. `complete` is false while
  * a long transcript is still being read through. Null when it cannot be read.
  * `live` marks a session read while it ran, whose edits are its claim.
@@ -308,12 +429,24 @@ export async function transcriptEdits(provider, transcriptPath, { budget, live =
   const scan = await inTurn(() => scanTranscript(provider, filePath, key, budget));
   if (!scan) return null;
   if (live) scan.live = true;
-  return { files: scan.files, complete: scan.complete };
+  return { files: await withOutcome(scan.files, outcomePath(key)), complete: scan.complete };
 }
 
-function comparable(value) {
-  const normal = value.replace(/\\/g, "/").replace(/\/+$/, "");
-  return process.platform === "win32" || process.platform === "darwin" ? normal.toLowerCase() : normal;
+/**
+ * Settle which running session's command changed which file, for what one
+ * transcript cannot tell (session-command-edits.js). Run by the background
+ * service before it publishes; `sessions` are { provider, transcriptPath, cwd, workspace }.
+ */
+export async function settleCommandEdits(sessions, { budget = editReadBudget() } = {}) {
+  const ready = [];
+  for (const { provider, transcriptPath, cwd, workspace } of sessions) {
+    const filePath = String(transcriptPath || "").trim();
+    if (!filePath || !WANTED[provider] || !workspace?.worktree || !(workspace.dirtySet instanceof Set)) continue;
+    const key = `${provider}:${filePath}`;
+    const scan = await inTurn(() => scanTranscript(provider, filePath, key, budget));
+    if (scan) ready.push({ scan, file: outcomePath(key), cwd: cwd || workspace.worktree, workspace });
+  }
+  await settle(ready);
 }
 
 /** A path an edit tool was given, as a path inside `root`, or "" when it lies outside. */
@@ -400,8 +533,9 @@ export async function sessionOwnEdits({ provider, transcriptPath, workspace, cwd
   if (!workspace?.worktree || !(workspace.dirtySet instanceof Set)) return undefined;
   let edits;
   if (cachedOnly) {
-    const scan = scans.get(`${provider}:${String(transcriptPath || "").trim()}`);
-    edits = scan?.live ? scan : null;
+    const key = `${provider}:${String(transcriptPath || "").trim()}`;
+    const scan = scans.get(key);
+    edits = scan?.live ? { files: await withOutcome(scan.files, outcomePath(key)), complete: scan.complete } : null;
   } else {
     edits = await transcriptEdits(provider, transcriptPath, { budget, live: true });
   }
@@ -411,4 +545,5 @@ export async function sessionOwnEdits({ provider, transcriptPath, workspace, cwd
 
 export function resetSessionEditsCache() {
   scans.clear();
+  resetCommandEditsCache();
 }

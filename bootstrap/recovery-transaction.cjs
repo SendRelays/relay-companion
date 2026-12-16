@@ -11,6 +11,7 @@
 // is a canonical runtime transaction currently owned by a live process?
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { processAlive, nativeProcessIdentity, liveLockParticipants, write } = require("./recovery-launcher.cjs");
 
 // An admitted update request older than this is debris from a worker that died
@@ -87,6 +88,13 @@ const DOWNLOAD_WATCH_POLLS = 27;
 // (25 minutes), never for ever.
 const DOWNLOAD_SILENT_TRUST_MS = 30 * 60_000;
 
+// Who a process is, asked with patience. Windows answers through PowerShell,
+// and on a PC at full load with its memory used up PowerShell took 15 seconds
+// just to start (2026-12-16), so the usual 5-second limit says "unknown" on
+// exactly the computers where downloads freeze. Used twice per download, never
+// in a loop: when a holder records itself, and before it is stopped.
+const patientIdentity = pid => nativeProcessIdentity(pid, { run: (command, args, options) => spawnSync(command, args, { ...options, timeout: 45_000 }) });
+
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const within = (since, limit, at) => Number.isFinite(since) && Math.abs(at - since) < limit;
 const sameHolder = (a, b) => Boolean(a && b) && a.pid === b.pid && a.nonce === b.nonce && a.at === b.at;
@@ -117,7 +125,7 @@ async function watchDownload(lockFile, { holder = read(lockFile), now = Date.now
 // Stop a holder that watchDownload called stuck. Only the exact process that
 // wrote the record is ever stopped: a number that now belongs to another
 // program, or a process whose birth cannot be read, is left alone.
-async function stopStuckDownload(holder, { homeDir, now = Date.now, sleep = pause, alive = processAlive, identity = nativeProcessIdentity,
+async function stopStuckDownload(holder, { homeDir, now = Date.now, sleep = pause, alive = processAlive, identity = patientIdentity,
   kill = pid => process.kill(pid, "SIGKILL") } = {}) {
   if (!Number.isInteger(holder?.pid) || holder.pid <= 0 || holder.pid === process.pid || !holder.processIdentity) return false;
   if (identity(holder.pid) !== holder.processIdentity) return false;
@@ -169,4 +177,4 @@ function workerLostLock(error) {
   return /recovery-worker-exit-75$/.test(String(error?.message || error || ""));
 }
 
-module.exports = { judgeDownload, watchDownload, stopStuckDownload, stopStuckInstaller, DOWNLOAD_IN_PROGRESS, DOWNLOAD_STALL_MS, DOWNLOAD_SILENT_TRUST_MS, DOWNLOAD_WATCH_POLLS, inFlightTransaction, liveOwner, workerLostLock, REQUEST_IN_FLIGHT_MAX_MS, WORKER_EXIT_TRANSACTION_IN_PROGRESS };
+module.exports = { patientIdentity, judgeDownload, watchDownload, stopStuckDownload, stopStuckInstaller, DOWNLOAD_IN_PROGRESS, DOWNLOAD_STALL_MS, DOWNLOAD_SILENT_TRUST_MS, DOWNLOAD_WATCH_POLLS, inFlightTransaction, liveOwner, workerLostLock, REQUEST_IN_FLIGHT_MAX_MS, WORKER_EXIT_TRANSACTION_IN_PROGRESS };

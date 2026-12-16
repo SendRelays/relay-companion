@@ -424,6 +424,10 @@ function prepareResumableArtifact({ homeDir = os.homedir(), version, artifact, n
   const readHolder = (target) => { try { return JSON.parse(fs.readFileSync(target, "utf8")); } catch { return null; } };
   const live = (holder) => liveOwner(holder, { alive, identity });
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  // Without its identity on record this process could never be told apart from
+  // a later one with the same number, and so never be stopped if it froze.
+  // Asked before the claim: it can take long, and others wait for the claim.
+  const self = identity(process.pid) || patientIdentity(process.pid) || null;
   // Reading the record, judging it and replacing it is one step. Without this,
   // two installers starting in the same instant could each remove the other's
   // fresh record and both write to one file.
@@ -433,7 +437,7 @@ function prepareResumableArtifact({ homeDir = os.homedir(), version, artifact, n
   const nonce = crypto.randomBytes(8).toString("hex");
   const startedAt = now();
   const record = { schema: 2, pid: process.pid, nonce, at: startedAt, version: String(version),
-    processIdentity: identity(process.pid) || null, phase: "downloading", activityAt: startedAt,
+    processIdentity: self, phase: "downloading", activityAt: startedAt,
     receivedBytes: 0, totalBytes: Number(artifact?.bytes) || null, ...owner };
   try {
     // One target at a time: a partial for another version or build is dead weight.
@@ -481,7 +485,8 @@ function prepareResumableArtifact({ homeDir = os.homedir(), version, artifact, n
 // setup (the default) never waits for either and downloads its own copy.
 async function claimArtifact({ homeDir, version, artifact, owner, whenInUse, log, sleep, holds = {}, prepare = prepareResumableArtifact }) {
   let partial = null;
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  // Up to a minute: whoever is claiming may need seconds for it on a slow PC.
+  for (let attempt = 0; attempt < 120; attempt += 1) {
     try { partial = prepare({ homeDir, version, artifact, owner }); } catch (error) { partial = { ok: false, reason: error.message }; }
     if (partial.ok) return partial;
     if (partial.reason === "partial-claim-busy") { await sleep(500); continue; }
@@ -805,7 +810,7 @@ function forwardActiveCanonicalCli(args = process.argv.slice(2), {
 }
 
 const { acquireCanonicalLock, processAlive, nativeProcessIdentity } = require("./recovery-launcher.cjs");
-const { liveOwner, watchDownload, stopStuckDownload, DOWNLOAD_IN_PROGRESS } = require("./recovery-transaction.cjs");
+const { liveOwner, patientIdentity, watchDownload, stopStuckDownload, DOWNLOAD_IN_PROGRESS } = require("./recovery-transaction.cjs");
 
 function atomicWriteJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });

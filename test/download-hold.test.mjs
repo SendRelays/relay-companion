@@ -134,6 +134,15 @@ test("a computer waking from sleep does not mistake a healthy download for a stu
   assert.equal(polls, 20, "it is given the two minutes a real retry can take");
 });
 
+test("a PC too slow to answer at first still records who holds the download, so it can be stopped later", async t => {
+  // 2026-12-16: PowerShell needed 15 seconds to start, so the holder could not
+  // be named within 5 and a frozen download was left alone.
+  const held = prepareResumableArtifact({ homeDir: home(t), version, artifact, identity: () => "" });
+  assert.equal(held.ok, true);
+  assert.equal(read(`${held.file}.lock`).processIdentity, nativeProcessIdentity(process.pid));
+  held.release();
+});
+
 test("only the exact process that wrote the record is ever stopped", async () => {
   const killed = [], options = { homeDir: os.tmpdir(), alive: () => true, sleep: async () => {}, kill: pid => killed.push(pid) };
   const holder = { pid: process.pid + 100_000, processIdentity: "born-then" };

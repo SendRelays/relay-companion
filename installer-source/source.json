@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "d9d1ffb984e9bb117248a1a87caa4dd84a2db341",
+  "sourceSha": "04c83ec59d7365c3ec80b3ae0cd102b9e5413668",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -46,12 +46,12 @@
     "packages/companion/bootstrap/recovery-readiness.cjs": "effe1ecca790c0f507f025c2bb4ee004bfd597eb",
     "packages/companion/bootstrap/recovery-runner.cjs": "8af4072b567d867c8e61d09255bf09bb77bce5ef",
     "packages/companion/bootstrap/recovery-schedule-handover.cjs": "1b0baeab7aaf2f6bb8dc9d9201ae12740d9fd5b6",
-    "packages/companion/bootstrap/recovery-transaction.cjs": "b5c53920ffcd9b1a2f1e59e5e948f9697f25a409",
+    "packages/companion/bootstrap/recovery-transaction.cjs": "ea675eb40bc4fa5a2482e215782da0f6255ef22e",
     "packages/companion/bootstrap/relay-background-install.cjs": "bfb019d37371f724eccd63a44419b18bc39e9b34",
     "packages/companion/bootstrap/relay-host-lookup.cjs": "8f97059e94f551f3cf5acfdc590f0e3b9501f1bd",
     "packages/companion/bootstrap/relay-rules-content.cjs": "8f523009f5965d4834817cd7099acce260971af9",
     "packages/companion/bootstrap/relay-rules.cjs": "87ced88f82539ecf69d3017aa6d1abb1281149b5",
-    "packages/companion/bootstrap/relay-setup.cjs": "1b55328a16f0db3a9500d8812c338fea3ae84817",
+    "packages/companion/bootstrap/relay-setup.cjs": "174b5f69e9416c8609faea23789fabaddbb6ee81",
     "packages/companion/bootstrap/relay-skill.cjs": "5a46830ed9e44038b55e4f930af94bd9a4e120fb",
     "packages/companion/bootstrap/release-signature.cjs": "6209b683deafc37aa0d35c9f27d22d81fd79d5df",
     "packages/companion/bootstrap/runtime-executables.cjs": "e4ebbca71c0dad9a0e334b0f056bf570e3f446e3",

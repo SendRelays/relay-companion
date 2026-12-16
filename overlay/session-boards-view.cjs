@@ -1303,12 +1303,14 @@
     const files = list(edits.files);
     const shown = ctx.editsAll === session.memberId ? files : files.slice(0, EDITS_SHOWN);
     const total = Number.isInteger(edits.fileCount) ? edits.fileCount : files.length;
-    const beyond = shown.length === files.length ? total - files.length : 0;
+    const possible = Number.isInteger(edits.possibleCount) ? edits.possibleCount : 0;
+    const beyond = shown.length === files.length ? total + possible - files.length : 0;
+    const heading = total || !possible ? `Every file it edited · ${total}${possible ? `, and ${possible} possibly` : ""}` : `Files it possibly edited · ${possible}`;
     const rows = shown.map((file) => {
       const count = Number(file.edits) || 1;
-      return `<li class="ag-edit"><span class="ag-edit-path">${esc(file.path)}</span><span class="ag-small ag-muted">${esc([`${count} edit${count === 1 ? "" : "s"}`, editedWhen(file, now)].filter(Boolean).join(" · "))}</span></li>`;
+      return `<li class="ag-edit"><span class="ag-edit-path">${esc(file.path)}</span><span class="ag-small ag-muted">${esc([file.possible ? "Possibly" : "", `${count} edit${count === 1 ? "" : "s"}`, editedWhen(file, now)].filter(Boolean).join(" · "))}</span></li>`;
     }).join("");
-    return `${sectionLabel(esc(`Every file it edited · ${total}`))}<ul class="ag-edits">${rows}</ul>${shown.length < files.length ? `<p class="ag-small">${textLink(esc(`Show ${files.length - shown.length} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` The ${beyond} edited longest ago ${beyond === 1 ? "is" : "are"} not listed.` : ""} Files its commands changed are included when Relay can tell the change was this session's. Only you see this.`)}</p>`;
+    return `${sectionLabel(esc(heading))}<ul class="ag-edits">${rows}</ul>${shown.length < files.length ? `<p class="ag-small">${textLink(esc(`Show ${files.length - shown.length} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` ${beyond} more ${beyond === 1 ? "is" : "are"} not listed.` : ""}${possible ? " Possibly: the file changed while one of its commands ran, so someone else may have saved it." : ""} Only you see this.`)}</p>`;
   }
 
   function sessionPageHtml(session, board, parent, ctx) {
@@ -1320,7 +1322,7 @@
       : session.state === "working" ? { text: "Working", tone: "green" }
         : session.state === "failed" ? { text: "Stopped with an error", tone: "red" }
           : session.state === "ended" ? { text: "Ended", tone: "muted" } : { text: "Idle", tone: "muted" };
-    const files = list(session.editedFiles).length ? list(session.editedFiles) : list(session.dirtyFiles);
+    const files = Array.isArray(session.editedFiles) ? session.editedFiles : list(session.dirtyFiles);
     const dirty = Number.isInteger(session.dirtyCount) ? session.dirtyCount : list(session.dirtyFiles).length;
     const meta = [session.person ? firstName(session.person) : "You", session.branch, session.worktree, dirty ? `${dirty} file${dirty === 1 ? "" : "s"} changed, not committed` : ""].filter(Boolean).join(" · ");
     const follows = [parent?.mandate || board.parentMandate?.mandate ? (parent?.name ?? board.parentMandate?.boardName) : "", board.mandate ? board.name : ""].filter(Boolean);

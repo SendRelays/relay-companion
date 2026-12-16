@@ -7,11 +7,12 @@
 // committed or thrown away, by whoever does it, with no timer.
 //
 // What is read: Claude Code's Edit, MultiEdit, Write and NotebookEdit tool
-// calls and the files it records a Bash command changed (bashEditDiff); Codex's
-// FileChange items, or the apply_patch file headers of a Codex too old to write
-// those. Files that only git moved (a pull, a checkout) are not edits. When a
-// command ran is kept too: session-command-edits.js uses it to settle what one
-// transcript cannot tell.
+// calls, its helper agents' too, and the files it records a Bash command
+// changed (bashEditDiff); Codex's FileChange items, or the apply_patch file
+// headers of a Codex too old to write those. Files that only git moved (a pull,
+// a checkout) are not edits, nor are logs and media a command wrote. When a
+// command ran is kept too: session-command-edits.js judges which of the files
+// changed by commands are surely this session's and which only possibly.
 //
 // Each file also carries when this session first and last edited it and how
 // many times, for the session's page. An edit Claude Code reports as failed or
@@ -34,13 +35,15 @@ import os from "node:os";
 import path from "node:path";
 import atomicJson from "./atomic-json.cjs";
 import { configDir } from "./config.js";
-import { comparable, resetCommandEditsCache, settle, TOOL_EDIT_MS, withOutcome } from "./session-command-edits.js";
+import { comparable, resetCommandEditsCache, settle, TOOL_EDIT_MS, withCommands } from "./session-command-edits.js";
+import { isByProduct, namesFile, readCommand } from "./shell-command.js";
 
 const CHUNK_BYTES = 1024 * 1024;
 // A longer line is skipped: decoding and parsing it is what the heap cannot hold.
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const MAX_PATHS_PER_SESSION = 2000;
-const MAX_CACHED_TRANSCRIPTS = 300;
+// Helper agents have a transcript each: one session had 94.
+const MAX_CACHED_TRANSCRIPTS = 600;
 const MAX_CACHED_PATHS = 30_000;
 const MAX_PENDING_EDITS = 100;
 // Small transcripts are read again faster than their saved place is found.
@@ -53,13 +56,10 @@ const READ_BUDGET_MS = 2_000;
 const CLAUDE_EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 const CLAUDE_COMMAND_TOOLS = new Set(["Bash", "PowerShell"]);
 const MAX_OPEN_CALLS = 50;
-const MAX_RECENT_EDITS = 120;
+const MAX_RECENT_EDITS = 400;
+const MAX_CHANGES = 6000;
 const MAX_WINDOWS = 40;
-// A file that changes during a longer command (a build, a test run, a server)
-// may well have been changed by someone else.
-const ATTRIBUTE_WITHIN_MS = 120_000;
-// git commands that put other people's or earlier work in the folder.
-const GIT_MOVES = /(?:^|[\n;&|({])\s*(?:git(?:\s+-{1,2}[\w-]+(?:=\S+)?(?:\s+(?!(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|clone|am|worktree)\b)[^\s;&|-]\S*)?)*\s+(?:pull|checkout|switch|merge|rebase|reset|restore|stash|cherry-pick|revert|clone|am|worktree)|gh\s+pr\s+checkout)\b/;
+const MAX_HELPERS = 300;
 const PATCH_HEADER = /\*\*\* (?:Update|Add|Delete) File: ([^\r\n]+)|\*\*\* Move to: ([^\r\n]+)/g;
 const WANTED = {
   claude: ['"tool_use"', '"is_error":true'].map((text) => Buffer.from(text)),
@@ -74,14 +74,14 @@ export function editReadBudget(ms = READ_BUDGET_MS, now = Date.now) {
 }
 
 function newScan() {
-  return { offset: 0, skipping: false, anchor: "", files: new Map(), pending: [], open: new Map(), recent: [], windows: [], records: false, items: false, complete: false, live: false, size: -1, mtimeMs: -1, savedOffset: 0, savedAt: 0 };
+  return { offset: 0, skipping: false, anchor: "", files: new Map(), pending: [], open: new Map(), recent: [], changes: [], windows: [], records: false, items: false, helper: false, complete: false, live: false, size: -1, mtimeMs: -1, savedOffset: 0, savedAt: 0 };
 }
 
 function remember(key, value) {
   scans.delete(key);
   scans.set(key, value);
   let paths = 0;
-  const size = (scan) => scan.files.size + scan.recent.length;
+  const size = (scan) => scan.files.size + scan.recent.length + scan.changes.length;
   for (const scan of scans.values()) paths += size(scan);
   for (const [oldest, scan] of scans) {
     if (oldest === key || (scans.size <= MAX_CACHED_TRANSCRIPTS && paths <= MAX_CACHED_PATHS)) break;
@@ -131,7 +131,7 @@ function pushLimited(list, item, limit) {
 function toolEdit(scan, value, at, callId = "") {
   addEdit(scan, value, at, callId);
   if (typeof value === "string" && value.trim() && at) {
-    pushLimited(scan.recent, { path: copied(value.trim()), start: at, end: at + TOOL_EDIT_MS, before: 0, named: false, tool: true }, MAX_RECENT_EDITS);
+    pushLimited(scan.recent, { path: copied(value.trim()), start: at, end: at + TOOL_EDIT_MS }, MAX_RECENT_EDITS);
   }
 }
 
@@ -143,9 +143,17 @@ function openCall(scan, id, call) {
 }
 
 /** A command ran without saying what it changed. */
-function addWindow(scan, start, end, moved) {
+function addWindow(scan, start, end, { moved, names }) {
   if (!start || !end || end < start) return;
-  pushLimited(scan.windows, { start, end, attribute: !moved && end - start <= ATTRIBUTE_WITHIN_MS }, MAX_WINDOWS);
+  pushLimited(scan.windows, { start, end, moved, names }, MAX_WINDOWS);
+}
+
+/** A file Claude Code saw change while a command ran. */
+function addChange(scan, change) {
+  scan.changes.push(change);
+  if (scan.changes.length <= MAX_CHANGES) return;
+  const oldest = scan.changes.shift();
+  if (oldest.named) addEdit(scan, oldest.path, oldest.end);
 }
 
 function claudeCommandEnded(scan, call, item, row) {
@@ -153,22 +161,23 @@ function claudeCommandEnded(scan, call, item, row) {
   const result = row.toolUseResult;
   const record = result?.bashEditDiff;
   if (record) scan.records = true;
-  if (call.moved) { addWindow(scan, call.at, end, true); return; }
   const failed = item.is_error === true;
   if (record && !record.unavailable && !failed) {
     const changed = Array.isArray(record.changedFiles) ? record.changedFiles : (record.files || []).map((file) => file?.filePath);
-    for (const name of changed) {
-      if (typeof name !== "string" || !name.trim()) continue;
-      const before = scan.files.get(name.trim())?.last || 0;
-      addEdit(scan, name, end);
-      const named = Boolean(call.text?.includes(name.trim().split(/[\\/]/).pop()));
-      pushLimited(scan.recent, { path: copied(name.trim()), start: call.at, end, before, named, tool: false }, MAX_RECENT_EDITS);
+    for (const value of changed) {
+      const name = typeof value === "string" ? value.trim() : "";
+      if (!name || isByProduct(name)) continue;
+      const named = namesFile(call.names, name);
+      // Of what changed while git moved files, only what the rest of the command names may be its own.
+      if (call.moved && !named) continue;
+      addChange(scan, { path: copied(name), start: call.at, end, named: named && !call.moved });
     }
+    if (call.moved) addWindow(scan, call.at, end, call);
     return;
   }
   // A Claude Code that keeps these records leaves one out when nothing changed.
-  if (!record && scan.records && call.tool === "Bash" && !failed && !result?.backgroundTaskId) return;
-  addWindow(scan, call.at, end, false);
+  if (!record && !call.moved && scan.records && call.tool === "Bash" && !failed && !result?.backgroundTaskId) return;
+  addWindow(scan, call.at, end, call);
 }
 
 function rowTime(row) {
@@ -214,7 +223,9 @@ export function claudeEdits(line, scan) {
     }
     if (item?.type !== "tool_use") continue;
     if (CLAUDE_COMMAND_TOOLS.has(item.name) && typeof item.input?.command === "string") {
-      openCall(scan, item.id, { at: rowTime(row), tool: item.name, moved: GIT_MOVES.test(item.input.command), text: item.input.command });
+      // A helper's transcript has no record of what its commands changed, and
+      // they ran among the session's own: only its edit tools are counted.
+      if (!scan.helper) openCall(scan, item.id, { at: rowTime(row), tool: item.name, ...readCommand(item.input.command, { powershell: item.name === "PowerShell" }) });
       continue;
     }
     if (!CLAUDE_EDIT_TOOLS.has(item.name)) continue;
@@ -236,7 +247,8 @@ function codexItem(scan, payload, row) {
   if (item.type === "CommandExecution") {
     const took = (Number(item.duration?.secs) || 0) * 1000 + (Number(item.duration?.nanos) || 0) / 1e6;
     const command = Array.isArray(item.command) ? item.command.at(-1) : item.command;
-    addWindow(scan, Number(payload.started_at_ms) || Math.round(end - took), end, GIT_MOVES.test(String(command || "")));
+    const shell = Array.isArray(item.command) ? String(item.command[0] || "") : "";
+    addWindow(scan, Number(payload.started_at_ms) || Math.round(end - took), end, readCommand(command, { powershell: shell ? /pwsh|powershell/i.test(shell) : process.platform === "win32" }));
     return;
   }
   if (item.status !== "completed") return;
@@ -318,8 +330,8 @@ async function readLines(handle, scan, end, wanted, onLine, budget) {
 const savedDir = () => path.join(configDir(), "session-edits");
 const savedPath = (key, kind = "") => path.join(savedDir(), `${createHash("sha256").update(key).digest("hex").slice(0, 40)}${kind}.json`);
 const outcomePath = (key) => savedPath(key, "-commands");
-// 2: command edits. Places saved before that skipped them, so those start over.
-const SAVED_VERSION = 2;
+// 3: what commands changed is kept apart. Places saved before that start over.
+const SAVED_VERSION = 3;
 
 /** The place a transcript was read up to before this process started. */
 async function loadScan(key) {
@@ -330,8 +342,9 @@ async function loadScan(key) {
     for (const [name, first, last, edits] of saved.files) scan.files.set(String(name), { first: Number(first) || 0, last: Number(last) || 0, edits: Number(edits) || 1 });
     scan.pending = Array.isArray(saved.pending) ? saved.pending.filter((item) => Array.isArray(item) && item.length === 3) : [];
     for (const [id, call] of saved.open || []) scan.open.set(String(id), call);
-    for (const [name, start, end, before, named, tool] of saved.recent || []) scan.recent.push({ path: String(name), start, end, before, named: named === 1, tool: tool === 1 });
-    for (const [start, end, attribute] of saved.windows || []) scan.windows.push({ start, end, attribute: attribute === 1 });
+    for (const [name, start, end] of saved.recent || []) scan.recent.push({ path: String(name), start, end });
+    for (const [name, start, end, named] of saved.changes || []) scan.changes.push({ path: String(name), start, end, named: named === 1 });
+    for (const [start, end, moved, names] of saved.windows || []) scan.windows.push({ start, end, moved: moved === 1, names: Array.isArray(names) ? names : [] });
     scan.records = saved.records === true;
     scan.items = saved.items === true;
     return scan;
@@ -362,10 +375,10 @@ function saveScan(key, scan, now = Date.now()) {
     atomicJson.atomicWriteFileSync(savedPath(key), JSON.stringify({
       version: SAVED_VERSION, key, offset: scan.offset, skipping: scan.skipping, anchor: scan.anchor, pending: scan.pending,
       files: [...scan.files].map(([name, file]) => [name, file.first, file.last, file.edits]),
-      // Not the command's text: it can be long, and only weighs in a tie.
-      open: [...scan.open].map(([id, { text, ...call }]) => [id, call]),
-      recent: scan.recent.map((edit) => [edit.path, edit.start, edit.end, edit.before, edit.named ? 1 : 0, edit.tool ? 1 : 0]),
-      windows: scan.windows.map((window) => [window.start, window.end, window.attribute ? 1 : 0]),
+      open: [...scan.open],
+      recent: scan.recent.map((edit) => [edit.path, edit.start, edit.end]),
+      changes: scan.changes.map((change) => [change.path, change.start, change.end, change.named ? 1 : 0]),
+      windows: scan.windows.map((window) => [window.start, window.end, window.moved ? 1 : 0, window.names]),
       records: scan.records, items: scan.items,
     }));
     pruneSaved(now);
@@ -378,7 +391,7 @@ async function anchorAt(handle, offset) {
   return length ? createHash("sha1").update(await readAt(handle, offset - length, length)).digest("hex") : "";
 }
 
-async function scanTranscript(provider, filePath, key, budget) {
+async function scanTranscript(provider, filePath, key, budget, helper = false) {
   let stat;
   try { stat = await fs.promises.stat(filePath); } catch { return null; }
   let scan = scans.get(key);
@@ -390,6 +403,7 @@ async function scanTranscript(provider, filePath, key, budget) {
   try {
     handle = await fs.promises.open(filePath, "r");
     if (scan.offset > stat.size || (scan.offset && scan.anchor !== (await anchorAt(handle, scan.offset)))) scan = newScan();
+    scan.helper = helper;
     const extract = provider === "claude" ? claudeEdits : codexEdits;
     scan.complete = await readLines(handle, scan, stat.size, WANTED[provider], (line) => extract(line, scan), budget);
     scan.anchor = await anchorAt(handle, scan.offset);
@@ -416,20 +430,73 @@ function inTurn(work) {
   return run;
 }
 
+/** The transcripts of a Claude Code session's helper agents: beside its own, and a folder deeper for a workflow's. */
+async function helperTranscripts(filePath) {
+  const root = path.join(filePath.replace(/\.jsonl$/i, ""), "subagents");
+  const agents = async (dir) => (await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []));
+  const files = [];
+  const take = (dir, entries) => {
+    for (const entry of entries) if (entry.isFile() && entry.name.startsWith("agent-") && entry.name.endsWith(".jsonl") && files.length < MAX_HELPERS) files.push(path.join(dir, entry.name));
+  };
+  const top = await agents(root);
+  take(root, top);
+  if (top.some((entry) => entry.isDirectory() && entry.name === "workflows")) {
+    const workflows = path.join(root, "workflows");
+    for (const entry of await agents(workflows)) if (entry.isDirectory()) take(path.join(workflows, entry.name), await agents(path.join(workflows, entry.name)));
+  }
+  return files;
+}
+
+/** One session's transcript and its helper agents', read as far as the budget allows. */
+async function scanSession(provider, filePath, budget) {
+  const key = `${provider}:${filePath}`;
+  const scan = await inTurn(() => scanTranscript(provider, filePath, key, budget));
+  if (!scan) return null;
+  const helpers = [];
+  if (provider === "claude") {
+    for (const file of await helperTranscripts(filePath)) {
+      const helper = await inTurn(() => scanTranscript(provider, file, `${provider}:${file}`, budget, true));
+      if (helper) helpers.push(helper);
+    }
+  }
+  return { key, scan, helpers };
+}
+
+function mergeFiles(into, files) {
+  for (const [name, edit] of files) {
+    const known = into.get(name);
+    into.set(name, known
+      ? { first: known.first && edit.first ? Math.min(known.first, edit.first) : known.first || edit.first, last: Math.max(known.last, edit.last), edits: known.edits + edit.edits }
+      : edit);
+  }
+  return into;
+}
+
+async function sessionEdits({ key, scan, helpers }) {
+  const { files, possible } = await withCommands(scan, outcomePath(key));
+  return {
+    files: helpers.some((helper) => helper.files.size) ? helpers.reduce((all, helper) => mergeFiles(all, helper.files), new Map(files)) : files,
+    possible,
+    complete: scan.complete && helpers.every((helper) => helper.complete),
+  };
+}
+
 /**
- * The files one transcript's session changed, as written there, each
- * with its first and last edit time and edit count. `complete` is false while
- * a long transcript is still being read through. Null when it cannot be read.
- * `live` marks a session read while it ran, whose edits are its claim.
+ * The files one transcript's session changed, as written there, each with its
+ * first and last edit time and edit count: `files` it surely changed,
+ * `possible` ones that changed while its commands ran. `complete` is false
+ * while a long transcript is still being read through. Null when it cannot be
+ * read. `live` marks a session read while it ran, whose edits are its claim.
  */
 export async function transcriptEdits(provider, transcriptPath, { budget, live = false } = {}) {
   const filePath = String(transcriptPath || "").trim();
   if (!filePath || !WANTED[provider]) return null;
-  const key = `${provider}:${filePath}`;
-  const scan = await inTurn(() => scanTranscript(provider, filePath, key, budget));
-  if (!scan) return null;
-  if (live) scan.live = true;
-  return { files: await withOutcome(scan.files, outcomePath(key)), complete: scan.complete };
+  const session = await scanSession(provider, filePath, budget);
+  if (!session) return null;
+  if (live) session.scan.live = true;
+  // Kept with the scan, so a stopped session's claim can be checked again without reading.
+  session.scan.helpers = session.helpers;
+  return sessionEdits(session);
 }
 
 /**
@@ -442,9 +509,8 @@ export async function settleCommandEdits(sessions, { budget = editReadBudget() }
   for (const { provider, transcriptPath, cwd, workspace } of sessions) {
     const filePath = String(transcriptPath || "").trim();
     if (!filePath || !WANTED[provider] || !workspace?.worktree || !(workspace.dirtySet instanceof Set)) continue;
-    const key = `${provider}:${filePath}`;
-    const scan = await inTurn(() => scanTranscript(provider, filePath, key, budget));
-    if (scan) ready.push({ scan, file: outcomePath(key), cwd: cwd || workspace.worktree, workspace });
+    const session = await scanSession(provider, filePath, budget);
+    if (session) ready.push({ scan: session.scan, helpers: session.helpers, file: outcomePath(session.key), cwd: cwd || workspace.worktree, workspace });
   }
   await settle(ready);
 }
@@ -454,32 +520,39 @@ function insideRoot(raw, root, cwd) {
   const absolute = path.isAbsolute(raw) ? raw : path.resolve(cwd || root, raw);
   const relative = path.relative(root, absolute);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return "";
-  return relative.split(path.sep).join("/");
+  const name = relative.split(path.sep).join("/");
+  // A helper agent's own worktree is another checkout, kept inside this one.
+  return name.startsWith(".claude/worktrees/") ? "" : name;
 }
 
 const HISTORY_FILES = 300;
 
 /**
  * Every file the session edited inside its checkout, committed or not, with
- * when, newest first. Files elsewhere on the computer are left out.
+ * when, newest first; after those, marked, the ones it only possibly edited.
+ * Files elsewhere on the computer are left out. fileCount counts the first kind.
  */
-export function editHistory(files, { root, cwd }) {
+export function editHistory(files, { root, cwd, possible = new Map() }) {
   const merged = new Map();
-  for (const [raw, file] of files) {
+  for (const [raw, file, maybe] of [...[...files].map(([raw, file]) => [raw, file, false]), ...[...possible].map(([raw, file]) => [raw, file, true])]) {
     const name = insideRoot(raw, root, cwd);
     if (!name) continue;
     const key = comparable(name);
     const known = merged.get(key);
-    if (!known) { merged.set(key, { path: name, ...file }); continue; }
+    if (!known) { merged.set(key, { path: name, ...file, possible: maybe }); continue; }
+    // Surely edited once says more than possibly edited again.
+    if (maybe && !known.possible) continue;
     known.edits += file.edits;
     known.first = known.first && file.first ? Math.min(known.first, file.first) : known.first || file.first;
     known.last = Math.max(known.last, file.last);
   }
-  const all = [...merged.values()].sort((a, b) => b.last - a.last || a.path.localeCompare(b.path));
+  const all = [...merged.values()].sort((a, b) => a.possible - b.possible || b.last - a.last || a.path.localeCompare(b.path));
+  const guesses = all.filter((file) => file.possible).length;
   const iso = (at) => (at ? new Date(at).toISOString() : undefined);
   return {
-    fileCount: all.length,
-    files: all.slice(0, HISTORY_FILES).map((file) => ({ path: file.path, edits: file.edits, ...(file.first ? { firstAt: iso(file.first) } : {}), ...(file.last ? { lastAt: iso(file.last) } : {}) })),
+    fileCount: all.length - guesses,
+    ...(guesses ? { possibleCount: guesses } : {}),
+    files: all.slice(0, HISTORY_FILES).map((file) => ({ path: file.path, edits: file.edits, ...(file.first ? { firstAt: iso(file.first) } : {}), ...(file.last ? { lastAt: iso(file.last) } : {}), ...(file.possible ? { possible: true } : {}) })),
   };
 }
 
@@ -523,11 +596,13 @@ export function codexRolloutPath(threadId, { homeDir = process.env.CODEX_HOME ||
 }
 
 /**
- * This session's own uncommitted edits, or undefined when they cannot be told
- * (no transcript, no checkout reading, or a long transcript not read through
- * yet). Undefined is not "none": the server then falls back to the checkout's
- * list. A session that stopped (`cachedOnly`) is judged only on what was read
- * while it ran.
+ * This session's uncommitted edits, { editedFiles, possibleFiles }, or undefined
+ * when they cannot be told (no transcript, no checkout reading, or a long
+ * transcript not read through yet). editedFiles is what it surely changed
+ * itself: its claim. possibleFiles changed while its commands ran and may be
+ * someone else's. Undefined is not "none": the server then falls back to the
+ * checkout's list. A session that stopped (`cachedOnly`) is judged only on what
+ * was read while it ran.
  */
 export async function sessionOwnEdits({ provider, transcriptPath, workspace, cwd, cachedOnly = false, budget = editReadBudget() }) {
   if (!workspace?.worktree || !(workspace.dirtySet instanceof Set)) return undefined;
@@ -535,12 +610,15 @@ export async function sessionOwnEdits({ provider, transcriptPath, workspace, cwd
   if (cachedOnly) {
     const key = `${provider}:${String(transcriptPath || "").trim()}`;
     const scan = scans.get(key);
-    edits = scan?.live ? { files: await withOutcome(scan.files, outcomePath(key)), complete: scan.complete } : null;
+    edits = scan?.live ? await sessionEdits({ key, scan, helpers: scan.helpers || [] }) : null;
   } else {
     edits = await transcriptEdits(provider, transcriptPath, { budget, live: true });
   }
   if (!edits?.complete) return undefined;
-  return ownUncommittedEdits(edits.files.keys(), { worktree: workspace.worktree, cwd, dirty: workspace.dirtySet });
+  const uncommitted = (files) => ownUncommittedEdits(files.keys(), { worktree: workspace.worktree, cwd, dirty: workspace.dirtySet });
+  const editedFiles = uncommitted(edits.files);
+  const surely = new Set(editedFiles.map(comparable));
+  return { editedFiles, possibleFiles: uncommitted(edits.possible).filter((file) => !surely.has(comparable(file))) };
 }
 
 export function resetSessionEditsCache() {

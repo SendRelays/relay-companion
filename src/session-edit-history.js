@@ -89,13 +89,13 @@ export async function publishEditHistories({
     // A long transcript still being read through is sent once it is whole.
     if (!edits.complete) continue;
     let history = { files: [], fileCount: 0 };
-    if (edits.files.size) {
+    if (edits.files.size || edits.possible.size) {
       let root = row.worktree;
       if (!root) { try { root = (await checkout(row.cwd))?.worktree; } catch {} }
-      history = editHistory(edits.files, { root: root || row.cwd, cwd: row.cwd });
+      history = editHistory(edits.files, { root: root || row.cwd, cwd: row.cwd, possible: edits.possible });
     }
     const hash = createHash("sha1").update(JSON.stringify(history)).digest("hex").slice(0, 16);
-    if (known?.hash === hash || (!history.fileCount && !known?.hash)) {
+    if (known?.hash === hash || (!history.files.length && !known?.hash)) {
       if (!LIVE_STATES.has(row.state)) done(known?.hash || "");
       continue;
     }

@@ -1187,9 +1187,9 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
     // was read of its transcript while it ran, so its claim ends when another
     // session commits or discards its changes.
     const live = CHECKOUT_STATES.has(row.state);
-    let editedFiles;
+    let edits;
     try {
-      editedFiles = await ownEdits({
+      edits = await ownEdits({
         provider: row.provider,
         transcriptPath: rowTranscript(row),
         workspace: value,
@@ -1198,13 +1198,14 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
         budget,
       });
     } catch {
-      editedFiles = undefined;
+      edits = undefined;
     }
+    const claim = edits ? { editedFiles: edits.editedFiles.slice(0, HEARTBEAT_EDITED_FILES), possibleFiles: edits.possibleFiles.slice(0, HEARTBEAT_EDITED_FILES) } : {};
     if (!live) {
       return {
         ...row,
         ...(value.repo ? { repo: value.repo } : {}),
-        ...(Array.isArray(editedFiles) ? { editedFiles: editedFiles.slice(0, HEARTBEAT_EDITED_FILES) } : {}),
+        ...claim,
       };
     }
     return {
@@ -1215,7 +1216,7 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
       ...(Array.isArray(value.dirtyFiles) && Number.isInteger(value.dirtyCount)
         ? { dirtyFiles: value.dirtyFiles.slice(0, HEARTBEAT_DIRTY_FILES), dirtyCount: value.dirtyCount, dirtyCheckedAt: value.dirtyCheckedAt }
         : {}),
-      ...(Array.isArray(editedFiles) ? { editedFiles: editedFiles.slice(0, HEARTBEAT_EDITED_FILES) } : {}),
+      ...claim,
     };
   }));
 }

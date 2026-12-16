@@ -1491,8 +1491,8 @@ async function boardOwnEdits(sessionContext, binding, workspace) {
     } else if (binding.sourceProvider === "codex") {
       transcriptPath = codexRolloutPath(binding.sourceNativeId);
     }
-    const editedFiles = await sessionOwnEdits({ provider: binding.sourceProvider, transcriptPath, workspace, cwd: sessionContext.cwd });
-    return Array.isArray(editedFiles) ? { editedFiles: editedFiles.slice(0, 100) } : {};
+    const edits = await sessionOwnEdits({ provider: binding.sourceProvider, transcriptPath, workspace, cwd: sessionContext.cwd });
+    return edits ? { editedFiles: edits.editedFiles.slice(0, 100), possibleFiles: edits.possibleFiles.slice(0, 100) } : {};
   } catch {
     return {};
   }

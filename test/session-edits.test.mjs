@@ -3,7 +3,9 @@
 // transcripts, matching them against the checkout's git status (an untracked
 // folder covers the files written in it), reading a growing transcript only
 // from where the last read stopped, and the heartbeat re-checking a stopped
-// session against the checkout without reading its transcript afresh.
+// session against the checkout without reading its transcript afresh. A file
+// that only changed while a command ran is kept apart, as possibly the
+// session's: the person or another session may have saved it (2026-12-16).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -34,13 +36,13 @@ function claudeLine(name, input, { id, at } = {}) {
 }
 const resultLine = (id, isError) => JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, ...(isError ? { is_error: true } : {}), content: "x" }] } });
 
-/** What is read from a transcript of these lines. */
-async function read(provider, lines) {
+/** What is read from a transcript of these lines: the files surely edited, or the possible ones. */
+async function read(provider, lines, kind = "files") {
   resetSessionEditsCache();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-edits-"));
   const file = path.join(dir, "session.jsonl");
   fs.writeFileSync(file, `${lines.join("\n")}\n`);
-  try { return (await transcriptEdits(provider, file)).files; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  try { return (await transcriptEdits(provider, file))[kind]; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 test("Claude Code's edit tools are read; reads, searches and a command without a result are not", async () => {
@@ -86,22 +88,27 @@ function commandResult(id, second, changedFiles, { error, record = {}, extra = {
   });
 }
 
-test("the files Claude Code records a command changed are edits, unless git only moved them there", async () => {
-  const files = await read("claude", [
-    commandLine("c1", 1, "python fix.py"), commandResult("c1", 5, ["/r/a.js", "/r/b.js"]),
-    commandLine("c2", 6, "cd /r && git -C /r -c x=y pull --rebase"), commandResult("c2", 8, ["/r/pulled.js"]),
-    commandLine("c3", 9, "git add a.js && git commit -m 'merge the lists'; sed -i s/a/b/ a.js"), commandResult("c3", 11, ["/r/a.js"]),
+test("a command surely changed the recorded files it names, and possibly the others; files git moved and media are left out", async () => {
+  const lines = [
+    commandLine("c1", 1, "python fix.py a.js"), commandResult("c1", 5, ["/r/a.js", "/r/b.js", "/r/shot.png", "/r/run.log"]),
+    commandLine("c2", 6, "cd /r && timeout 60 git -C /r -c x=y pull --rebase"), commandResult("c2", 8, ["/r/pulled.js"]),
+    commandLine("c3", 9, "git add a.js && git commit -m 'merge; git reset'; sed -i s/a/b/ a.js"), commandResult("c3", 11, ["/r/a.js"]),
     commandLine("c4", 12, "ls"), commandResult("c4", 13),
-  ]);
+    // Saved while a long test that names it ran: the person may well have done that.
+    commandLine("c5", 20, "node --test long.test.js"), commandResult("c5", 100, ["/r/long.test.js"]),
+    commandLine("c6", 110, "git checkout -b new && sed -i s/a/b/ own.js"), commandResult("c6", 112, ["/r/own.js"]),
+    commandLine("c7", 120, "git pull && sed -i s/a/b/ mixed.js"), commandResult("c7", 122, ["/r/mixed.js", "/r/pulled-too.js"]),
+  ];
   const at = (second) => Date.parse(clock(second));
-  assert.deepEqual([...files], [["/r/a.js", { first: at(5), last: at(11), edits: 2 }], ["/r/b.js", { first: at(5), last: at(5), edits: 1 }]]);
+  assert.deepEqual([...await read("claude", lines)], [["/r/a.js", { first: at(5), last: at(11), edits: 2 }], ["/r/own.js", { first: at(112), last: at(112), edits: 1 }]]);
+  assert.deepEqual([...(await read("claude", lines, "possible")).keys()], ["/r/b.js", "/r/long.test.js", "/r/mixed.js"]);
 });
 
 test("a row that repeats a whole request is not read as more edits", async () => {
   // Claude Code writes each request again after its calls finished, without a time.
   const again = (line) => JSON.stringify({ ...JSON.parse(line), type: "api-request-blob", timestamp: undefined });
   const edit = claudeLine("Edit", { file_path: "/r/a.js" }, { id: "t1", at: clock(1) });
-  const command = commandLine("c1", 2, "python fix.py");
+  const command = commandLine("c1", 2, "python fix.py b.js");
   const files = await read("claude", [edit, resultLine("t1", false), command, commandResult("c1", 3, ["/r/b.js"]), again(edit), again(command)]);
   assert.deepEqual([...files].map(([name, file]) => [name, file.edits, file.first > 0]), [["/r/a.js", 1, true], ["/r/b.js", 1, true]]);
 });
@@ -133,9 +140,11 @@ async function settled(sessions, { worktree: root = worktree, dirty = [], dirtyC
     fs.writeFileSync(transcriptPath, `${lines.join("\n")}\n`);
     return { name, provider, transcriptPath, cwd: root, workspace };
   });
-  const result = async () => Object.fromEntries(await Promise.all(rows.map(async (row) => [
-    row.name, [...(await transcriptEdits(row.provider, row.transcriptPath)).files].map(([file, edit]) => [path.relative(root, path.resolve(root, file)).split(path.sep).join("/"), edit.edits]).sort(),
-  ])));
+  const inRoot = (files, ...mark) => [...files].map(([file, edit]) => [path.relative(root, path.resolve(root, file)).split(path.sep).join("/"), edit.edits, ...mark]).sort();
+  const result = async () => Object.fromEntries(await Promise.all(rows.map(async (row) => {
+    const { files, possible } = await transcriptEdits(row.provider, row.transcriptPath);
+    return [row.name, [...inRoot(files), ...inRoot(possible, "possibly")]];
+  })));
   try {
     await settleCommandEdits(rows);
     const first = await result();
@@ -160,13 +169,54 @@ test("a file another session changed while a command ran is not that command's",
     editor: ["claude", [claudeLine("Edit", { file_path: file("tool.js") }, { id: "e1", at: clock(15) }), commandLine("e2", 40, "sed -i s/a/b/ script.js"), commandResult("e2", 41, [file("script.js")])]],
     shell: ["claude", [commandLine("s1", 75, "Get-ChildItem", "PowerShell"), commandResult("s1", 78)]],
   }), {
-    watcher: [["alone.js", 1], ["built.js", 1], ["mine.js", 1]],
+    watcher: [["mine.js", 1], ["alone.js", 1, "possibly"], ["built.js", 1, "possibly"]],
     editor: [["script.js", 1], ["tool.js", 1]],
     shell: [],
   });
 });
 
-test("a command without a record is matched by when a file last changed, when only one session can have changed it", async () => {
+test("a correction lasts, however many come after it", async () => {
+  // Only the last 500 were kept once, and every wrong credit before those came back.
+  resetSessionEditsCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-edits-"));
+  const [watcher, editor] = ["watcher", "editor"].map((name) => path.join(dir, `${name}.jsonl`));
+  const workspace = { worktree, dirtySet: new Set(), dirtyCheckedAt: clock(600) };
+  const rows = [watcher, editor].map((transcriptPath) => ({ provider: "claude", transcriptPath, cwd: worktree, workspace }));
+  for (let round = 0; round < 8; round += 1) {
+    const names = Array.from({ length: 100 }, (_, index) => path.join(worktree, `r${round}`, `f${index}.js`));
+    fs.appendFileSync(watcher, `${commandLine(`w${round}`, round * 40, "ls")}\n${commandResult(`w${round}`, round * 40 + 10, names)}\n`);
+    fs.appendFileSync(editor, `${names.map((file, index) => claudeLine("Edit", { file_path: file }, { id: `e${round}-${index}`, at: clock(round * 40 + 5) })).join("\n")}\n`);
+    await settleCommandEdits(rows);
+    const edits = await transcriptEdits("claude", watcher);
+    assert.deepEqual([edits.files.size, edits.possible.size], [0, 0], `round ${round}`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("what a session's helper agents edit with an edit tool is the session's", async () => {
+  resetSessionEditsCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-edits-"));
+  const transcriptPath = path.join(dir, "session.jsonl");
+  const helper = (name, lines) => {
+    const file = path.join(dir, "session", "subagents", name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${lines.join("\n")}\n`);
+  };
+  const edit = (name, id, second) => claudeLine("Edit", { file_path: path.join(worktree, ...name.split("/")) }, { id, at: clock(second) });
+  fs.writeFileSync(transcriptPath, `${edit("both.js", "m1", 1)}\n${commandLine("m2", 10, "npm test")}\n${commandResult("m2", 20, [path.join(worktree, "helped.js")])}\n`);
+  helper("agent-a1.jsonl", [edit("both.js", "h1", 5), edit("helped.js", "h2", 12), commandLine("h3", 13, "sed -i s/a/b/ guess.js"), commandResult("h3", 14, [path.join(worktree, "guess.js")])]);
+  helper("workflows/wf_1/agent-b2.jsonl", [edit("deep.js", "h4", 6), edit(".claude/worktrees/agent-b2/elsewhere.js", "h5", 7)]);
+  helper("workflows/wf_1/journal.jsonl", [edit("journal.js", "h6", 8)]);
+  const dirtySet = new Set(["both.js", "helped.js", "deep.js", "guess.js", "journal.js", ".claude/"]);
+  const workspace = { worktree, dirtySet, dirtyCheckedAt: clock(600) };
+  await settleCommandEdits([{ provider: "claude", transcriptPath, cwd: worktree, workspace }]);
+  assert.deepEqual(await sessionOwnEdits({ provider: "claude", transcriptPath, workspace, cwd: worktree }), { editedFiles: ["both.js", "deep.js", "helped.js"], possibleFiles: [] });
+  assert.equal((await transcriptEdits("claude", transcriptPath)).files.get(path.join(worktree, "both.js")).edits, 2);
+  assert.deepEqual((await sessionOwnEdits({ provider: "claude", transcriptPath, workspace, cwd: worktree, cachedOnly: true })).editedFiles, ["both.js", "deep.js", "helped.js"], "a stopped session keeps them");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a command without a record surely changed the files it names, and possibly those last changed while it ran", async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "relay-edits-git-"));
   const git = (...args) => {
     const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", ...args], { cwd: repo, encoding: "utf8" });
@@ -188,10 +238,11 @@ test("a command without a record is matched by when a file last changed, when on
     git("add", "."); git("commit", "-qm", "one");
     put("new-dir/deep/c.py", 13); put("codex.py", 14);
     put("both.py", 32); put("pulled.py", 42); put("long.py", 60); put("nobody.py", 300); put("failed.py", 402); put("typed.py", 412);
+    put("named.py", 72); put("shot.png", 73);
     const dirty = summarizePorcelainZ(git("status", "--porcelain=v1", "-z")).all;
     assert.ok(dirty.has("new-dir/") && !dirty.has("committed.py"));
     assert.deepEqual(await settled({
-      codex: ["codex", [codexCommand(10, 20, "python edit.py"), codexCommand(30, 35, "python x.py"), codexCommand(40, 45, "git pull; python y.py"), codexCommand(50, 200, "npm test")]],
+      codex: ["codex", [codexCommand(10, 20, "python edit.py"), codexCommand(30, 35, "python x.py"), codexCommand(40, 45, "git pull; python y.py"), codexCommand(50, 200, "npm test"), codexCommand(70, 75, "python edit.py named.py")]],
       claude: ["claude", [
         shift(commandLine("p1", 31, "python x.py", "PowerShell")), shift(commandResult("p1", 34)),
         shift(commandLine("b1", 400, "python edit.py && exit 1")), shift(commandResult("b1", 405, null, { error: true })),
@@ -199,8 +250,8 @@ test("a command without a record is matched by when a file last changed, when on
         shift(commandLine("b2", 411, "npm test", "PowerShell")), shift(commandResult("b2", 420)),
       ]],
     }, { worktree: repo, dirty, dirtyCheckedAt: new Date().toISOString() }), {
-      codex: [["codex.py", 1], ["committed.py", 1], ["new-dir/deep/c.py", 1]],
-      claude: [["failed.py", 1], ["typed.py", 1]],
+      codex: [["named.py", 1], ["both.py", 1, "possibly"], ["codex.py", 1, "possibly"], ["committed.py", 1, "possibly"], ["new-dir/deep/c.py", 1, "possibly"]],
+      claude: [["typed.py", 1], ["both.py", 1, "possibly"], ["failed.py", 1, "possibly"]],
     });
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
@@ -235,7 +286,7 @@ test("the heartbeat sends a live session's own edits and re-checks a stopped one
   const live = path.join(dir, "live.jsonl");
   const stopped = path.join(dir, "stopped.jsonl");
   const neverRead = path.join(dir, "never.jsonl");
-  fs.writeFileSync(live, `${claudeLine("Edit", { file_path: path.join(worktree, "src", "a.js") })}\n`);
+  fs.writeFileSync(live, `${claudeLine("Edit", { file_path: path.join(worktree, "src", "a.js") })}\n${commandLine("c1", 1, "npm test")}\n${commandResult("c1", 5, ["a.js", "b.js"].map((name) => path.join(worktree, "src", name)))}\n`);
   fs.writeFileSync(stopped, `${claudeLine("Edit", { file_path: path.join(worktree, "src", "b.js") })}\n`);
   fs.writeFileSync(neverRead, `${claudeLine("Edit", { file_path: path.join(worktree, "src", "c.js") })}\n`);
   const dirtySet = new Set(["src/a.js", "src/b.js", "src/c.js"]);
@@ -248,6 +299,7 @@ test("the heartbeat sends a live session's own edits and re-checks a stopped one
     { provider: "claude", cwd: worktree, state: "offline", nativeRef: { transcriptPath: neverRead } },
   ], { checkout });
   assert.deepEqual(rows[0].editedFiles, ["src/a.js"]);
+  assert.deepEqual(rows[0].possibleFiles, ["src/b.js"], "what it may have changed is sent apart, without what it surely changed");
   assert.deepEqual(rows[1].editedFiles, ["src/b.js"]);
   assert.equal(rows[1].dirtyFiles, undefined, "a stopped session carries no checkout reading");
   assert.equal("editedFiles" in rows[2], false, "a transcript never read while it ran is not read for a stopped session");
@@ -285,7 +337,7 @@ test("when the time allowed runs out the rest waits for the next pass, and nothi
   let passes = 1;
   let edits;
   while (!(edits = await own()) && passes < 10) passes += 1;
-  assert.deepEqual(edits, ["src/a.js", "src/b.js"]);
+  assert.deepEqual(edits, { editedFiles: ["src/a.js", "src/b.js"], possibleFiles: [] });
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -314,17 +366,18 @@ test("large transcripts are read within the background service's 128 MB heap", (
   assert.deepEqual(JSON.parse(run.stdout), [1, 1800]);
 });
 
-test("a history is the checkout's files, newest first, with one row for each file", () => {
+test("a history is the checkout's files, newest first, with one row for each file, and the possible ones after them", () => {
   const at = Date.parse("2026-12-15T10:00:00.000Z");
   const history = editHistory(new Map([
     [path.join(worktree, "src", "a.js"), { first: at, last: at + 1000, edits: 2 }],
     ["src/a.js", { first: at - 1000, last: at, edits: 1 }],
     [path.join(worktree, "b.js"), { first: at, last: at + 5000, edits: 1 }],
     [path.join(os.tmpdir(), "elsewhere", "c.js"), { first: at, last: at, edits: 1 }],
-  ]), { root: worktree, cwd: worktree });
-  assert.deepEqual(history, { fileCount: 2, files: [
+  ]), { root: worktree, cwd: worktree, possible: new Map([["src/a.js", { first: at, last: at + 9000, edits: 4 }], ["maybe.js", { first: at, last: at + 9000, edits: 1 }]]) });
+  assert.deepEqual(history, { fileCount: 2, possibleCount: 1, files: [
     { path: "b.js", edits: 1, firstAt: "2026-12-15T10:00:00.000Z", lastAt: "2026-12-15T10:00:05.000Z" },
     { path: "src/a.js", edits: 3, firstAt: "2026-12-15T09:59:59.000Z", lastAt: "2026-12-15T10:00:01.000Z" },
+    { path: "maybe.js", edits: 1, firstAt: "2026-12-15T10:00:00.000Z", lastAt: "2026-12-15T10:00:09.000Z", possible: true },
   ] });
 });
 

@@ -1280,6 +1280,9 @@ export async function repairCanonicalRuntime({
     } else {
       io.mkdirSync(layout.stagingDir, { recursive: true, mode: 0o700 });
       const installed = await installCandidate({ npmCommand, stagingRoot: layout.stagingRoot, version, env, node, platform });
+      // Another installer is already fetching this release: nothing failed and
+      // nothing was changed, so the caller only has to look again shortly.
+      if (installed?.reason === "download-in-progress") return { ok: false, phase: "install", reason: installed.reason, unchanged: true, detail: installed.detail || "", previous };
       if (!installed?.ok) return { ok: false, phase: "install", reason: "candidate-install-failed", detail: installed?.detail || "", previous };
       const staged = verifyCandidate(layout.stagingPackageRoot, version, {
         platform,

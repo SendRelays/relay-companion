@@ -4,12 +4,12 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { startAgentLocalServer } from "../src/agent-local-server.js";
 import { localEndpoint } from "../skill/relay/scripts/relay-local.mjs";
+import { runNode } from "./helpers/run-node.mjs";
 
 // The installed skill is SKILL.md plus the reference files it points to.
 const skillText = ["SKILL.md", "references/what-relay-is.md", "references/setup.md", "references/update-health.md", "references/transport.md"]
@@ -21,21 +21,8 @@ const bootstrapPath = fileURLToPath(new URL("../bootstrap/relay-setup.cjs", impo
 const bootstrapText = fs.readFileSync(bootstrapPath, "utf8");
 const fullCliText = fs.readFileSync(new URL("../bin/relay.js", import.meta.url), "utf8");
 
-function runNodeScript(script, args, { env, input = "" } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [script, ...args], {
-      env: { ...process.env, ...env },
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("exit", (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(input);
-  });
+function runNodeScript(script, args, { env, input } = {}) {
+  return runNode([script, ...args], { env: { ...process.env, ...env }, input });
 }
 
 function runProtocol(args, options) {

@@ -11,7 +11,7 @@ const crypto = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 const { stageVerifiedRuntime, releasePlatform } = require("./relay-setup.cjs");
 const { verifyReleaseEnvelope } = require("./release-signature.cjs");
-const { inFlightTransaction, workerLostLock } = require("./recovery-transaction.cjs");
+const { inFlightTransaction, workerLostLock, stopStuckInstaller, DOWNLOAD_IN_PROGRESS } = require("./recovery-transaction.cjs");
 const trust = require("./trust.json");
 const diagnostics = require("./diagnostics.cjs");
 const CHECK_MS = 60_000;
@@ -219,6 +219,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   policyFactory = require("./recovery-policy.cjs").recoveryPolicy,
   validateLocal = require("./recovery-local.cjs").validateLocalRuntime,
   transactions = inFlightTransaction,
+  stopStuck = stopStuckInstaller,
   repairServices = require("./service-recovery.cjs").repairServiceRegistrations } = {}) {
   const root = path.join(homeDir, ".relay");
   if (require("./recovery-intent.cjs").stopped(homeDir)) {
@@ -294,6 +295,16 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   // worker leaves its own cause beside this status (src/recovery-entry.js);
   // keep it with the error so status.json and the fleet report can say why.
   const workerFailureFile = path.join(root, "recovery", "worker-failure.json");
+  const pointerFile = path.join(root, "runtime", "current.json");
+  // The installed release as this run last saw it or left it. A different
+  // commit of the wanted release means someone else installed it meanwhile.
+  let knownPointer = null;
+  const installedByAnother = (desiredVersion) => {
+    const latest = read(pointerFile), order = compare(latest?.version, desiredVersion), commit = value => JSON.stringify([value?.active, value?.packageRoot, value?.version, value?.committedAt]);
+    if (latest?.active !== true || order === null || order < 0 || commit(latest) === commit(knownPointer)) return null;
+    log(`${latest.version} was installed by another Relay process during this check; leaving it and judging it at the next one`);
+    return status({ ok: true, status: "runtime-changed", desiredVersion, version: latest.version, runtimeHealthy: false });
+  };
   const runWorker = async (...args) => {
     const startedAt = Date.now();
     try { return await run(...args); }
@@ -301,7 +312,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
       const cause = read(workerFailureFile);
       if (error && typeof error === "object" && cause?.message && Number(cause.at) >= startedAt - 1000) error.workerDetail = String(cause.message).slice(0, 600);
       throw error;
-    }
+    } finally { knownPointer = read(pointerFile); }
   };
   const withCause = error => error?.workerDetail ? `${error.workerDetail} (${error.message})` : error.message;
   const causeDetail = error => error?.workerDetail ? { lastErrorDetail: String(error.workerDetail).slice(0, 600) } : {};
@@ -319,9 +330,14 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   // updater, a manual `relay update`, or a previous runner still activating.
   // Whatever it installs is judged by readiness later, never by this runner
   // losing a race to it. The staged download, if any, is swept by the caller.
-  const deferToTransaction = (extra = {}) => {
-    let transaction = null;
-    try { transaction = transactions({ homeDir, now: now() }); } catch (error) { log(`transaction check failed: ${error.message}`); }
+  // An owner frozen inside its download installs nothing: it is stopped here,
+  // and this run goes on as if it had died (recovery-transaction.cjs).
+  const deferToTransaction = async (extra = {}) => {
+    const owned = () => { try { return transactions({ homeDir, now: now() }); } catch (error) { log(`transaction check failed: ${error.message}`); return null; } };
+    let transaction = owned();
+    if (!transaction) return null;
+    try { if (await stopStuck({ homeDir, pid: transaction.pid, now, sleep, log })) transaction = owned(); }
+    catch (error) { log(`could not judge the installer's download: ${error.message}`); }
     if (!transaction) return null;
     log(`canonical transaction in flight: owner pid=${transaction.pid} request=${transaction.requestId || "-"} version=${transaction.version || "-"}`);
     return status({ ok: true, status: "deferred-update-in-flight", runtimeHealthy: false, ...extra,
@@ -375,7 +391,8 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   };
   try {
     sweepAbandonedDownloads(downloads, log);
-    current = read(path.join(root, "runtime", "current.json"));
+    current = read(pointerFile);
+    knownPointer = current;
     const heartbeat = read(path.join(root, "recovery", "daemon.json"));
     const heartbeatFresh = heartbeat?.at <= now() && now() - heartbeat.at < HEARTBEAT_MS;
     const installedIsDesired = current?.active === true;
@@ -459,7 +476,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
       const base = { desiredVersion: desiredVersion || version, version, staleSince, restarts, discoveryError: discoveryError ? String(discoveryError.message).slice(0, 300) : undefined,
         memoryFreeMB: memoryNow.freeMB };
       log(`installed ${version} not healthy: heartbeatFresh=${heartbeatFresh} daemonAlive=${daemonAlive} health=${JSON.stringify({ daemon: live?.daemon, pill: live?.pill, oldDaemon: live?.oldDaemon, oldPill: live?.oldPill })} readiness=${readiness ? `${readiness.reason || "ok"}${readiness.detail ? ` (${readiness.detail})` : ""}` : "not-attempted"} memoryPressured=${memoryNow.pressured}`);
-      const deferred = deferToTransaction(base);
+      const deferred = await deferToTransaction(base);
       if (deferred) return deferred;
       const repeatedCrash = require("./daemon-progress.cjs").repeatedStartupCrash(current, { homeDir, now: now() });
       // A commit seconds ago means services are still coming up. Two matching
@@ -536,7 +553,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
     // While the owner lives, the journal is an update in progress.
     const failedCandidate = current?.active !== true ? current?.candidate : null;
     if (failedCandidate?.version || current?.active !== true) {
-      const deferred = deferToTransaction({ desiredVersion, version: current?.version });
+      const deferred = await deferToTransaction({ desiredVersion, version: current?.version });
       if (deferred) return deferred;
     }
     if (failedCandidate?.version) policy.failure(channel, failedCandidate.version, { id: `journal:${failedCandidate.packageRoot || failedCandidate.version}`, reason: "incomplete-update" });
@@ -563,7 +580,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
         // A worker that lost the lock did not fail to restore anything: someone
         // else is installing. Give the attempt back and let them finish.
         const lostLock = workerLostLock(error);
-        const deferred = deferToTransaction({ desiredVersion, version: current?.version });
+        const deferred = await deferToTransaction({ desiredVersion, version: current?.version });
         if (deferred || lostLock) {
           progress.refund('local:' + target.packageRoot);
           return deferred || status({ ok: true, status: "deferred-update-in-flight", desiredVersion, version: current?.version, runtimeHealthy: false });
@@ -590,8 +607,10 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
     if (policy.asleep?.()) return status({ ok: true, status: "deferred-asleep", desiredVersion, ...repairState });
     // Never start a five-minute download to race an installer that is already
     // running; the daemon's updater discovers the same release we just did.
-    const deferredBeforeDownload = deferToTransaction({ desiredVersion, ...repairState });
+    const deferredBeforeDownload = await deferToTransaction({ desiredVersion, ...repairState });
     if (deferredBeforeDownload) return deferredBeforeDownload;
+    const installedBeforeDownload = installedByAnother(desiredVersion);
+    if (installedBeforeDownload) return installedBeforeDownload;
     if (previous?.desiredVersion === desiredVersion && previous.retryAt > now()) return status({ ok: false, status: "backoff", desiredVersion, ...repairState,
       failures: previous.failures, retryAt: previous.retryAt, lastError: previous.lastError,
       ...(previous.lastErrorDetail ? { lastErrorDetail: previous.lastErrorDetail } : {}) });
@@ -607,7 +626,17 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
     fs.mkdirSync(downloads, { recursive: true, mode: 0o700 });
     staged = path.join(downloads, crypto.randomUUID());
     const stageStarted = now();
-    const candidate = await stage({ version: desiredVersion, platformKey: releasePlatform(platform, arch), destination: staged });
+    let candidate;
+    try {
+      candidate = await stage({ version: desiredVersion, platformKey: releasePlatform(platform, arch), destination: staged, homeDir,
+        whenInUse: "step-back", owner: { role: "recovery", runId }, log });
+    } catch (error) {
+      // The updater is downloading this same release: that says nothing about
+      // the release or the network, so it is neither a failure nor a backoff.
+      if (error?.code !== DOWNLOAD_IN_PROGRESS) throw error;
+      log(`stepping back: ${error.message}`);
+      return status({ ok: true, status: "deferred-update-in-flight", desiredVersion, ...repairState, runtimeHealthy: false, downloadingPid: error.holderPid });
+    }
     log(`staged ${desiredVersion} in ${now() - stageStarted}ms`);
     // Recheck channel and active-work lease after a potentially lengthy download.
     const latestConfig = read(configFile);
@@ -616,8 +645,12 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
     if (read(path.join(root, "recovery", "policy.json"))?.autoUpdate === false) return status({ ok: true, status: "disabled", desiredVersion });
     const stillBusy = busyDecision(read(path.join(root, "recovery", "daemon.json")), { homeDir, now: now() });
     if (stillBusy) return status({ ok: true, status: stillBusy, desiredVersion });
-    const deferredAfterDownload = deferToTransaction({ desiredVersion, ...repairState });
+    const deferredAfterDownload = await deferToTransaction({ desiredVersion, ...repairState });
     if (deferredAfterDownload) return deferredAfterDownload;
+    // Nobody is installing now, but someone may have finished while this
+    // runner was downloading: never install the same release over it.
+    const installedAfterDownload = installedByAnother(desiredVersion);
+    if (installedAfterDownload) return installedAfterDownload;
     const entry = path.join(candidate.packageRoot, "src", "recovery-entry.js");
     if (!fs.existsSync(entry)) throw new Error("candidate-missing-recovery-engine");
     status({ ok: true, status: "activating", desiredVersion, ...repairState });
@@ -631,7 +664,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
     } catch (error) {
       // Only a worker that owned the transaction can have judged the release.
       // One that lost the lock, or found another owner mid-flight, judged nothing.
-      const deferred = deferToTransaction({ desiredVersion, ...repairState });
+      const deferred = await deferToTransaction({ desiredVersion, ...repairState });
       if (deferred) return deferred;
       if (workerLostLock(error)) return status({ ok: true, status: "deferred-update-in-flight", desiredVersion, ...repairState, runtimeHealthy: false });
       if (policy.failure(channel, desiredVersion, { id: attemptId, reason: withCause(error), since: activationAt })?.slept !== true) policy.interrupt();

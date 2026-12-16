@@ -10,7 +10,9 @@ export function startInboxWorker({ intervalMs = 4000, log = () => {}, WorkerImpl
     if (stopped) return;
     try {
       worker = new WorkerImpl(new URL("./inbox-receiver-worker.js", import.meta.url), {
-        workerData: { intervalMs }, resourceLimits: { maxOldGenerationSizeMb: 128 },
+        workerData: { intervalMs },
+        // Without a young-generation limit V8 allows this thread 192 MB more.
+        resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 24 },
       });
       worker.on("error", (error) => log(`inbox worker failed: ${error.message}`));
       worker.on("exit", (code) => {

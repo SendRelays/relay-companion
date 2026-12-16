@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import test from "node:test";
 import vm from "node:vm";
 import { startOnboardingReview } from "../src/onboarding-review.js";
+import { runNode } from "./helpers/run-node.mjs";
 
 test("practice invitation bridge matches the pill's initial-load and copy contracts", async () => {
   const copied = [];
@@ -33,14 +33,11 @@ test("local rehearsal uses the real helper, contains sends, rejects other origin
   const review = await startOnboardingReview();
   t.after(async () => { await review.close(); fs.rmSync(review.root, { recursive: true, force: true }); });
   const wrapper = path.join(review.root, "practice-relay.mjs");
-  const run = (...args) => new Promise((resolve, reject) => {
-    const input = typeof args.at(-1) === "object" ? args.pop().input : null;
-    const child = spawn(process.execPath, [wrapper, ...args], { stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"] });
-    let out = "", error = "";
-    child.stdout.on("data", (b) => out += b); child.stderr.on("data", (b) => error += b);
-    child.on("error", reject); child.on("close", (code) => resolve({ code, out, error }));
-    if (input !== null) child.stdin.end(input);
-  });
+  const run = async (...args) => {
+    const input = typeof args.at(-1) === "object" ? args.pop().input : "";
+    const { code, stdout, stderr } = await runNode([wrapper, ...args], { input });
+    return { code, out: stdout, error: stderr };
+  };
   assert.equal((await fetch(review.url + "/practice/state")).status, 401);
   assert.equal((await fetch(review.url + "/", { headers: { Origin: "https://example.com" } })).status, 403);
   assert.equal((await run("connect-start", "https://api.sendrelays.com", "invite_practice_01234567890123456789", "codex")).code, 1);

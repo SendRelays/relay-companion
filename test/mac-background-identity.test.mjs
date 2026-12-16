@@ -203,7 +203,7 @@ test("the daemon agent is associated with Relay.app and still reads back as a re
   assert.equal(result.ok, true, result.reason);
   const plist = plistJson(result.plistPath);
   assert.deepEqual(plist.AssociatedBundleIdentifiers, ["work.relay.application"]);
-  assert.deepEqual(plist.ProgramArguments, [process.execPath, "--max-old-space-size=128", runtime.bin, "daemon"]);
+  assert.deepEqual(plist.ProgramArguments, [process.execPath, "--max-old-space-size=128", "--max-semi-space-size=8", runtime.bin, "daemon"]);
   assert.equal(readRegistration("work.relay.companion", { homeDir: runtime.homeDir }).script, runtime.bin);
 });
 

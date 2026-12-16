@@ -28,6 +28,7 @@ const ENTRY_SCRIPTS = Object.freeze([
   "bootstrap/relay-background-install.cjs",
   "bootstrap/relay-setup.cjs",
   "bootstrap/update-watchdog.cjs",
+  "src/fleet-telemetry-process.js",
   "src/mcp-bridge.js",
   "src/mcp-broker-entry.js",
   "src/recovery-maintenance.js",

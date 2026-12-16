@@ -415,44 +415,91 @@ const PARTIAL_ARTIFACT_SUFFIX = ".partial";
  * release directory, so nothing sweeps it, and is named by the artifact's
  * signed digest, so a different build never resumes onto it.
  */
-function prepareResumableArtifact({ homeDir = os.homedir(), version, artifact, now = Date.now, alive = (pid) => processAlive(pid) } = {}) {
+function prepareResumableArtifact({ homeDir = os.homedir(), version, artifact, now = Date.now, alive = (pid) => processAlive(pid),
+  identity = (pid) => nativeProcessIdentity(pid), owner = {}, claim = acquireCanonicalLock } = {}) {
   const directory = path.join(homeDir, ".relay", "runtime", "downloads");
   const digest = crypto.createHash("sha256").update(String(artifact?.sha512 || "")).digest("hex").slice(0, 16);
   const file = path.join(directory, `runtime-${String(version).replace(/[^0-9A-Za-z.-]/g, "_")}-${digest}${PARTIAL_ARTIFACT_SUFFIX}`);
   const lock = `${file}.lock`;
+  const readHolder = (target) => { try { return JSON.parse(fs.readFileSync(target, "utf8")); } catch { return null; } };
+  const live = (holder) => liveOwner(holder, { alive, identity });
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  // One target at a time: a partial for another version or build is dead weight.
-  for (const name of fs.readdirSync(directory)) {
-    const candidate = path.join(directory, name);
-    if (candidate === file || candidate === lock) continue;
-    if (!name.endsWith(PARTIAL_ARTIFACT_SUFFIX) && !name.endsWith(`${PARTIAL_ARTIFACT_SUFFIX}.lock`)) continue;
-    if (name.endsWith(".lock")) {
-      let holder = null;
-      try { holder = JSON.parse(fs.readFileSync(candidate, "utf8")); } catch {}
-      if (Number.isInteger(holder?.pid) && alive(holder.pid)) continue;
-    }
-    try { fs.rmSync(candidate, { force: true }); } catch {}
-  }
-  let holder = null;
-  try { holder = JSON.parse(fs.readFileSync(lock, "utf8")); } catch {}
-  if (Number.isInteger(holder?.pid) && holder.pid !== process.pid && alive(holder.pid)) {
-    return { ok: false, reason: "partial-in-use", holderPid: holder.pid, file };
-  }
-  try { fs.rmSync(lock, { force: true }); } catch {}
+  // Reading the record, judging it and replacing it is one step. Without this,
+  // two installers starting in the same instant could each remove the other's
+  // fresh record and both write to one file.
+  let claimed;
+  try { claimed = claim(`${file}.claim`); }
+  catch (error) { return { ok: false, reason: "partial-claim-busy", detail: error.message, file }; }
+  const nonce = crypto.randomBytes(8).toString("hex");
+  const startedAt = now();
+  const record = { schema: 2, pid: process.pid, nonce, at: startedAt, version: String(version),
+    processIdentity: identity(process.pid) || null, phase: "downloading", activityAt: startedAt,
+    receivedBytes: 0, totalBytes: Number(artifact?.bytes) || null, ...owner };
   try {
-    fs.writeFileSync(lock, JSON.stringify({ schema: 1, pid: process.pid, at: now() }), { mode: 0o600, flag: "wx" });
-  } catch (error) {
-    return { ok: false, reason: `partial-lock-failed: ${error.code || error.message}`, file };
-  }
-  let resumedFrom = 0;
-  try { resumedFrom = fs.statSync(file).size; } catch {}
+    // One target at a time: a partial for another version or build is dead weight.
+    for (const name of fs.readdirSync(directory)) {
+      const candidate = path.join(directory, name);
+      if (candidate === file || candidate === lock) continue;
+      const leftover = name.includes(`${PARTIAL_ARTIFACT_SUFFIX}.lock.`) && name.endsWith(".tmp");
+      if (!leftover && !name.endsWith(PARTIAL_ARTIFACT_SUFFIX) && !name.endsWith(`${PARTIAL_ARTIFACT_SUFFIX}.lock`)) continue;
+      if (name.endsWith(".lock") && live(readHolder(candidate))) continue;
+      try { fs.rmSync(candidate, { force: true }); } catch {}
+    }
+    const holder = readHolder(lock);
+    if (holder?.pid !== process.pid && live(holder)) {
+      return { ok: false, reason: "partial-in-use", holderPid: holder.pid, holder, file, lock };
+    }
+    try { fs.rmSync(lock, { force: true }); } catch {}
+    try { record.receivedBytes = fs.statSync(file).size; } catch {}
+    try { fs.writeFileSync(lock, JSON.stringify(record), { mode: 0o600, flag: "wx" }); }
+    catch (error) { return { ok: false, reason: `partial-lock-failed: ${error.code || error.message}`, file }; }
+  } finally { claimed.release(); }
+  let writtenAt = startedAt;
   return {
     ok: true,
     file,
-    resumedFrom,
-    release() { try { fs.rmSync(lock, { force: true }); } catch {} },
+    resumedFrom: record.receivedBytes,
+    // Say that this download is alive: at most every five seconds, and at once
+    // when it moves on from downloading. A missed write is made up by the next.
+    report({ receivedBytes = record.receivedBytes, phase = record.phase } = {}) {
+      const at = now(), moved = phase !== record.phase;
+      Object.assign(record, { receivedBytes, phase, activityAt: at });
+      if (!moved && Math.abs(at - writtenAt) < 5_000) return;
+      writtenAt = at;
+      const temporary = `${lock}.${process.pid}.tmp`;
+      try { fs.writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 }); fs.renameSync(temporary, lock); }
+      catch { writtenAt = 0; try { fs.rmSync(temporary, { force: true }); } catch {} }
+    },
+    release() { if (readHolder(lock)?.nonce === nonce) { try { fs.rmSync(lock, { force: true }); } catch {} } },
     discard() { try { fs.rmSync(file, { force: true }); } catch {} },
   };
+}
+
+// Take the partial file, or find out who has it. `whenInUse: "step-back"` is
+// for the background installers: each runs again within minutes, so a second
+// one leaves a moving download alone and takes over a stuck one. A person's own
+// setup (the default) never waits for either and downloads its own copy.
+async function claimArtifact({ homeDir, version, artifact, owner, whenInUse, log, sleep, holds = {}, prepare = prepareResumableArtifact }) {
+  let partial = null;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try { partial = prepare({ homeDir, version, artifact, owner }); } catch (error) { partial = { ok: false, reason: error.message }; }
+    if (partial.ok) return partial;
+    if (partial.reason === "partial-claim-busy") { await sleep(500); continue; }
+    if (partial.reason !== "partial-in-use" || whenInUse !== "step-back") return partial;
+    const { holder } = partial;
+    const verdict = await watchDownload(partial.lock, { ...holds, holder, sleep });
+    if (verdict === "free") continue;
+    if (verdict === "moving") {
+      const progress = Number.isFinite(holder.receivedBytes) && Number.isFinite(holder.totalBytes) ? ` (${megabytes(holder.receivedBytes)} of ${megabytes(holder.totalBytes)} MB)` : "";
+      throw Object.assign(new Error(`Another Relay process (pid ${holder.pid}) is already downloading ${version}${progress}.`), { code: DOWNLOAD_IN_PROGRESS, holderPid: holder.pid });
+    }
+    if (verdict === "stuck" && await stopStuckDownload(holder, { ...holds, homeDir, sleep })) {
+      log(`Took over a stuck download from Relay process ${holder.pid}, which had shown no progress since ${new Date(holder.activityAt).toISOString()}.`);
+      continue;
+    }
+    return partial;
+  }
+  return partial;
 }
 
 function moveFile(from, to) {
@@ -757,7 +804,8 @@ function forwardActiveCanonicalCli(args = process.argv.slice(2), {
   return { forwarded: true, status: Number.isInteger(result?.status) ? result.status : 1, target };
 }
 
-const { acquireCanonicalLock, processAlive } = require("./recovery-launcher.cjs");
+const { acquireCanonicalLock, processAlive, nativeProcessIdentity } = require("./recovery-launcher.cjs");
+const { liveOwner, watchDownload, stopStuckDownload, DOWNLOAD_IN_PROGRESS } = require("./recovery-transaction.cjs");
 
 function atomicWriteJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -1314,7 +1362,8 @@ async function setup(argv = []) {
 }
 
 async function stageVerifiedRuntime({ version, platformKey = releasePlatform(), destination, homeDir = os.homedir(), log = console.log,
-  download = downloadVerifiedArtifact, fetchManifest = fetchBuffer, parseManifest = parseSignedManifest }) {
+  download = downloadVerifiedArtifact, fetchManifest = fetchBuffer, parseManifest = parseSignedManifest,
+  whenInUse = "own-copy", owner = {}, holds = {}, sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)) }) {
   const manifestUrl = `${RELEASE_ORIGIN}${RELEASE_BASE_PATH}/v${version}/manifest.json`;
   if (!destination) fail("Relay runtime destination is missing.");
   if (fs.existsSync(destination)) {
@@ -1330,23 +1379,27 @@ async function stageVerifiedRuntime({ version, platformKey = releasePlatform(), 
   // a download that fails part-way is continued by the next attempt instead of
   // started again. Only one process at a time may hold a given partial.
   let partial = null;
-  try { partial = prepareResumableArtifact({ homeDir, version, artifact }); } catch (error) { partial = { ok: false, reason: error.message }; }
-  const downloadPath = partial.ok ? partial.file : archivePath;
   try {
+    partial = await claimArtifact({ homeDir, version, artifact, owner, whenInUse, log, sleep, holds });
+    const downloadPath = partial.ok ? partial.file : archivePath;
     fs.mkdirSync(extracted);
     const total = megabytes(artifact.bytes);
     if (partial.ok && partial.resumedFrom > 0) log(`Downloading Relay's signed runtime, resuming at ${megabytes(partial.resumedFrom)} of ${total} MB...`);
     else log(`Downloading Relay's signed runtime (${total} MB)${partial.ok ? "" : `; not resumable: ${partial.reason}`}...`);
     let nextTenth = 1;
+    if (partial.ok && partial.resumedFrom === artifact.bytes) partial.report({ phase: "installing" });
     await download(artifact.url, downloadPath, artifact, {
       resume: partial.ok,
       onProgress: ({ receivedBytes, totalBytes }) => {
+        // Checking, unpacking and verifying report nothing more.
+        partial.report?.({ receivedBytes, ...(receivedBytes >= totalBytes ? { phase: "installing" } : {}) });
         const tenth = Math.floor((receivedBytes * 10) / totalBytes);
         if (tenth < nextTenth || receivedBytes >= totalBytes) return;
         nextTenth = tenth + 1;
         log(`Downloaded ${megabytes(receivedBytes)} of ${total} MB (${tenth * 10}%)`);
       },
     });
+    partial.report?.({ phase: "installing" });
     if (downloadPath !== archivePath) moveFile(downloadPath, archivePath);
     log("Verifying and installing Relay...");
     validateArchiveListing(archivePath);

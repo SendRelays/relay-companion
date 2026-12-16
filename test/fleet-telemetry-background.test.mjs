@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { collectFleetTelemetryInBackground, createFleetTelemetryCache } from "../src/fleet-telemetry-background.js";
+import { collectFleetTelemetryInBackground, createFleetTelemetryCache, reportNode } from "../src/fleet-telemetry-background.js";
 import { fleetTelemetryContext, resetCompanionFleetTelemetryCache } from "../src/fleet-telemetry.js";
 import { RelayClient, closeRelayConnections } from "../src/client.js";
 
@@ -37,7 +37,9 @@ test("pending scans never block requests; fresh results expire from scan start",
   h.runs[0].resolve("fresh");
   await flush();
   assert.equal(h.cache.header(), "fresh");
-  h.time(31_000);
+  h.time(120_000);
+  assert.equal(h.cache.header(), "fresh", "one collection serves two minutes");
+  h.time(121_000);
   assert.equal(h.cache.header(), "", "sample expiry is not extended by late completion");
   await flush();
   assert.equal(h.runs.length, 2);
@@ -174,14 +176,14 @@ test("the cache keeps the whole report beside the header and lets a body upload 
   await delay(0);
   assert.equal(cache.header(), "aGVhZGVy");
   assert.deepEqual(cache.full(), { report: '{"schema":1}', at: 1_000 });
-  clock += 60_000;
+  clock += 120_000;
   assert.equal(cache.full(), null, "a header-fresh sample has expired");
   await delay(0);
   runs[1]({ header: "", full: '{"schema":1,"big":true}' });
   await delay(0);
   assert.equal(cache.header(), "", "a report too large for the header still caches its whole form");
-  clock += 60_000;
-  assert.deepEqual(cache.full("", { freshMs: 120_000 }), { report: '{"schema":1,"big":true}', at: 61_000 });
+  clock += 180_000;
+  assert.deepEqual(cache.full("", { freshMs: 240_000 }), { report: '{"schema":1,"big":true}', at: 121_000 });
 });
 
 test("cancelling a hung scan reaps its subprocess before settling", async t => {
@@ -203,23 +205,38 @@ test("cancelling a hung scan reaps its subprocess before settling", async t => {
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
-test("worker crash and hung worker are contained and cleaned up", async t => {
+test("a crashed or hung report process is contained and cleaned up", async t => {
   const context = tempContext(t);
-  // Keep this test alive while production's unreferenced workers run.
+  // Keep this test alive while production's unreferenced helpers run.
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
-  const controller = new AbortController();
-  await assert.rejects(collectFleetTelemetryInBackground(context, controller.signal, {
-    query: fixtureQuery(""), workerUrl: new URL('data:text/javascript,throw new Error("fixture crash")'),
-  }), /fixture crash/);
-  const hung = new AbortController();
-  const result = collectFleetTelemetryInBackground(context, hung.signal, {
-    query: fixtureQuery(""), workerUrl: new URL('data:text/javascript,setInterval(()=>{},1000)'),
+  const script = (name, source) => { const file = path.join(context.homeDir, name); fs.writeFileSync(file, source); return file; };
+  const collect = (reportScript, signal = new AbortController().signal) =>
+    collectFleetTelemetryInBackground(context, signal, { query: fixtureQuery(""), reportScript });
+  await assert.rejects(collect(script("crash.cjs", 'throw new Error("fixture crash")')), (error) => {
+    assert.deepEqual([error.diagnosticStage, error.diagnosticCode], ["report", "worker-crashed"]);
+    assert.match(error.stderr, /fixture crash/);
+    return true;
   });
+  await assert.rejects(collect(script("silent.cjs", "")), { diagnosticStage: "report", diagnosticCode: "collection-failed" });
+  const pidFile = path.join(context.homeDir, "report.pid");
+  const hung = new AbortController();
+  const result = collect(script("hung.cjs", `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`), hung.signal);
   const rejected = assert.rejects(result);
-  await delay(500);
+  for (let attempt = 0; !(fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8")) && attempt < 200; attempt++) await delay(20);
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  assert.ok(pid > 0);
   hung.abort();
   await rejected;
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("a service whose Node was upgraded away runs the report with the one now at its start path", () => {
+  const has = (...files) => (file) => files.includes(file);
+  const old = path.resolve("/cellar/node/24.1/bin/node"), start = path.resolve("/opt/bin/node");
+  assert.equal(reportNode({ execPath: old, argv0: start, exists: has(old, start) }), old);
+  assert.equal(reportNode({ execPath: old, argv0: start, exists: has(start) }), start);
+  assert.equal(reportNode({ execPath: old, argv0: "node", exists: has("node") }), old);
 });
 
 test("a short-lived caller exits promptly and kills its unfinished scan", async t => {

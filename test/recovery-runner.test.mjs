@@ -460,3 +460,57 @@ test("a repair never installs a version older than one this computer already ran
     stage: ({ version }) => { staged = version; throw Error("test-stop"); } });
   assert.equal(staged, "1.0.9", "a newer release is still the target");
 });
+
+// 2026-12-15: the updater and this runner both downloaded and installed 0.1.678
+// on one PC, and Relay restarted twice.
+test("a release someone else installs during this check is never installed again", async t => {
+  const homeDir = fixture(t), root = path.join(homeDir, ".relay"), pointer = path.join(root, "runtime", "current.json");
+  const at = version => ({ active: true, version, packageRoot: path.join(root, "runtime", "releases", version, "node_modules", "relay-companion") });
+  const options = { homeDir, env: {}, now: () => 1000, memory: () => ({ pressured: false }), health: () => ({ ok: true }), discoverImpl: async () => "1.2.3" };
+  const start = () => { write(pointer, at("1.2.2")); write(path.join(root, "recovery", "daemon.json"), { version: "1.2.2", at: 1000 }); };
+  // Installed while this runner was downloading.
+  start();
+  let staged = null;
+  const during = await recover({ ...options, stage: async options => { staged = options; write(pointer, { ...at("1.2.3"), committedAt: 900 }); return stageCandidate(options); },
+    run: () => assert.fail("must not install the same release again") });
+  assert.equal(during.ok, true); assert.equal(during.status, "runtime-changed"); assert.equal(during.version, "1.2.3");
+  assert.equal(staged.whenInUse, "step-back"); assert.equal(staged.owner.role, "recovery"); assert.equal(staged.homeDir, homeDir);
+  assert.equal(fs.existsSync(staged.destination), false);
+  // Installed between this runner's first look and its download.
+  start();
+  const before = await recover({ ...options, discoverImpl: async () => { write(pointer, { ...at("1.2.3"), committedAt: 900 }); return "1.2.3"; },
+    stage: () => assert.fail("must not download it either"), run: () => assert.fail("must not install") });
+  assert.equal(before.status, "runtime-changed");
+  // Nobody else installed it: the update goes ahead.
+  start();
+  let installed = 0;
+  await recover({ ...options, stage: stageCandidate, run: async () => { installed++; } });
+  assert.equal(installed, 1);
+});
+test("the wanted release already on disk but broken is still replaced", async t => {
+  const homeDir = fixture(t), root = path.join(homeDir, ".relay");
+  // Installed, no heartbeat, nothing to restart or reactivate: only a download is left.
+  write(path.join(root, "runtime", "current.json"), { active: true, version: "1.2.3", committedAt: 1, packageRoot: path.join(root, "runtime", "releases", "1.2.3", "node_modules", "relay-companion") });
+  let installed = 0, clock = 10_000_000;
+  for (let check = 0; check < 6 && !installed; check += 1) {
+    await recover({ homeDir, env: {}, now: () => clock, memory: () => ({ pressured: false }), health: () => ({ ok: false, daemonCount: 0 }), restart: async () => ({ ok: false, reason: "service-task-missing" }),
+      discoverImpl: async () => "1.2.3", stage: stageCandidate, run: async () => { installed++; } });
+    clock += 60 * 60_000;
+  }
+  assert.equal(installed, 1);
+});
+test("a download already under way elsewhere is a deferral without backoff; a frozen installer is cleared and this run goes on", async t => {
+  const homeDir = fixture(t), root = path.join(homeDir, ".relay"), failures = [];
+  const options = { homeDir, env: {}, now: () => 1000, policyFactory: countingPolicy(failures), memory: () => ({ pressured: false }), discoverImpl: async () => "1.2.3" };
+  const busy = await recover({ ...options, stage: async () => { throw Object.assign(new Error("Another Relay process (pid 7) is already downloading 1.2.3."), { code: "RELAY_DOWNLOAD_IN_PROGRESS", holderPid: 7 }); },
+    run: () => assert.fail("nothing to install") });
+  assert.equal(busy.ok, true); assert.equal(busy.status, "deferred-update-in-flight"); assert.equal(busy.downloadingPid, 7);
+  assert.equal(busy.retryAt, undefined); assert.deepEqual(failures, []);
+  let owner = { pid: 4242, requestId: "r", version: "1.2.3" }, installed = 0;
+  await recover({ ...options, transactions: () => owner, stopStuck: async ({ pid }) => { assert.equal(pid, 4242); owner = null; return true; },
+    stage: stageCandidate, run: async () => { installed++; } });
+  assert.equal(installed, 1);
+  // It could not be stopped, or it is moving: exactly the old deferral.
+  const held = await recover({ ...options, transactions: () => ({ pid: 4242 }), stopStuck: async () => false, stage: () => assert.fail("must not download") });
+  assert.equal(held.status, "deferred-update-in-flight");
+});

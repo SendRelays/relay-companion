@@ -564,3 +564,30 @@ test("stagePlainRelayItem mints the task notification kind for kind:'task' items
   assert.equal(row.taskStartedAt, "2026-08-12T10:05:00.000Z");
   assert.equal(row.taskCompletedAt, null);
 });
+
+test("an unchanged store is not read again for the same question, and any change is seen at once", (t) => {
+  const statePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "relay-unchanged-state-")), "state.json");
+  t.after(() => fs.rmSync(path.dirname(statePath), { recursive: true, force: true }));
+  const row = (id, state) => ({ id, direction: "inbound", state, createdAt: "2026-12-01T10:00:00.000Z" });
+  const replace = (packets) => {
+    fs.writeFileSync(`${statePath}.tmp`, JSON.stringify({ packets }));
+    fs.renameSync(`${statePath}.tmp`, statePath);
+  };
+  let reads = 0;
+  const original = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...rest) => { if (file === statePath) reads += 1; return original(file, ...rest); });
+  const ask = (ids, readAllAt) => {
+    reads = 0;
+    return [removeSuppressedCompanionItems(ids, { statePath }), markCompanionItemsReadThrough(readAllAt, { statePath }), reads];
+  };
+  replace({ relay_a: row("relay_a", "read"), relay_b: row("relay_b", "read") });
+  assert.deepEqual(ask(["relay_x"], "2026-12-02T00:00:00Z"), [0, 0, 2]);
+  assert.deepEqual(ask(["relay_x"], "2026-12-02T00:00:00Z"), [0, 0, 0], "same store, same question");
+  assert.deepEqual(ask(["relay_x", "relay_a"], "2026-12-02T00:00:00Z").slice(0, 2), [1, 0], "a new deletion applies");
+  replace({ relay_b: row("relay_b", "none") });
+  assert.equal(ask(["relay_x", "relay_a"], "2026-12-02T00:00:00Z")[1], 1, "another process' write is seen");
+  replace({ relay_a: row("relay_a", "read") });
+  assert.equal(ask(["relay_x", "relay_a"], "2026-12-02T00:00:00Z")[0], 1, "a restaged deleted item is removed again");
+  fs.rmSync(statePath);
+  assert.deepEqual(ask(["relay_x"], "2026-12-02T00:00:00Z").slice(0, 2), [0, 0]);
+});

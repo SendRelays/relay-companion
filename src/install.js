@@ -266,6 +266,14 @@ function linuxServiceEnvironment({ homeDir, env = process.env } = {}) {
     .join("\n");
 }
 
+// The daemon runs 24/7 and only polls, so cap its V8 heap: it is the heaviest
+// always-on Relay process, and an uncapped heap lets a transient large response
+// set a high-water mark it then holds for the machine's uptime.
+// --max-old-space-size does not cover V8's young generation, which grew to
+// 128 MB in the main thread alone and stayed reserved, nearly empty
+// (2026-12-16). The second flag caps each half of it at 8 MB.
+export const DAEMON_NODE_FLAGS = Object.freeze(["--max-old-space-size=128", "--max-semi-space-size=8"]);
+
 export function linuxDaemonUnitText({ bin, node, homeDir = os.homedir(), env = process.env } = {}) {
   const paths = linuxDesktopPaths({ homeDir, env });
   const relayBinIdentity = Buffer.from(String(bin), "utf8").toString("base64url");
@@ -277,7 +285,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 # RelayBinBase64=${relayBinIdentity}
-ExecStart=${[node, "--max-old-space-size=128", bin, "daemon"].map(systemdExecQuote).join(" ")}
+ExecStart=${[node, ...DAEMON_NODE_FLAGS, bin, "daemon"].map(systemdExecQuote).join(" ")}
 Restart=always
 RestartSec=3
 ${linuxServiceEnvironment({ homeDir, env })}
@@ -2450,10 +2458,7 @@ export function installDaemonAutostart(
   if (isElectronExecutable(node)) return { ok: false, reason: "service-node-electron" };
   const refusal = autostartClaimRefusal(bin, { claim, homeDir, platform, ownershipGuard });
   if (refusal) return refusal;
-  // The daemon runs 24/7 and only polls, so cap its V8 heap — this is the
-  // heaviest always-on Relay process, and an uncapped heap lets a transient
-  // large response set a high-water mark it then holds for the machine's uptime.
-  const daemonArgs = ["--max-old-space-size=128", bin, "daemon"];
+  const daemonArgs = [...DAEMON_NODE_FLAGS, bin, "daemon"];
   if (platform === "win32") {
     const logPath = path.join(homeDir, ".relay", "daemon.log");
     fs.mkdirSync(path.dirname(logPath), { recursive: true });

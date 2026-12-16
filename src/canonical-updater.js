@@ -28,6 +28,7 @@ export const UPDATE_REQUEST_SCHEMA = 1;
 const require = createRequire(import.meta.url);
 const diagnostics = require("../bootstrap/diagnostics.cjs");
 const { stageVerifiedRuntime, releasePlatform } = require("../bootstrap/relay-setup.cjs");
+const { DOWNLOAD_IN_PROGRESS } = require("../bootstrap/recovery-transaction.cjs");
 const { systemdRunEnvironmentArgs } = require("../bootstrap/linux-systemd.cjs");
 const { associatedBundleIdentifiersPlist } = require("../bootstrap/mac-background-identity.cjs");
 const {
@@ -184,13 +185,13 @@ export async function confirmRuntimeServing(target, {
   return { ok: true, pill: observed.pill === true, oldBroker: observed.oldBroker === true, oldPill: observed.oldPill === true };
 }
 
-export async function installSignedRuntimeCandidate({ stagingRoot, version, platform = process.platform, log } = {}) {
+export async function installSignedRuntimeCandidate({ stagingRoot, version, platform = process.platform, log, owner, stage = stageVerifiedRuntime } = {}) {
   try {
     const expectedPlatform = releasePlatform(platform, process.arch);
-    await stageVerifiedRuntime({ version, platformKey: expectedPlatform, destination: stagingRoot, ...(log ? { log } : {}) });
+    await stage({ version, platformKey: expectedPlatform, destination: stagingRoot, whenInUse: "step-back", ...(owner ? { owner } : {}), ...(log ? { log } : {}) });
     return { ok: true, source: "signed-runtime-artifact" };
   } catch (error) {
-    return { ok: false, detail: error?.message || String(error) };
+    return { ok: false, ...(error?.code === DOWNLOAD_IN_PROGRESS ? { reason: "download-in-progress" } : {}), detail: error?.message || String(error) };
   }
 }
 
@@ -610,6 +611,12 @@ export async function runCanonicalUpdateTransaction({
     log(`stage ${name} started`);
     try {
       const result = await operation();
+      // Stepping back for another installer is waiting a turn, not a failure.
+      if (result?.ok === false && result.reason === "download-in-progress") {
+        diagnostic(name, "deferred", "transaction-busy", now() - startedAt);
+        log(`stage ${name} stepped back; ${result.detail}`);
+        return result;
+      }
       diagnostic(name, result?.ok === false ? "failed" : "succeeded", result?.reason || (result?.ok === false ? result?.detail : null), now() - startedAt, result?.ok === false ? result : null);
       // Relay work still running says nothing about the release: no cooldown.
       if (result?.ok === false && result.reason !== "activation-busy" && ["activation", "startup-verification"].includes(name)) {
@@ -711,7 +718,7 @@ export async function runCanonicalUpdateTransaction({
     // The download's own progress lines (resumed from, every 10%) go to the
     // same update.log as the stage lines, so a slow or flaky download is
     // readable afterwards instead of a silent gap before a timeout.
-    installCandidate: (options) => stage("download-and-extract", () => installCandidate({ ...options, log })),
+    installCandidate: (options) => stage("download-and-extract", () => installCandidate({ ...options, log, owner: { role: "updater", ...(requestId ? { requestId } : {}) } })),
     protectedPackageRoots,
     normalizePreviousTarget: (target) => ({
       ...target,

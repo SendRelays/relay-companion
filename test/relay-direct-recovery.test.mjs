@@ -4,10 +4,10 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { localEndpoint } from "../skill/relay/scripts/relay-local.mjs";
+import { runNode } from "./helpers/run-node.mjs";
 
 const helper = fileURLToPath(new URL("../skill/relay/scripts/relay-protocol.mjs", import.meta.url));
 async function fixture(t) {
@@ -36,15 +36,7 @@ async function fixture(t) {
   const grant = { consentVersion: 2, local: true, apiUrl, account: { relayUserId: "usr_test" }, accessToken: "web_fixture_only_0123456789012345" };
   fs.writeFileSync(config, JSON.stringify(grant));
   const env = { ...process.env, RELAY_AGENT_TRANSPORT: "auto", RELAY_CONFIG_DIR: root, RELAY_AGENT_CONFIG: config, RELAY_AGENT_LOCAL: descriptor, RELAY_AGENT_ALLOW_LOOPBACK: "1" };
-  const run = (args, body) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [helper, ...args], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "", stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(body === undefined ? "" : JSON.stringify(body));
-  });
+  const run = (args, body) => runNode([helper, ...args], { env, input: body === undefined ? "" : JSON.stringify(body) });
   const local = async (respond) => {
     const endpoint = localEndpoint(descriptor);
     fs.writeFileSync(descriptor, JSON.stringify({ version: 1, endpoint, capability: "a".repeat(64), accountId: "usr_test", apiUrl, toolCatalogVersion: 1 }), { mode: 0o600 });

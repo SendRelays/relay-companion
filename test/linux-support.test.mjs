@@ -244,7 +244,7 @@ test("Linux desktop files are XDG-scoped, injection-safe, and preserve canonical
   assert.equal(paths.applicationPath, "/home/al ex/data/applications/work.relay.companion.desktop");
 
   const daemon = linuxDaemonUnitText({ bin, node, homeDir, env });
-  assert.match(daemon, /ExecStart="\/usr\/bin\/node" "--max-old-space-size=128" .* "daemon"/);
+  assert.match(daemon, /ExecStart="\/usr\/bin\/node" "--max-old-space-size=128" "--max-semi-space-size=8" .* "daemon"/);
   assert.match(daemon, /# RelayBinBase64=/);
   assert.match(daemon, /Environment="HOME=\/home\/al ex"/);
   assert.match(daemon, /Environment="XDG_CONFIG_HOME=\/home\/al ex\/config"/);

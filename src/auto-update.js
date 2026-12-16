@@ -891,6 +891,17 @@ export function createAutoUpdater({
       log(`auto-update: waiting for Relay work to finish before installing ${target}${result.detail ? ` (${result.detail})` : ""}`);
       return;
     }
+    // Another Relay process is downloading this release (download-in-progress),
+    // or found this worker frozen and took its download over (download-stalled).
+    // Either way it is on its way and the release was not judged: ask again in a
+    // minute. If that process dies, the next attempt continues from its bytes.
+    if (result?.reason === "download-in-progress" || result?.reason === "download-stalled") {
+      writeUpdateAttempt(updateStatePath, null);
+      activeAttempt = null;
+      state.workerBusyUntil = t + Math.max(0, workerBusyRetryMs);
+      log(`auto-update: another Relay process is downloading ${target}; asking again in ${Math.round(Math.max(0, workerBusyRetryMs) / 1000)}s`);
+      return;
+    }
     let recorded = null;
     try { recorded = releasePolicy.failure(activeAttempt?.channel || liveChannel(), target, { id: activeAttempt?.id, reason: result?.reason || "update-failed", since: activeAttempt?.startedAt || null }); }
     catch (error) { log(`release failure history could not be saved: ${error.message}`); }

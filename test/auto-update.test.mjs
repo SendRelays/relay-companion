@@ -1409,3 +1409,31 @@ test("an update check error is reported by its string code or its name, never a 
   assert.equal(updateErrorCode("signature-invalid"), "signature-invalid");
   assert.equal(updateErrorCode(null), null);
 });
+
+test("a worker that stepped back for another process's download is not a failed update and asks again in a minute", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-download-busy-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const reason of ["download-in-progress", "download-stalled"]) {
+    const packageRoot = path.join(root, "runtime", "releases", "current", "node_modules", "relay-companion");
+    let clock = 100000, launches = 0;
+    const failures = [];
+    const updater = createAutoUpdater({
+      env: {}, platform: "win32", packageRoot, now: () => clock,
+      getCurrentVersion: () => "1.0.0", getOnDiskVersion: () => "1.0.0", getCurrentChannel: () => "stable",
+      getCanonicalRuntime: () => ({ packageRoot, version: "1.0.0" }), getCanonicalRuntimeState: () => null,
+      getLatestVersion: async () => "1.0.1", updateStatePath: path.join(root, `${reason}.json`),
+      releasePolicy: { failure: (...call) => failures.push(call), decision: () => ({ blocked: false }), asleep: () => false },
+      spawnUpdate: () => { launches += 1; return { status: "admitted", requestId: `r${launches}`, workerId: "w", requestPath: "p" }; },
+      inspectRequest: () => ({ state: "failed", result: { ok: false, phase: "install", reason } }),
+      checkIntervalMs: 0, restartCooldownMs: 0,
+    });
+    assert.equal((await updater.tick()).status, "updating");
+    clock += 5000;
+    assert.equal((await updater.tick()).status, "deferred-worker-busy", reason);
+    assert.equal(launches, 1);
+    clock += 61_000;
+    assert.equal((await updater.tick()).status, "updating", "it asks again a minute later");
+    assert.equal(updater.state.updateFailures, 0);
+    assert.deepEqual(failures, [], "the release was not judged");
+  }
+});

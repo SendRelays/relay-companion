@@ -2,7 +2,7 @@ import path from "node:path";
 import { isMainThread, workerData } from "node:worker_threads";
 import { RelayClient, secureRelayApiUrl } from "./client.js";
 import { apiUrl, configDir } from "./config.js";
-import { companionStatePath } from "./notifications.js";
+import { companionStateGeneration, companionStatePath } from "./notifications.js";
 import { readTaskLedger } from "./runtime.js";
 import { pollOrdinaryRelayOnce } from "./task-daemon.js";
 import { startInboxReceiver } from "./inbox-receiver.js";
@@ -10,14 +10,24 @@ import { inboxAccountScope, queueInboxAttachments, readInboxJson } from "./inbox
 import atomicJson from "./atomic-json.cjs";
 import { createInboxHealth } from "./inbox-health.js";
 
+// The only part of the store the ledger needs, kept until the file changes.
+let accountSeen = { generation: null, account: null };
+function storedAccount() {
+  const generation = companionStateGeneration();
+  if (generation === null || accountSeen.generation !== generation) {
+    accountSeen = { generation, account: readInboxJson(companionStatePath())?.account || null };
+  }
+  return accountSeen.account;
+}
+
 export function notificationLedger(client, { file = path.join(configDir(), "inbox-ledger.json"), isCurrent = () => true } = {}) {
-  const state = readInboxJson(companionStatePath());
+  const account = storedAccount();
   const scope = inboxAccountScope(client);
-  const resetAt = state?.account?.resetAt || "";
+  const resetAt = account?.resetAt || "";
   const prior = readInboxJson(file);
   // Seed a first install only when the legacy store belongs to this account.
   // A later reset must refill the cleared store, even for the same account.
-  const inherited = !prior && state?.account?.userId && state.account.userId === client.identity?.userId
+  const inherited = !prior && account?.userId && account.userId === client.identity?.userId
     ? readTaskLedger().plainRelays || {} : {};
   const ledger = prior?.scope === scope && prior.resetAt === resetAt
     ? prior : { scope, resetAt, plainRelays: inherited };

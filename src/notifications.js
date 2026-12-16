@@ -64,6 +64,32 @@ function readCompanionState(statePath) {
   }
 }
 
+/**
+ * Which contents state.json holds now, or null when that cannot be told. Every
+ * writer replaces the file, so a write always moves at least one of these.
+ * Read it BEFORE reading the file: a write in between then looks like a change.
+ */
+export function companionStateGeneration(statePath = companionStatePath()) {
+  try {
+    const { dev, ino, size, mtimeNs } = fs.statSync(statePath, { bigint: true });
+    return `${statePath}:${dev}:${ino}:${size}:${mtimeNs}`;
+  } catch { return null; }
+}
+
+// The inbox poll asks the same two questions every few seconds, and the answer
+// is nearly always "nothing to change". Reading and parsing the whole store
+// each time (1.8 MB on Shane's laptop, about 120 GB of reads a day,
+// 2026-12-16) is skipped while both the store and the question are unchanged.
+function unchangedSinceNoop() {
+  let last = null;
+  return {
+    known: (generation, question) => generation !== null && last?.generation === generation && last.question === question,
+    remember: (generation, question) => { last = { generation, question }; },
+  };
+}
+const suppressionNoop = unchangedSinceNoop();
+const readThroughNoop = unchangedSinceNoop();
+
 function writeCompanionState(statePath, state) {
   if (unreadableStates.has(state)) {
     console.warn(`[relay] ${statePath} could not be read; not overwriting it this time`);
@@ -76,7 +102,10 @@ function writeCompanionState(statePath, state) {
 export function removeSuppressedCompanionItems(itemIds, { statePath = companionStatePath() } = {}) {
   const suppressed = new Set((itemIds || []).filter(Boolean).map(String));
   if (!suppressed.size) return 0;
+  const question = JSON.stringify([...suppressed]);
+  if (suppressionNoop.known(companionStateGeneration(statePath), question)) return 0;
   return withJsonLock(statePath, () => {
+    const generation = companionStateGeneration(statePath);
     const state = readCompanionState(statePath);
     state.packets ||= {};
     let removed = 0;
@@ -86,6 +115,7 @@ export function removeSuppressedCompanionItems(itemIds, { statePath = companionS
       removed += 1;
     }
     if (removed) writeCompanionState(statePath, state);
+    else if (!unreadableStates.has(state)) suppressionNoop.remember(generation, question);
     return removed;
   });
 }
@@ -94,7 +124,9 @@ export function removeSuppressedCompanionItems(itemIds, { statePath = companionS
 export function markCompanionItemsReadThrough(readAllAt, { statePath = companionStatePath() } = {}) {
   const cutoffMs = new Date(readAllAt || "").getTime();
   if (!Number.isFinite(cutoffMs)) return 0;
+  if (readThroughNoop.known(companionStateGeneration(statePath), cutoffMs)) return 0;
   return withJsonLock(statePath, () => {
+    const generation = companionStateGeneration(statePath);
     const state = readCompanionState(statePath);
     state.packets ||= {};
     let changed = 0;
@@ -108,6 +140,7 @@ export function markCompanionItemsReadThrough(readAllAt, { statePath = companion
       changed += 1;
     }
     if (changed) writeCompanionState(statePath, state);
+    else if (!unreadableStates.has(state)) readThroughNoop.remember(generation, cutoffMs);
     return changed;
   });
 }

@@ -1,87 +1,115 @@
 import { execFile } from "node:child_process";
-import { Worker } from "node:worker_threads";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import runtimeHealth from "../bootstrap/runtime-health.cjs";
 import diagnostics from "../bootstrap/diagnostics.cjs";
 import sleepClock from "../bootstrap/sleep-clock.cjs";
+import nodeContract from "../bootstrap/node-contract.cjs";
 
 // Why a collection failed, in the closed diagnostics vocabulary: which step
 // (process-query, report) and what happened, so the fleet can tell a slow
-// process listing from a crashed report thread or a sleeping computer.
+// process listing from a crashed report process or a sleeping computer.
 function tagged(error, stage, code) {
   const value = error instanceof Error ? error : new Error(String(error));
   if (!value.diagnosticStage) Object.assign(value, { diagnosticStage: stage, diagnosticCode: code });
   return value;
 }
 
-// The parent owns the subprocess so a worker crash/termination cannot orphan
-// PowerShell. Neither process enumeration nor metadata hashing runs synchronously
-// on the request thread. The live recovery collectors keep their existing API.
-export async function collectFleetTelemetryInBackground(context, signal, {
-  query = runtimeHealth.runtimeProcessQuery(process.platform),
-  workerUrl = new URL("./fleet-telemetry-worker.js", import.meta.url),
-} = {}) {
-  signal.throwIfAborted();
-  let queryTimedOut = false;
-  const stdout = await new Promise((resolve, reject) => {
-    const child = execFile(query.command, query.args, {
-      encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+// Run one helper to its end and return what it printed. It never keeps a
+// short-lived caller alive, and it dies with the caller, with `signal` and at
+// `timeoutMs`. The promise settles only once the helper is gone, so the
+// in-flight slot is held until then.
+function runHelper({ command, args, env, input = "" }, signal, { timeoutMs = 0, describe }) {
+  let timedOut = false;
+  return new Promise((resolve, reject) => {
+    const child = execFile(command, args, {
+      encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024, ...(env ? { env } : {}),
     }, (error, output, errorOutput) => {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
       process.removeListener("exit", cancel);
       if (signal.aborted) reject(signal.reason);
       else if (error) {
-        // Keep why the query failed: PowerShell's own error text, its exit code.
+        // Keep why it failed: the helper's own error text, its exit code.
         error.stderr = runtimeHealth.processText(errorOutput).trim().slice(0, 1500);
         error.diagnosticEvidence = { exitCode: Number.isInteger(error.code) ? error.code : null, killed: error.killed === true,
-          signal: error.signal || null, timedOut: queryTimedOut, stdoutBytes: Buffer.byteLength(String(output || "")) };
-        reject(tagged(error, "process-query", queryTimedOut ? "timeout" : "service-process-query-failed"));
+          signal: error.signal || null, timedOut, stdoutBytes: Buffer.byteLength(String(output || "")) };
+        reject(describe(error, timedOut));
       }
       else resolve(output);
     });
     const cancel = () => child.kill();
     // execFile's built-in timeout keeps short-lived CLI callers alive. Own an
     // unreferenced deadline instead, and kill the child on ordinary parent exit.
-    const timeout = setTimeout(() => { queryTimedOut = true; cancel(); }, 15_000);
-    timeout.unref();
+    const timeout = timeoutMs ? setTimeout(() => { timedOut = true; cancel(); }, timeoutMs) : undefined;
+    timeout?.unref();
     signal.addEventListener("abort", cancel, { once: true });
     process.once("exit", cancel);
-    child.stdin?.end();
+    // A helper that exits without reading its input closes the pipe early; its
+    // exit says what happened, so the broken pipe itself is not an error here.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
     child.unref();
+    child.stdin?.unref?.();
     child.stdout?.unref?.();
     child.stderr?.unref?.();
   });
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(workerUrl, {
-      workerData: { ...context, processOutput: stdout },
-      execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 64 },
-    });
-    let report;
-    let failure;
-    const cancel = () => { void worker.terminate().catch(() => {}); };
-    signal.addEventListener("abort", cancel, { once: true });
-    worker.on("message", message => { report = message; });
-    worker.on("error", error => { failure = error; });
-    // Hold the in-flight slot until exit, including termination after timeout.
-    worker.once("exit", code => {
-      signal.removeEventListener("abort", cancel);
-      if (signal.aborted) reject(signal.reason);
-      else if (failure) reject(tagged(failure, "report", failure.code === "ERR_WORKER_OUT_OF_MEMORY" ? "worker-out-of-memory" : "worker-crashed"));
-      else if (code !== 0) reject(tagged(new Error("telemetry-worker-failed"), "report", "worker-exited"));
-      else if (!report || (typeof report !== "string" && typeof report.header !== "string")) reject(tagged(new Error("telemetry-worker-failed"), "report", "collection-failed"));
-      else resolve(report);
-    });
-    worker.unref();
-  });
 }
+
+// The Node that runs the report. A service outlives an upgrade of the Node it
+// was started with (Homebrew deletes the old version's folder); the path it was
+// started by then leads to the new one.
+export function reportNode({ execPath = process.execPath, argv0 = process.argv0, exists = fs.existsSync } = {}) {
+  return !exists(execPath) && path.isAbsolute(argv0 || "") && exists(argv0) ? argv0 : execPath;
+}
+
+// The parent owns both subprocesses so neither outlives it. Neither process
+// enumeration nor metadata hashing runs synchronously on the request thread.
+// The live recovery collectors keep their existing API.
+//
+// The report runs in a process of its own, not a worker thread: Node 24 keeps
+// roughly 10 KB of native memory for every worker thread it ever ended, even an
+// empty one, so a service that started one per report grew for as long as it
+// ran (2026-12-16). The operating system takes back all of a process.
+export async function collectFleetTelemetryInBackground(context, signal, {
+  query = runtimeHealth.runtimeProcessQuery(process.platform),
+  reportScript = fileURLToPath(new URL("./fleet-telemetry-process.js", import.meta.url)),
+} = {}) {
+  signal.throwIfAborted();
+  const processOutput = await runHelper(query, signal, {
+    timeoutMs: 15_000,
+    describe: (error, timedOut) => tagged(error, "process-query", timedOut ? "timeout" : "service-process-query-failed"),
+  });
+  signal.throwIfAborted();
+  const output = await runHelper({
+    command: reportNode(),
+    args: ["--max-old-space-size=64", "--max-semi-space-size=8", reportScript],
+    // Relay's app is Electron, which runs a script as plain Node only with this.
+    env: { ...nodeContract.nodeEnvironment(process.env), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) },
+    input: JSON.stringify({ ...context, processOutput }),
+  }, signal, {
+    describe: (error) => tagged(error, "report", error.code === "ENOENT" ? "service-node-missing"
+      : /heap out of memory/i.test(error.stderr) ? "worker-out-of-memory" : "worker-crashed"),
+  });
+  let report;
+  try { report = JSON.parse(output); } catch {}
+  if (typeof report?.header !== "string") throw tagged(new Error("telemetry-report-failed"), "report", "collection-failed");
+  return report;
+}
+
+// How old a report may get before the next one is collected. Each collection
+// starts two short processes, and the fleet only needs minutes: its views accept
+// a report up to 15 minutes old. A changed account, server or runtime still
+// collects at once (see `context.key`).
+export const FLEET_REPORT_SAMPLE_MS = 2 * 60_000;
 
 /** Request-time access never waits for collection. Time is sample age, not receipt age. */
 export function createFleetTelemetryCache({
   collect = collectFleetTelemetryInBackground,
   context,
   now = Date.now,
-  maxAgeMs = 30_000,
+  maxAgeMs = FLEET_REPORT_SAMPLE_MS,
   timeoutMs = 25_000,
   retryMs = 30_000,
   slept = () => sleepClock.sleptMs(),

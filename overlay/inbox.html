@@ -3483,6 +3483,11 @@
   .ag-edits { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
   .ag-edit { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 16px; }
   .ag-edit-path { min-width:0; overflow-wrap:anywhere; font:12px/normal var(--ag-mono); color:var(--ag-text); }
+  .ag-edit-fold { width:100%; text-align:left; }
+  .ag-edit-fold:hover .ag-edit-path { text-decoration:underline; text-underline-offset:2px; }
+  .ag-edit-fold svg { margin-right:5px; vertical-align:-2px; color:var(--ag-muted); transition:transform .12s ease; }
+  .ag-edit-fold.shut svg { transform:rotate(-90deg); }
+  .ag-edits.nested { margin:6px 0 2px 17px; }
   /* The invitee's pages */
   .ag-choose { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
   .ag-shell:not(.wide) .ag-choose { grid-template-columns:minmax(0, 1fr); }
@@ -11075,7 +11080,7 @@
     session:null,
     // That session's edited files and when, for the person's own sessions;
     // editsAsked is the session last asked for, editsAll the one shown in full.
-    edits:null, editsAsked:null, editsAll:null,
+    edits:null, editsAsked:null, editsAll:null, editsOpen:new Set(),
     board:null, boardId:null, boardError:"", boardGeneration:0,
     // Inline errors by action key, writes in flight, a two-tap confirm ("decline:<id>").
     errors:{}, pending:new Set(), armed:null,
@@ -11275,7 +11280,7 @@
   }
   function sessionsCtx() {
     const s = sessionsState;
-    return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, edits:s.edits, editsAll:s.editsAll, modal:s.modal, drafts:s.drafts,
+    return { now:Date.now(), selected:s.selected, session:s.session, detail:s.board, detailError:s.boardError, edits:s.edits, editsAll:s.editsAll, editsOpen:s.editsOpen, modal:s.modal, drafts:s.drafts,
       localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", who:s.feedWho.get(s.selected) || "everyone", showFinished:s.showFinished, openPost:s.openPost,
       proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed, collapsed:sessionsCollapsed,
       errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
@@ -11719,6 +11724,12 @@
       const memberId = el.getAttribute("data-sx-open-session");
       if (boardId && boardId !== s.selected) selectSessions(boardId, { session:memberId });
       else { Object.assign(s, { session:memberId, modal:null, answer:null, openPost:null }); renderSessions({ force:true }); sessionsScrollTop(); }
+      return;
+    }
+    if ((el = hit("data-sx-edits-fold"))) {
+      const id = el.getAttribute("data-sx-edits-fold");
+      if (!s.editsOpen.delete(id)) s.editsOpen.add(id);
+      renderSessions({ force:true });
       return;
     }
     if ((el = hit("data-sx-edits-all"))) { s.editsAll = el.getAttribute("data-sx-edits-all"); renderSessions({ force:true }); return; }

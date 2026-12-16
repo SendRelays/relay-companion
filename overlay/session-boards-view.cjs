@@ -1295,22 +1295,61 @@
   }
 
   const EDITS_SHOWN = 20;
+  const EDITS_FOLD_FROM = 3;
+  /**
+   * The edited files as rows: three or more in one folder whose names differ
+   * only in their numbers (case-1.test.js, case-2.test.js) are one row,
+   * "case-*.test.js", where the newest of them stands. Same as the website's
+   * foldEdits.
+   */
+  function foldEdits(files) {
+    const groups = new Map();
+    for (const file of files) {
+      const path = String(file.path);
+      const at = path.lastIndexOf("/") + 1;
+      const key = `${file.possible ? "?" : ""}${path.slice(0, at)}${path.slice(at).replace(/\d+/g, "*")}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(file);
+    }
+    const rows = [];
+    for (const [key, members] of groups) {
+      if (members.length < EDITS_FOLD_FROM) { rows.push(...members.map((file) => ({ file, files: [file] }))); continue; }
+      // Only the numbers that differ become a star: step2-*.js, not step*-*.js.
+      const at = String(members[0].path).lastIndexOf("/") + 1;
+      const numbers = members.map((file) => String(file.path).slice(at).match(/\d+/g));
+      let index = -1;
+      const name = String(members[0].path).slice(at).replace(/\d+/g, (digits) => { index += 1; return numbers.every((own) => own[index] === digits) ? digits : "*"; });
+      const times = members.flatMap((file) => [file.firstAt, file.lastAt]).filter(Boolean).sort();
+      rows.push({ key, files: members, file: { path: String(members[0].path).slice(0, at) + name, edits: members.reduce((sum, file) => sum + (Number(file.edits) || 1), 0), ...(times.length ? { firstAt: times[0], lastAt: times[times.length - 1] } : {}), ...(members[0].possible ? { possible: true } : {}) } });
+    }
+    // A pair that was not folded goes back to its own places in the list.
+    const place = new Map(files.map((file, index) => [file, index]));
+    return rows.sort((a, b) => place.get(a.files[0]) - place.get(b.files[0]));
+  }
   /** Every file the person's own session edited, committed or not, and when. */
   function editHistoryHtml(session, ctx) {
     const edits = ctx?.edits;
     if (session.person || !edits?.known || edits.memberId !== session.memberId || !list(edits.files).length) return "";
     const now = ctx?.now ?? Date.now();
     const files = list(edits.files);
-    const shown = ctx.editsAll === session.memberId ? files : files.slice(0, EDITS_SHOWN);
+    const folded = foldEdits(files);
+    const shown = ctx.editsAll === session.memberId ? folded : folded.slice(0, EDITS_SHOWN);
+    const hidden = folded.slice(shown.length).reduce((sum, item) => sum + item.files.length, 0);
     const total = Number.isInteger(edits.fileCount) ? edits.fileCount : files.length;
     const possible = Number.isInteger(edits.possibleCount) ? edits.possibleCount : 0;
-    const beyond = shown.length === files.length ? total + possible - files.length : 0;
+    const beyond = !hidden ? total + possible - files.length : 0;
     const heading = total || !possible ? `Every file it edited · ${total}${possible ? `, and ${possible} possibly` : ""}` : `Files it possibly edited · ${possible}`;
-    const rows = shown.map((file) => {
+    const line = (file, path, files = 1) => {
       const count = Number(file.edits) || 1;
-      return `<li class="ag-edit"><span class="ag-edit-path">${esc(file.path)}</span><span class="ag-small ag-muted">${esc([file.possible ? "Possibly" : "", `${count} edit${count === 1 ? "" : "s"}`, editedWhen(file, now)].filter(Boolean).join(" · "))}</span></li>`;
+      return `<span class="ag-edit-path">${path}</span><span class="ag-small ag-muted">${esc([file.possible ? "Possibly" : "", files > 1 ? `${files} files` : "", `${count} edit${count === 1 ? "" : "s"}`, editedWhen(file, now)].filter(Boolean).join(" · "))}</span>`;
+    };
+    const rows = shown.map(({ key, file, files: members }) => {
+      if (!key) return `<li class="ag-edit">${line(file, esc(file.path))}</li>`;
+      const id = `${session.memberId}|${key}`;
+      const open = Boolean(ctx.editsOpen?.has?.(id));
+      return `<li class="ag-edit-group"><button type="button" class="ag-edit ag-edit-fold${open ? "" : " shut"}" data-sx-edits-fold="${esc(id)}" aria-expanded="${open}">${line(file, `${CARET}${esc(file.path)}`, members.length)}</button>${open ? `<ul class="ag-edits nested">${members.map((member) => `<li class="ag-edit">${line(member, esc(member.path.split("/").pop()))}</li>`).join("")}</ul>` : ""}</li>`;
     }).join("");
-    return `${sectionLabel(esc(heading))}<ul class="ag-edits">${rows}</ul>${shown.length < files.length ? `<p class="ag-small">${textLink(esc(`Show ${files.length - shown.length} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` ${beyond} more ${beyond === 1 ? "is" : "are"} not listed.` : ""}${possible ? " Possibly: the file changed while one of its commands ran, so someone else may have saved it." : ""} Only you see this.`)}</p>`;
+    return `${sectionLabel(esc(heading))}<ul class="ag-edits">${rows}</ul>${hidden ? `<p class="ag-small">${textLink(esc(`Show ${hidden} more`), { "data-sx-edits-all": session.memberId })}</p>` : ""}<p class="ag-small ag-muted">${esc(`Committed or not.${beyond > 0 ? ` ${beyond} more ${beyond === 1 ? "is" : "are"} not listed.` : ""}${possible ? " Possibly: the file changed while one of its commands ran, so someone else may have saved it." : ""} Only you see this.`)}</p>`;
   }
 
   function sessionPageHtml(session, board, parent, ctx) {

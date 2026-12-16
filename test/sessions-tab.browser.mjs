@@ -93,6 +93,7 @@ function fixtureScript() {
       sessionsMemberEdits:async(id)=>{ record('edits', id);
         const files = [{ path:'src/session-index.js', edits:3, firstAt:ago(40), lastAt:ago(4) }, { path:'docs/<b>notes.md', edits:1, firstAt:ago(3000), lastAt:ago(3000) },
           ...Array.from({ length:20 }, (_, index) => ({ path:`test/case-${index + 1}.test.js`, edits:1, firstAt:ago(4000 + index), lastAt:ago(4000 + index) })),
+          ...'abcdefghijklmnopqrst'.split('').map((letter, index) => ({ path:`src/part-${letter}.js`, edits:1, firstAt:ago(5000 + index), lastAt:ago(5000 + index) })),
           { path:'package-lock.json', edits:1, firstAt:ago(9), lastAt:ago(9), possible:true }];
         return {ok:true,result:id === 'm_ask' ? { memberId:id, known:true, files, fileCount:files.length - 1, possibleCount:1, readAt:ago(0) } : { memberId:id, known:false, files:[], fileCount:0 }}; },
       contactsSearch:async(q)=>{ record('contacts', q); return {ok:true,result:{matches:[{ contactId:'c_kiara', name:'Kiara Moodley', email:'kiara@example.test', relayUserId:'usr_kiara' }, { contactId:'c_sven', name:'Sven Wellmann', email:'sven@example.test', relayUserId:'usr_sven' }]}}; },
@@ -332,11 +333,22 @@ try {
   assert.match(await page.locator('.ag-edit').first().innerText(), /src\/session-index\.js\s+3 edits · /);
   assert.match(await page.locator('.ag-edit').nth(1).innerText(), /docs\/<b>notes\.md\s+1 edit · /);
   if (shots) await page.screenshot({ path:`${shots}/agents-session-edits.png` });
+  // Files whose names differ only in their numbers are one row, which opens.
+  const fold = page.locator('[data-sx-edits-fold]');
+  assert.equal(await fold.count(), 1);
+  assert.match(await fold.innerText(), /test\/case-\*\.test\.js\s+20 files · 20 edits · /);
+  await fold.click();
+  assert.equal(await page.locator('.ag-edits.nested .ag-edit').count(), 20);
+  assert.match(await page.locator('.ag-edits.nested .ag-edit').first().innerText(), /^case-1\.test\.js\s+1 edit · /);
+  if (shots) await page.screenshot({ path:`${shots}/agents-session-fold.png` });
+  await fold.click();
+  assert.equal(await page.locator('.ag-edits.nested').count(), 0);
+  assert.equal(await page.locator('[data-sx-edits-all]').innerText(), 'Show 4 more');
   await page.locator('[data-sx-edits-all]').click();
-  assert.equal(await page.locator('.ag-edit').count(), 23);
+  assert.equal(await page.locator('.ag-edit').count(), 24);
   // A file that only changed while one of its commands ran is said to be a guess.
   assert.match(await page.locator('.ag-edit').last().innerText(), /package-lock\.json\s+Possibly · 1 edit · /);
-  assert.ok((await page.locator('[data-sx-session-view="m_ask"]').innerText()).toLowerCase().includes('every file it edited · 22, and 1 possibly'));
+  assert.ok((await page.locator('[data-sx-session-view="m_ask"]').innerText()).toLowerCase().includes('every file it edited · 42, and 1 possibly'));
   if (shots) { await page.locator('.ag-edit').last().scrollIntoViewIfNeeded(); await page.screenshot({ path:`${shots}/agents-session-possibly.png` }); }
   assert.equal(await page.locator('[data-sx-edits-all]').count(), 0);
   for (const words of ['Waiting for your answer', 'Codex in the cloud', 'It asks you', 'Should I drop the old table now?']) assert.ok(asked.includes(words), `the session shows ${words}`);

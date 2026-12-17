@@ -17,13 +17,18 @@
 //
 // Results are cached on disk with a short TTL because this runs on the open
 // path, between a click and a window appearing.
-import { execFileSync, spawnSync } from "node:child_process";
+//
+// Building it runs git up to three times in every folder. The pill builds it
+// on the spot; the daemon uses the Async versions, which run the same steps
+// (steps.js) without holding its event loop.
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { claudeProjectsDir, codexStateDbPath, storeDir } from "./host-paths.js";
 import { normalizeOriginKey } from "./repo-identity.js";
+import { commandOutput, commandOutputAsync, fileStep, fileStepAsync, runSteps, runStepsAsync } from "./steps.js";
 
 const CACHE_TTL_MS = Number(process.env.RELAY_REPO_INDEX_TTL_MS || 10 * 60 * 1000);
 const SCAN_ROOT_NAMES = ["src", "code", "projects", "dev", "work", "repos", "Documents"];
@@ -53,19 +58,26 @@ function writeCache(checkouts) {
   }
 }
 
-function git(args, cwd) {
-  try {
-    return String(
-      execFileSync("git", args, { cwd, timeout: 2000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
-    ).trim();
-  } catch {
-    return "";
-  }
-}
+const GIT_TIMEOUT_MS = 2000;
+const gitOptions = (cwd, timeout) => ({ cwd, timeout, windowsHide: true });
+const SQLITE_OPTIONS = { encoding: "utf8", timeout: 5000, windowsHide: true };
 
-function isDir(p) {
+const performNow = (gitTimeoutMs = GIT_TIMEOUT_MS) => (method, ...args) => {
+  if (method === "git") return commandOutput("git", args[0], gitOptions(args[1], gitTimeoutMs)).trim();
+  if (method === "sqlite3") return spawnSync("sqlite3", args[0], SQLITE_OPTIONS);
+  return fileStep(method, ...args);
+};
+const performAsync = (gitTimeoutMs = GIT_TIMEOUT_MS) => async (method, ...args) => {
+  if (method === "git") return (await commandOutputAsync("git", args[0], gitOptions(args[1], gitTimeoutMs))).trim();
+  if (method === "sqlite3") {
+    return new Promise((resolve) => execFile("sqlite3", args[0], SQLITE_OPTIONS, (error, stdout) => resolve({ status: error ? null : 0, stdout })));
+  }
+  return fileStepAsync(method, ...args);
+};
+
+function* isDir(p) {
   try {
-    return fs.statSync(p).isDirectory();
+    return (yield ["stat", p]).isDirectory();
   } catch {
     return false;
   }
@@ -81,9 +93,9 @@ function localDir(dir) {
 // where there is one, else Node's own SQLite (Windows has no sqlite3, and
 // Electron's Node carries node:sqlite). Either way the file is opened
 // read-only, so a concurrent Codex write is never disturbed.
-function codexRows(dbPath, sql) {
+function* codexRows(dbPath, sql) {
   const uri = `file:${dbPath}?mode=ro&immutable=1`;
-  const result = spawnSync("sqlite3", ["-json", uri, sql], { encoding: "utf8", timeout: 5000, windowsHide: true });
+  const result = yield ["sqlite3", ["-json", uri, sql]];
   if (result.status === 0 && String(result.stdout || "").trim()) {
     try { return JSON.parse(result.stdout); } catch { return []; }
   }
@@ -101,7 +113,7 @@ function codexRows(dbPath, sql) {
 }
 
 // Codex threads: cwd + git_origin_url + recency, already joined for us.
-function fromCodexThreads() {
+function* fromCodexThreads() {
   const dbPath = codexStateDbPath();
   if (!fs.existsSync(dbPath)) return [];
   const sql =
@@ -109,7 +121,7 @@ function fromCodexThreads() {
     "MAX(COALESCE(recency_at_ms,0)) AS last FROM threads " +
     "WHERE cwd IS NOT NULL AND cwd <> '' GROUP BY cwd, git_origin_url;";
   try {
-    return codexRows(dbPath, sql)
+    return (yield* codexRows(dbPath, sql))
       .filter((r) => r && r.cwd)
       .map((r) => ({
         dir: localDir(r.cwd),
@@ -128,11 +140,11 @@ function fromCodexThreads() {
 // folder's path with every character but a letter or digit turned into "-".
 // That name cannot be turned back into a path, but a known path can be turned
 // into it, which is all this needs.
-function claudeActivity(dir) {
+function* claudeActivity(dir) {
   const folder = path.join(claudeProjectsDir(), dir.replace(/[^a-zA-Z0-9]/g, "-"));
   try {
-    const lastUsedAt = fs.statSync(folder).mtimeMs || 0;
-    const uses = fs.readdirSync(folder).filter((name) => name.endsWith(".jsonl")).length;
+    const lastUsedAt = (yield ["stat", folder]).mtimeMs || 0;
+    const uses = (yield ["readdir", folder]).filter((name) => name.endsWith(".jsonl")).length;
     return { lastUsedAt, uses: Math.max(uses, 1) };
   } catch {
     return { lastUsedAt: 0, uses: 1 };
@@ -141,18 +153,20 @@ function claudeActivity(dir) {
 
 // ~/.claude.json `projects` keys are directories Claude has run in. They carry
 // no origin, so origin is resolved from disk during enrichment.
-function fromClaudeRegistry() {
+function* fromClaudeRegistry() {
   const file = path.join(os.homedir(), ".claude.json");
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(yield ["readFile", file, "utf8"]);
     const projects = parsed && typeof parsed.projects === "object" ? parsed.projects : {};
-    return Object.keys(projects)
+    const dirs = Object.keys(projects)
       // A key from another kind of machine (a Windows key on a Mac, say)
       // cannot resolve here. On Windows the keys are C:\ paths, written with
       // either slash, so they are normalised before two spellings are merged.
       .filter((dir) => (process.platform === "win32" ? /^([a-z]:[\\/]|\\\\)/i.test(dir) : dir.startsWith("/")))
-      .map((dir) => path.resolve(dir))
-      .map((dir) => ({ dir, originKey: "", ...claudeActivity(dir), source: "claude" }));
+      .map((dir) => path.resolve(dir));
+    const rows = [];
+    for (const dir of dirs) rows.push({ dir, originKey: "", ...(yield* claudeActivity(dir)), source: "claude" });
+    return rows;
   } catch {
     return [];
   }
@@ -169,14 +183,14 @@ function configuredRoots() {
     .filter(Boolean);
 }
 
-function scanRoot(root) {
+function* scanRoot(root) {
   const repos = [];
   const queue = [{ dir: root, depth: 0 }];
   while (queue.length) {
     const current = queue.shift();
     let entries;
     try {
-      entries = fs.readdirSync(current.dir, { withFileTypes: true });
+      entries = yield ["readdir", current.dir, { withFileTypes: true }];
     } catch {
       continue;
     }
@@ -195,11 +209,13 @@ function scanRoot(root) {
 
 // Bounded breadth scan of conventional source roots. Keeping traversal in Node
 // gives Windows the same discovery contract without depending on Unix `find`.
-function fromDiskScan() {
+function* fromDiskScan() {
   const home = os.homedir();
-  const roots = [...configuredRoots(), ...SCAN_ROOT_NAMES.map((name) => path.join(home, name))].filter(isDir);
-  if (!roots.length) return [];
-  return roots.flatMap(scanRoot).map((dir) => ({
+  const repos = [];
+  for (const root of [...configuredRoots(), ...SCAN_ROOT_NAMES.map((name) => path.join(home, name))]) {
+    if (yield* isDir(root)) repos.push(...(yield* scanRoot(root)));
+  }
+  return repos.map((dir) => ({
     dir,
     originKey: "",
     uses: 0,
@@ -215,10 +231,10 @@ function fromDiskScan() {
 // with many linked worktrees reports the SAME common dir from every checkout, so
 // they collapse into one repo with several candidate directories instead of
 // looking like unrelated projects.
-function enrich(candidates) {
+function* enrich(candidates) {
   const byDir = new Map();
   for (const candidate of candidates) {
-    if (!candidate.dir || !isDir(candidate.dir)) continue;
+    if (!candidate.dir || !(yield* isDir(candidate.dir))) continue;
     // Windows folder names ignore case, and two sources may spell the drive differently.
     const key = process.platform === "win32" ? candidate.dir.toLowerCase() : candidate.dir;
     const existing = byDir.get(key);
@@ -236,12 +252,12 @@ function enrich(candidates) {
     // One git call first, which settles most folders that are not checkouts
     // (temp and scratch folders are common in the agents' histories) before
     // paying for the rest. Each call costs tens of milliseconds on Windows.
-    const [commonDir, branch = ""] = git(["rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD"], entry.dir).split("\n");
+    const [commonDir, branch = ""] = (yield ["git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD"], entry.dir]).split("\n");
     if (!commonDir) continue; // not a git checkout (or one with no commit yet) — cannot be matched by repo identity
-    if (!entry.originKey) entry.originKey = normalizeOriginKey(git(["remote", "get-url", "origin"], entry.dir));
+    if (!entry.originKey) entry.originKey = normalizeOriginKey(yield ["git", ["remote", "get-url", "origin"], entry.dir]);
     entry.commonDir = commonDir;
     entry.branch = branch;
-    entry.rootCommit = git(["rev-list", "--max-parents=0", "HEAD"], entry.dir).split("\n").pop() || "";
+    entry.rootCommit = (yield ["git", ["rev-list", "--max-parents=0", "HEAD"], entry.dir]).split("\n").pop() || "";
     entry.isPrimary = path.resolve(commonDir) === path.resolve(entry.dir, ".git");
     out.push(entry);
   }
@@ -250,13 +266,21 @@ function enrich(candidates) {
 
 // Build (or reuse) the index. `deep` adds the disk scan, which callers use only
 // after a history-only lookup has already missed.
-export function buildRepoIndex({ deep = false, useCache = true } = {}) {
+export function buildRepoIndex(options = {}) {
+  return runSteps(repoIndex(options), performNow(options.gitTimeoutMs));
+}
+
+export function buildRepoIndexAsync(options = {}) {
+  return runStepsAsync(repoIndex(options), performAsync(options.gitTimeoutMs));
+}
+
+function* repoIndex({ deep = false, useCache = true } = {}) {
   if (useCache) {
     const cached = readCache();
     if (cached && (!deep || cached.some((c) => c.source === "disk"))) return cached;
   }
-  const raw = [...fromCodexThreads(), ...fromClaudeRegistry(), ...(deep ? fromDiskScan() : [])];
-  const checkouts = enrich(raw);
+  const raw = [...(yield* fromCodexThreads()), ...(yield* fromClaudeRegistry()), ...(deep ? yield* fromDiskScan() : [])];
+  const checkouts = yield* enrich(raw);
   if (useCache) writeCache(checkouts);
   return checkouts;
 }
@@ -289,7 +313,15 @@ export function matchesNameClaim(checkout, claim) {
 // Matching is by IDENTITY first — originKey, else root-commit SHA for repos with
 // no origin — and only then by the sender's declared NAME. A sender-supplied path
 // is never used to locate anything.
-export function findCheckouts(repoContext, { index } = {}) {
+export function findCheckouts(repoContext, options = {}) {
+  return runSteps(checkoutsFor(repoContext, options), performNow(options.gitTimeoutMs));
+}
+
+export function findCheckoutsAsync(repoContext, options = {}) {
+  return runStepsAsync(checkoutsFor(repoContext, options), performAsync(options.gitTimeoutMs));
+}
+
+function* checkoutsFor(repoContext, { index } = {}) {
   const originKey = String(repoContext?.originKey || "").trim().toLowerCase();
   const rootCommit = String(repoContext?.rootCommit || "").trim();
   const nameClaim = String(repoContext?.nameClaim || "").trim().toLowerCase();
@@ -303,9 +335,9 @@ export function findCheckouts(repoContext, { index } = {}) {
     return checkouts.filter((c) => matchesNameClaim(c, nameClaim));
   };
 
-  let matches = search(index || buildRepoIndex());
+  let matches = search(index || (yield* repoIndex()));
   // Miss on history alone: pay for the disk scan once, then re-check.
-  if (!matches.length && !index) matches = search(buildRepoIndex({ deep: true, useCache: false }));
+  if (!matches.length && !index) matches = search(yield* repoIndex({ deep: true, useCache: false }));
   if (!matches.length) return [];
 
   const wantBranch = String(repoContext?.branch || "").trim();

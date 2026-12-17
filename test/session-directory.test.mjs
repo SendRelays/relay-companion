@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   discoverClaudeSessions,
+  discoverClaudeSessionsAsync,
   discoverCodexSessions,
   discoverSessions,
   discoverSessionsAsync,
@@ -71,6 +72,37 @@ test("the async sweep reports exactly what the synchronous directory reports", a
   const async = await discoverSessionsAsync(options);
   assert.equal(sync.length, 60);
   assert.deepEqual(async, sync);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the async Claude sweep reports the same rows, finds moved transcripts in one walk, and lets the loop run", async () => {
+  const root = fixture();
+  const configDir = path.join(root, "claude"), desktopDir = path.join(root, "desktop"), project = path.join(desktopDir, "a", "b");
+  fs.mkdirSync(project, { recursive: true });
+  const now = Date.now();
+  const id = (i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  for (let i = 0; i < 60; i += 1) {
+    const cwd = `/work/project-${i % 5}`;
+    // Every third transcript is under a project folder that was since renamed; every tenth is gone.
+    const folder = path.join(configDir, "projects", i % 3 ? cwd.replace(/[^a-zA-Z0-9]/g, "-") : `-renamed-${i % 4}`);
+    fs.mkdirSync(folder, { recursive: true });
+    if (i % 10) fs.writeFileSync(path.join(folder, `${id(i)}.jsonl`), `${JSON.stringify({ type: "user", message: { role: "user" }, timestamp: new Date(now - 1000).toISOString() })}\n`);
+    fs.writeFileSync(path.join(project, `local_${id(i)}.json`), JSON.stringify({ cliSessionId: id(i), sessionId: `local_${id(i)}`, cwd, title: `Session ${i}`, lastActivityAt: now - i * 1000, isArchived: i === 7 }));
+  }
+  const options = { configDir, desktopDir, nowMs: now };
+  resetSessionDirectoryCaches();
+  const sync = discoverClaudeSessions(options);
+  resetSessionDirectoryCaches();
+  const readdir = fs.promises.readdir;
+  let walks = 0, ticks = 0, rows;
+  fs.promises.readdir = (dir, ...rest) => { if (dir === path.join(configDir, "projects")) walks += 1; return readdir(dir, ...rest); };
+  const timer = setInterval(() => { ticks += 1; }, 1);
+  try { rows = await discoverClaudeSessionsAsync(options); } finally { fs.promises.readdir = readdir; clearInterval(timer); }
+  assert.equal(sync.length, 59);
+  assert.equal(sync.filter((row) => row.nativeRef.transcriptPath).length, 53);
+  assert.deepEqual(rows, sync);
+  assert.equal(walks, 1);
+  assert.ok(ticks > 0, "timers ran during the sweep");
   fs.rmSync(root, { recursive: true, force: true });
 });
 

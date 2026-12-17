@@ -9,6 +9,7 @@ import { startInboxReceiver } from "./inbox-receiver.js";
 import { inboxAccountScope, queueInboxAttachments, readInboxJson } from "./inbox-work.js";
 import atomicJson from "./atomic-json.cjs";
 import { createInboxHealth } from "./inbox-health.js";
+import { watchMainLoop } from "./loop-watch-worker.js";
 
 // The only part of the store the ledger needs, kept until the file changes.
 let accountSeen = { generation: null, account: null };
@@ -96,4 +97,8 @@ export function startReceiverWorker({ intervalMs = 4000, now = Date.now, health:
   return { stop() { clearIntervalImpl(timer); receiver?.stop(); } };
 }
 
-if (!isMainThread) startReceiverWorker(workerData || {});
+if (!isMainThread) {
+  const { loopWatch, ...options } = workerData || {};
+  if (loopWatch) watchMainLoop(loopWatch);
+  startReceiverWorker(options);
+}

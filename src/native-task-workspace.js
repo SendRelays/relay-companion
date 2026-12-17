@@ -26,8 +26,8 @@
 // it is paired only with folders that are repositories.
 import fs from "node:fs";
 import path from "node:path";
-import { chooseOpenCwd } from "./cwd-select.js";
-import { buildRepoIndex, findCheckouts } from "./repo-index.js";
+import { chooseOpenCwd, chooseOpenCwdAsync } from "./cwd-select.js";
+import { buildRepoIndex, buildRepoIndexAsync, findCheckouts, findCheckoutsAsync } from "./repo-index.js";
 import { claudeWorkspaceTrusted } from "./native-task-launch.js";
 import conductor from "./conductor.cjs";
 
@@ -64,6 +64,15 @@ function rememberedIn(map, key) {
 }
 function safeIndex() {
   try { return buildRepoIndex(); } catch { return []; }
+}
+
+/** What workspaceChoices looks up on disk, found beforehand so the daemon never waits for git. */
+export async function checkoutsForTask(packet) {
+  let found = [];
+  await chooseOpenCwdAsync({ row: packet, findCheckoutsFn: async (repo) => (found = await findCheckoutsAsync(repo)) });
+  let checkouts = [];
+  try { checkouts = await buildRepoIndexAsync(); } catch {}
+  return { checkouts, findCheckoutsFn: () => found };
 }
 
 // The list the picker shows: { options, auto, folder, remembered, suggested, browse, question, caption }.

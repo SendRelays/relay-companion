@@ -40,6 +40,8 @@ export function wokeSince(since, now = Date.now()) {
 
 export function startRecoveryHeartbeat({ homeDir = os.homedir(), hasActiveWork = () => false, apiOkAt = () => 0,
   connection = () => null,
+  // What was running during a freeze (loop-watch.js), and facts about the work in hand.
+  loopWatch = null, work = () => null,
   recordBlocked = (event) => diagnostics.record(event, { homeDir }),
   now = Date.now, setIntervalImpl = setInterval, slept = () => sleepClock.sleptMs(), sleepSource = sleepClock.sleepSource(), onWake = () => {},
   cpuMs = () => { const usage = process.cpuUsage(); return (usage.user + usage.system) / 1000; } } = {}) {
@@ -69,12 +71,19 @@ export function startRecoveryHeartbeat({ homeDir = os.homedir(), hasActiveWork =
     let usedCpuMs = null;
     try { const cpu = cpuMs(); if (lastCpuMs !== null) usedCpuMs = cpu - lastCpuMs; lastCpuMs = cpu; } catch {}
     // Where sleep cannot be told (Windows), a blocked loop is told from a
-    // sleeping machine by CPU: a loop stuck in work burns it, sleep does not.
-    const blockedNotAsleep = sleptMs !== null || (usedCpuMs !== null && usedCpuMs >= gapMs / 4);
+    // sleeping machine by the watching thread, which stops when the machine
+    // does, or by CPU: a loop stuck in work burns it, sleep does not.
+    const watchedMs = loopWatch?.awakeMs() ?? null;
+    const blockedNotAsleep = sleptMs !== null || (watchedMs !== null && watchedMs >= gapMs / 2) || (usedCpuMs !== null && usedCpuMs >= gapMs / 4);
     if (gapMs >= LOOP_GAP_MS && !sleptThrough && blockedNotAsleep) {
       gaps.push({ at, gapMs });
       if (gapMs >= LOOP_BLOCKED_MS) {
-        try { recordBlocked({ component: "daemon", stage: "event-loop", outcome: "failed", code: "event-loop-blocked", elapsedMs: gapMs }); } catch {}
+        const event = { component: "daemon", stage: "event-loop", outcome: "failed", code: "event-loop-blocked", elapsedMs: gapMs };
+        if (!loopWatch) { try { recordBlocked(event); } catch {} } else {
+          let facts = {};
+          try { facts = { cpuMs: usedCpuMs === null ? null : Math.round(usedCpuMs), watchedMs, ...work() }; } catch {}
+          void loopWatch.samples().catch(() => ({})).then((samples) => recordBlocked({ ...event, version, evidence: { ...facts, ...samples } })).catch(() => {});
+        }
       }
     }
     while (gaps.length && at - gaps[0].at > LOOP_WINDOW_MS) gaps.shift();

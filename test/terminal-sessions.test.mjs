@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   discoverTerminalSessionBindings,
+  discoverTerminalSessionBindingsAsync,
   discoverWindowsTerminalSessionBindings,
   focusTerminalSession,
   launchMacAgentTerminal,
@@ -143,6 +144,19 @@ test("Windows: only the CLIs a person runs in a console are terminal sessions", 
   assert.equal(bindings.get(`codex:${CODEX_ID}`).managedRemote, true);
   assert.equal(bindings.get(`codex:${CODEX_ID}`).remoteEndpoint, "ws://127.0.0.1:45123");
   assert.equal(bindings.get("pid:101").tty, "", "Windows has no TTY; the process id is the handle");
+});
+
+test("the daemon's lookup runs the same commands and finds the same sessions without blocking", async () => {
+  const answers = (calls) => (command, args, options) => {
+    calls.push([command, options?.timeout ?? null]);
+    return command === "tasklist" ? '"claude.exe","101"' : `101\t1\tC:\\bin\\claude.exe\tclaude --resume ${CLAUDE_ID}`;
+  };
+  const syncCalls = [], asyncCalls = [];
+  const sync = discoverTerminalSessionBindings({ platform: "win32", runImpl: answers(syncCalls) });
+  const found = await discoverTerminalSessionBindingsAsync({ platform: "win32", runImpl: async (...call) => answers(asyncCalls)(...call) });
+  assert.equal(found.get(`claude:${CLAUDE_ID}`).pid, 101);
+  assert.deepEqual(found, sync);
+  assert.deepEqual(asyncCalls, syncCalls);
 });
 
 test("Windows: with no CLI running, discovery never starts PowerShell", () => {

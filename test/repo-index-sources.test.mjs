@@ -8,13 +8,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildRepoIndex } from "../src/repo-index.js";
+import { buildRepoIndex, buildRepoIndexAsync, findCheckouts, findCheckoutsAsync } from "../src/repo-index.js";
 
 function git(args, cwd) {
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "ignore" });
 }
 
-test("Claude Code's folders are indexed with their native paths, newest first, from its own history", (t) => {
+test("Claude Code's folders are indexed with their native paths, newest first, from its own history", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-repo-index-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CLAUDE_PROJECTS_DIR: process.env.CLAUDE_PROJECTS_DIR, CODEX_STATE_DB: process.env.CODEX_STATE_DB, RELAY_HOME: process.env.RELAY_HOME };
   t.after(() => {
@@ -52,7 +52,9 @@ test("Claude Code's folders are indexed with their native paths, newest first, f
   const foreign = process.platform === "win32" ? "/Users/someone/src/relay" : "C:\\Users\\someone\\src\\relay";
   fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ projects: { [older]: {}, [otherSlash]: {}, [newer]: {}, [scratch]: {}, [foreign]: {} } }));
 
-  const index = buildRepoIndex({ useCache: false });
+  // A loaded test machine can need more than the usual two seconds to start git.
+  const gitTimeoutMs = 60_000;
+  const index = buildRepoIndex({ useCache: false, gitTimeoutMs });
   const dirs = index.map((c) => c.dir);
   assert.deepEqual([...dirs].sort(), [newer, older].sort(), "both checkouts, once each; the scratch folder and the foreign key are left out");
   const byDir = Object.fromEntries(index.map((c) => [c.dir, c]));
@@ -60,4 +62,6 @@ test("Claude Code's folders are indexed with their native paths, newest first, f
   assert.equal(byDir[older].branch, "main");
   assert.ok(byDir[newer].lastUsedAt > byDir[older].lastUsedAt, "recency comes from Claude Code's own history");
   assert.ok(byDir[older].uses >= 3, "one use per conversation there");
+  assert.deepEqual(await buildRepoIndexAsync({ useCache: false, gitTimeoutMs }), index, "the daemon's index is the same one");
+  assert.deepEqual(await findCheckoutsAsync({ nameClaim: "older" }, { index }), findCheckouts({ nameClaim: "older" }, { index }));
 });

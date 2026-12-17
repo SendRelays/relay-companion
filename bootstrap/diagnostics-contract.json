@@ -111,7 +111,8 @@
     "connection-refused",
     "connection-reset",
     "tls-failed",
-    "event-loop-blocked"
+    "event-loop-blocked",
+    "service-out-of-memory"
   ],
   "runtimeStates": [
     "active",

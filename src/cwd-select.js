@@ -143,6 +143,18 @@ function unanchoredFallback({ env, homedir, isDirectory, ensureDirectory }) {
 // Returns { cwd, reason, repoName, workspaceKey, openable }. `reason` names the
 // architectural decision that won — it is logged and persisted so a surprising
 // routing decision is diagnosable after the fact.
+/**
+ * chooseOpenCwd for the daemon, whose event loop must not wait for git: the
+ * same choice, with a findCheckoutsFn that returns a promise.
+ */
+export async function chooseOpenCwdAsync({ findCheckoutsFn, ...options } = {}) {
+  let repo = null;
+  chooseOpenCwd({ ...options, allowUnanchoredFallback: false, findCheckoutsFn: (asked) => { repo = asked; return []; } });
+  let checkouts = [];
+  if (repo) { try { checkouts = (await findCheckoutsFn(repo)) || []; } catch {} }
+  return chooseOpenCwd({ ...options, findCheckoutsFn: () => checkouts });
+}
+
 export function chooseOpenCwd({
   requestedCwd = "",
   row = null,

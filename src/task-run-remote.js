@@ -169,6 +169,7 @@ export async function runTaskOperation(client, operation, claimToken, {
       packet,
       senderName: String(packet?.senderName || packet?.sender?.name || "").trim().split(/\s+/)[0] || "",
       trusted: () => true,
+      ...(await workspace.checkoutsForTask?.(packet)),
     });
     const trusted = (option) => option.provider !== "claude" || !launch.claudeWorkspaceTrusted || launch.claudeWorkspaceTrusted(option.cwd);
     const listed = [...offered.options];

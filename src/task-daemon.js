@@ -2,7 +2,8 @@ import { lastWokeAt, startRecoveryHeartbeat, wokeSince } from "./recovery-health
 import { flushPendingSignOuts } from "./account.js";
 import { startRecoveryResponder } from "../bootstrap/recovery-probe.cjs";
 import { createDaemonProgress, recordDaemonCrash } from "../bootstrap/daemon-progress.cjs";
-import { createDaemonComponents } from "./daemon-components.js";
+import diagnostics from "../bootstrap/diagnostics.cjs";
+import { createDaemonComponents, runningComponents } from "./daemon-components.js";
 import { startRecoveryMaintenance } from "./recovery-maintenance.js";
 import { startApplicationMaintenance } from "./application-maintenance.js";
 import { startPillSupervisor } from "./pill-supervisor.js";
@@ -18,6 +19,9 @@ import {
 } from "./notifications.js";
 import { companionPackageRoot, createAutoUpdater, currentCompanionVersion } from "./auto-update.js";
 import { startLogRotation } from "./log-rotate.js";
+import { createLoopWatch } from "./loop-watch.js";
+import { reportMemoryCrash, startLine } from "./memory-crash.js";
+import { scanReport } from "./scan-report.js";
 import { startDesktopStartupMigration } from "./desktop-migration.js";
 import { ensureWindowsAutostartTasks, repairAgentMcpRegistrations } from "./install.js";
 import { apiUrl, readConfig } from "./config.js";
@@ -539,6 +543,16 @@ export function startAutoUpdateLoop({
   return { run, timer, stop: () => clearIntervalImpl(timer) };
 }
 
+// The first scan reads everything, so it is the slow one; later ones read only
+// what changed. Sent once per start, so a slow computer shows before it freezes.
+let firstScanSent = false;
+function sendFirstScan() {
+  const facts = firstScanSent ? null : scanReport();
+  if (!facts) return;
+  firstScanSent = true;
+  diagnostics.record({ component: "daemon", stage: "agent-sessions", outcome: "succeeded", elapsedMs: facts.totalMs, evidence: facts });
+}
+
 // The session controller — publish this machine's session directory, then
 // claim and execute remote session operations — is the substrate under
 // relay_ai_sessions / relay_ai_session. On the product row it shares with
@@ -555,6 +569,7 @@ export async function sessionControllerTick({ client, log, features, run = runSe
   if (tasksOnly && features.taskExecution !== true) return { ran: false };
   try {
     await run({ client, log, ...(tasksOnly ? { tasksOnly: true } : {}) });
+    if (!tasksOnly) sendFirstScan();
     return { ran: true };
   } catch (err) {
     log(`session directory unavailable: ${err.message}`);
@@ -808,6 +823,8 @@ export function startPendingSignOutFlush({
 export async function runTaskDaemon(options = {}) {
   const packageRoot = companionPackageRoot(), version = currentCompanionVersion(packageRoot);
   const health = createDaemonProgress({ packageRoot, version });
+  reportMemoryCrash();
+  console.log(`[relay] ${new Date().toISOString()} ${startLine(version)}`);
   try { return await runTaskDaemonImpl({ ...options, health }); }
   catch (error) { recordDaemonCrash(error, { packageRoot, version }); throw error; }
 }
@@ -831,7 +848,8 @@ async function runTaskDaemonImpl({ intervalMs = 4000, health } = {}) {
   // The inbox worker is the one receive path for every account, developer or
   // not: it polls the ordinary inbox (pollOrdinaryRelayOnce), where Relays and
   // shipped Tasks alike arrive, and stages them for the pill.
-  startInboxWorker({ intervalMs, log });
+  const loopWatch = createLoopWatch();
+  startInboxWorker({ intervalMs, log, loopWatch });
   // Unused release copies (failed updates, backups the recovery runner moved
   // past) are removed every few hours, in a child process, never mid-update.
   startReleaseTidy({ log });
@@ -859,6 +877,8 @@ async function runTaskDaemonImpl({ intervalMs = 4000, health } = {}) {
     apiOkAt: () => relayTransportHealth().lastSuccessAt,
     connection: (at) => connectionHealth(at),
     onWake: () => updaterWake(),
+    loopWatch,
+    work: () => ({ running: runningComponents(), ...(scanReport() ? { scan: scanReport() } : {}) }),
   });
   try {
     const packageRoot = companionPackageRoot();
@@ -997,7 +1017,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   let reviewsAt = 0;
   let autoExecuteAt = 0;
   let meId = me?.user?.id || "";
-  const components = createDaemonComponents({ health, log, wokeAt });
+  const components = createDaemonComponents({ health, log, wokeAt, facts: { "agent-sessions": scanReport } });
   for (; !stop();) {
     let settled = true;
     try { settled = Date.now() - (Number(wokeAt()) || 0) >= WAKE_SETTLE_MS; } catch {}

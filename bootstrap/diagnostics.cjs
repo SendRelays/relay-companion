@@ -172,7 +172,11 @@ const ROUTINE_CODES = new Set(["transaction-busy", "activation-busy", "interrupt
 // The daemon unable to reach Relay for this long is also serious: the logs
 // say whether it was DNS, TLS or the route (src/connection-health.js).
 const LONG_OUTAGE_MS = 15 * 60_000;
+// So is the daemon running out of memory or freezing (only freezes of 30 s or
+// more are recorded): the log says what led up to it.
+const SERIOUS_DAEMON_CODES = new Set(["service-out-of-memory", "event-loop-blocked"]);
 function seriousFailure(value) {
+  if (value.outcome === "failed" && value.component === "daemon" && SERIOUS_DAEMON_CODES.has(value.code)) return true;
   if (value.outcome === "failed" && value.component === "daemon" && value.stage === "connection") return Number(value.elapsedMs) >= LONG_OUTAGE_MS;
   return value.outcome === "failed" && ["updater", "recovery", "launcher"].includes(value.component)
     && SERIOUS_STAGES.has(value.stage) && !ROUTINE_CODES.has(value.code);

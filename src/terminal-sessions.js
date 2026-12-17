@@ -1,24 +1,12 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { codexCliPath, claudeCliPath } from "./capabilities.js";
 import { storeDir } from "./host-paths.js";
+import { commandOutput as run, commandOutputAsync, runSteps, runStepsAsync } from "./steps.js";
 
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
-
-function run(command, args, options = {}) {
-  try {
-    return String(execFileSync(command, args, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3_000,
-      ...options,
-    }) || "");
-  } catch {
-    return "";
-  }
-}
 
 export function terminalProcessState(pid, { runImpl = run, platform = process.platform, isAlive = processAlive } = {}) {
   const value = Number(pid || 0);
@@ -61,6 +49,10 @@ function parseInventory(text, frontmostApp) {
 }
 
 export function macTerminalInventory({ runImpl = run, platform = process.platform } = {}) {
+  return runSteps(macTerminalInventorySteps(platform), runImpl);
+}
+
+function* macTerminalInventorySteps(platform) {
   if (platform !== "darwin") return [];
   const inventoryScript = `
 set outputRows to {}
@@ -102,14 +94,14 @@ if application "iTerm2" is running then
 end if
 set AppleScript's text item delimiters to linefeed
 return ("Frontmost" & sep & frontBundle & linefeed & (outputRows as text))`;
-  const lines = runImpl("/usr/bin/osascript", ["-e", inventoryScript]).split(/\r?\n/);
+  const lines = (yield ["/usr/bin/osascript", ["-e", inventoryScript]]).split(/\r?\n/);
   const header = lines.shift()?.split("\t") || [];
   const frontmost = terminalAppForBundle(header[0] === "Frontmost" ? header[1] : "");
   return parseInventory(lines.join("\n"), frontmost);
 }
 
-function terminalProcesses(runImpl = run) {
-  const output = runImpl("/bin/ps", ["-axo", "pid=,tty=,state=,pgid=,tpgid=,command="]);
+function* terminalProcesses() {
+  const output = yield ["/bin/ps", ["-axo", "pid=,tty=,state=,pgid=,tpgid=,command="]];
   const rows = [];
   for (const line of output.split(/\r?\n/)) {
     const match = line.match(/^\s*(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(-?\d+)\s+(.+)$/);
@@ -132,10 +124,10 @@ function terminalProcesses(runImpl = run) {
   return rows;
 }
 
-function codexSessionForProcess(row, runImpl = run) {
+function* codexSessionForProcess(row) {
   const commandId = row.command.match(UUID_RE)?.[0];
   if (commandId) return commandId;
-  const names = runImpl("/usr/sbin/lsof", ["-Fn", "-p", String(row.pid)]);
+  const names = yield ["/usr/sbin/lsof", ["-Fn", "-p", String(row.pid)]];
   for (const line of names.split(/\r?\n/)) {
     if (!line.startsWith("n") || !/\/\.codex\/sessions\/.+\.jsonl$/.test(line)) continue;
     const id = path.basename(line.slice(1), ".jsonl").match(UUID_RE)?.[0];
@@ -144,12 +136,22 @@ function codexSessionForProcess(row, runImpl = run) {
   return "";
 }
 
-export function discoverTerminalSessionBindings({ runImpl = run, inventory = null, platform = process.platform } = {}) {
-  if (platform === "win32") return discoverWindowsTerminalSessionBindings({ runImpl });
+export function discoverTerminalSessionBindings({ runImpl = run, ...options } = {}) {
+  return runSteps(terminalSessionBindings(options), runImpl);
+}
+
+// The daemon's way: the same commands and time limits, without holding its
+// event loop while Windows or macOS answers.
+export function discoverTerminalSessionBindingsAsync({ runImpl = commandOutputAsync, ...options } = {}) {
+  return runStepsAsync(terminalSessionBindings(options), runImpl);
+}
+
+function* terminalSessionBindings({ inventory = null, platform = process.platform } = {}) {
+  if (platform === "win32") return windowsTerminalBindings(yield* windowsTerminalProcesses());
   const bindings = new Map();
-  const processes = terminalProcesses(runImpl);
+  const processes = yield* terminalProcesses();
   if (!processes.length) return bindings;
-  const terminalByTty = new Map((inventory || macTerminalInventory({ runImpl, platform })).map((row) => [row.tty, row]));
+  const terminalByTty = new Map((inventory || (yield* macTerminalInventorySteps(platform))).map((row) => [row.tty, row]));
   for (const row of processes) {
     const terminal = terminalByTty.get(row.tty) || {};
     const terminalRef = {
@@ -169,7 +171,7 @@ export function discoverTerminalSessionBindings({ runImpl = run, inventory = nul
         : {}),
     };
     bindings.set(`pid:${row.pid}`, terminalRef);
-    const nativeId = row.provider === "codex" ? codexSessionForProcess(row, runImpl) : row.command.match(UUID_RE)?.[0] || "";
+    const nativeId = row.provider === "codex" ? yield* codexSessionForProcess(row) : row.command.match(UUID_RE)?.[0] || "";
     if (nativeId) bindings.set(`${row.provider}:${nativeId}`, terminalRef);
   }
   return bindings;
@@ -264,8 +266,12 @@ function powershellPath() {
   return path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
+function powerShellStep(script) {
+  return [powershellPath(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { timeout: 6_000, windowsHide: true }];
+}
+
 function runPowerShell(script, runImpl) {
-  return runImpl(powershellPath(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { timeout: 6_000, windowsHide: true });
+  return runImpl(...powerShellStep(script));
 }
 
 // The copies the Claude app (its Code tab) and the Codex app run are theirs,
@@ -288,19 +294,23 @@ export function parseWindowsProcessRows(text) {
   return rows;
 }
 
-function windowsTerminalProcesses(runImpl = run) {
+function* windowsTerminalProcesses() {
   // A quick look first: most of the time no CLI is running, and PowerShell
   // costs far more than tasklist.
-  const quick = runImpl("tasklist", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq claude.exe"], { windowsHide: true })
-    + runImpl("tasklist", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq codex.exe"], { windowsHide: true });
+  const quick = (yield ["tasklist", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq claude.exe"], { windowsHide: true }])
+    + (yield ["tasklist", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq codex.exe"], { windowsHide: true }]);
   if (!/"(?:claude|codex)\.exe"/i.test(quick)) return [];
   const script = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe' OR Name='codex.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.ExecutablePath)`t$($_.CommandLine)\" }";
-  return parseWindowsProcessRows(runPowerShell(script, runImpl));
+  return parseWindowsProcessRows(yield powerShellStep(script));
 }
 
 export function discoverWindowsTerminalSessionBindings({ runImpl = run, processes = null } = {}) {
+  return windowsTerminalBindings(processes || runSteps(windowsTerminalProcesses(), runImpl));
+}
+
+function windowsTerminalBindings(processes) {
   const bindings = new Map();
-  for (const row of processes || windowsTerminalProcesses(runImpl)) {
+  for (const row of processes) {
     const remoteEndpoint = row.provider === "codex" ? row.command.match(/(?:^|\s)--remote(?:=|\s+)(\S+)/)?.[1] || "" : "";
     const terminalRef = {
       pid: row.pid,

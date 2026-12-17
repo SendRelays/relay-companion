@@ -147,7 +147,7 @@ function defaultDeps() {
   }));
 }
 
-export function reportedFolders(permissions, deps) {
+export async function reportedFolders(permissions, deps) {
   const trusted = (folder) => deps.launch.claudeWorkspaceTrusted(folder);
   const seen = new Set();
   const out = [];
@@ -164,7 +164,7 @@ export function reportedFolders(permissions, deps) {
   };
   for (const permission of permissions) for (const folder of permission.folders || []) add(folder.path, folder.repo);
   let index = [];
-  try { index = deps.repos.buildRepoIndex(); } catch {}
+  try { index = await deps.repos.buildRepoIndexAsync(); } catch {}
   const recent = [...index].sort((a, b) => (Number(b.lastUsedAt) || 0) - (Number(a.lastUsedAt) || 0) || (Number(b.uses) || 0) - (Number(a.uses) || 0));
   for (const checkout of recent) {
     const origin = String(checkout.originKey || "");
@@ -213,7 +213,7 @@ export async function pickFolder(packet, permission, deps, { pick = agentFolderP
   const trust = (folder) => permission.provider !== "claude" || deps.launch.claudeWorkspaceTrusted(folder);
   let passport = "";
   try {
-    const route = deps.cwd.chooseOpenCwd({ row: packet, findCheckoutsFn: (repo) => deps.repos.findCheckouts(repo), allowUnanchoredFallback: false });
+    const route = await deps.cwd.chooseOpenCwdAsync({ row: packet, findCheckoutsFn: (repo) => deps.repos.findCheckoutsAsync(repo), allowUnanchoredFallback: false });
     if (route?.reason === "workspace-passport" && route.openable && route.cwd) passport = route.cwd;
   } catch {}
   if (passport) {
@@ -221,7 +221,7 @@ export async function pickFolder(packet, permission, deps, { pick = agentFolderP
     if (listed) return { folder: listed.path, listed: true, trusted: trust(listed.path), reason: "", how: "passport" };
   }
   let others = [];
-  try { others = reportedFolders([], deps).filter((entry) => !folders.some((folder) => sameFolder(folder.path, entry.path))).slice(0, 12); } catch {}
+  try { others = (await reportedFolders([], deps)).filter((entry) => !folders.some((folder) => sameFolder(folder.path, entry.path))).slice(0, 12); } catch {}
   if (passport && !others.some((entry) => sameFolder(entry.path, passport))) others.unshift({ path: passport, name: deps.workspace.workspaceName(passport) });
   const chosen = await pick(packet, folders, others, deps);
   if (chosen) return { ...chosen, trusted: trust(chosen.folder), how: "agent" };
@@ -565,7 +565,7 @@ export async function autoExecuteTick({ client, log = () => {}, features, config
       offTaken = true;
       log("Auto-execute: Run Tasks was turned off on this computer from another device.");
     }
-    const folders = reportedFolders(work.permissions || [], deps);
+    const folders = await reportedFolders(work.permissions || [], deps);
     const permissionsOf = (() => { try { return { claude: deps.launch.executionMode(), codex: "" }; } catch { return {}; } })();
     const folderKey = JSON.stringify(folders);
     if (offTaken || folderKey !== lastFolderReport.key || now() - lastFolderReport.at > FOLDER_REPORT_MS) {

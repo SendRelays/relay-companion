@@ -15,7 +15,9 @@ import {
   readRolloutMetaAsync,
   resetRolloutSliceCache,
 } from "./codex-inject.js";
-import { discoverTerminalSessionBindings } from "./terminal-sessions.js";
+import { scanCount, scanStep } from "./scan-report.js";
+import { fileStep, fileStepAsync, runSteps, runStepsAsync } from "./steps.js";
+import { discoverTerminalSessionBindings, discoverTerminalSessionBindingsAsync } from "./terminal-sessions.js";
 
 const MAX_SESSIONS_PER_PROVIDER = 250;
 export const OPEN_TURN_STALE_MS = 30 * 60 * 1000;
@@ -48,6 +50,14 @@ function readJson(filePath) {
   }
 }
 
+function* readJsonSteps(filePath) {
+  try {
+    return JSON.parse(yield ["readFile", filePath, "utf8"]);
+  } catch {
+    return null;
+  }
+}
+
 function processIsAlive(pid) {
   const value = Number(pid || 0);
   if (!Number.isInteger(value) || value <= 0) return false;
@@ -70,25 +80,52 @@ function claudeProjectKey(cwd) {
 const TRANSCRIPT_LOOKUP_TTL_MS = 60_000;
 const transcriptLookups = new Map();
 
-export function claudeTranscriptPath(configDir, cwd, sessionId) {
-  const direct = path.join(configDir, "projects", claudeProjectKey(cwd), `${sessionId}.jsonl`);
-  if (cwd && fs.existsSync(direct)) return direct;
-  const key = `${configDir}\0${sessionId}`;
-  const remembered = transcriptLookups.get(key);
-  if (remembered && Date.now() - remembered.at < TRANSCRIPT_LOOKUP_TTL_MS && (!remembered.path || fs.existsSync(remembered.path))) {
-    return remembered.path;
-  }
-  // Desktop metadata occasionally outlives a project rename. Fall back to an
-  // exact filename search so a recoverable idle chat never appears offline.
-  const matches = collectFiles(
-    path.join(configDir, "projects"),
-    (name) => name === `${sessionId}.jsonl`,
-    { maxDepth: 2, maxFiles: 1 },
-  );
-  const found = matches[0] || "";
-  transcriptLookups.set(key, { at: Date.now(), path: found });
+function transcriptLookupKey(configDir, sessionId) {
+  return `${configDir}\0${sessionId}`;
+}
+
+function rememberTranscript(configDir, sessionId, found) {
+  transcriptLookups.set(transcriptLookupKey(configDir, sessionId), { at: Date.now(), path: found });
   if (transcriptLookups.size > 5000) transcriptLookups.delete(transcriptLookups.keys().next().value);
   return found;
+}
+
+function* fileExists(filePath) {
+  try { yield ["access", filePath]; return true; } catch { return false; }
+}
+
+// Where a session's transcript is ("" when there is none), or null when only
+// a walk of the projects tree can tell.
+function* knownTranscript(configDir, cwd, sessionId) {
+  const direct = path.join(configDir, "projects", claudeProjectKey(cwd), `${sessionId}.jsonl`);
+  if (cwd && (yield* fileExists(direct))) return direct;
+  const remembered = transcriptLookups.get(transcriptLookupKey(configDir, sessionId));
+  if (remembered && Date.now() - remembered.at < TRANSCRIPT_LOOKUP_TTL_MS && (!remembered.path || (yield* fileExists(remembered.path)))) {
+    return remembered.path;
+  }
+  return null;
+}
+
+// Desktop metadata occasionally outlives a project rename. Fall back to an
+// exact filename search so a recoverable idle chat never appears offline. One
+// walk answers for every session asked about: a walk each is what made a
+// sweep with hundreds of missing transcripts slow.
+function* searchTranscripts(configDir, sessionIds) {
+  const wanted = new Set(sessionIds.map((id) => `${id}.jsonl`));
+  const found = new Map();
+  if (wanted.size) {
+    yield* collectFiles(path.join(configDir, "projects"), (name, filePath) => {
+      if (wanted.delete(name)) found.set(name, filePath);
+      return false;
+    }, { maxDepth: 2, done: () => !wanted.size });
+  }
+  return new Map(sessionIds.map((id) => [id, rememberTranscript(configDir, id, found.get(`${id}.jsonl`) || "")]));
+}
+
+export function claudeTranscriptPath(configDir, cwd, sessionId) {
+  return runSteps((function* () {
+    return (yield* knownTranscript(configDir, cwd, sessionId)) ?? (yield* searchTranscripts(configDir, [sessionId])).get(sessionId);
+  })(), fileStep);
 }
 
 /** Test hook: forget every cached scan result held by this module and its readers. */
@@ -114,24 +151,24 @@ export function sessionPlacementId() {
   return String(process.env.RELAY_PLACEMENT_ID || process.env.RELAY_CLOUD_ENVIRONMENT_ID || os.hostname());
 }
 
-function collectFiles(root, accept, { maxDepth = 4, maxFiles = 4000 } = {}) {
+function* collectFiles(root, accept, { maxDepth = 4, maxFiles = 4000, done = () => false } = {}) {
   const found = [];
-  const visit = (dir, depth) => {
-    if (depth > maxDepth || found.length >= maxFiles) return;
+  const visit = function* (dir, depth) {
+    if (depth > maxDepth || found.length >= maxFiles || done()) return;
     let entries = [];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = yield ["readdir", dir, { withFileTypes: true }];
     } catch {
       return;
     }
     for (const entry of entries) {
-      if (found.length >= maxFiles) break;
+      if (found.length >= maxFiles || done()) break;
       const filePath = path.join(dir, entry.name);
-      if (entry.isDirectory()) visit(filePath, depth + 1);
+      if (entry.isDirectory()) yield* visit(filePath, depth + 1);
       else if (entry.isFile() && accept(entry.name, filePath)) found.push(filePath);
     }
   };
-  visit(root, 0);
+  yield* visit(root, 0);
   return found;
 }
 
@@ -202,6 +239,7 @@ export async function discoverCodexSessionsAsync({ homeDir = codexHome(), nowMs 
   const anonymous = anonymousSessionKeys();
   const index = indexRows(homeDir);
   const rollouts = await listRecentRolloutsAsync(path.join(homeDir, "sessions"), { nowMs, dayLookback: CODEX_ROLLOUT_LOOKBACK_DAYS });
+  scanCount("codexSessions", rollouts.size);
   const rows = [];
   let visited = 0;
   for (const rollout of rollouts.values()) {
@@ -218,17 +256,21 @@ export async function discoverCodexSessionsAsync({ homeDir = codexHome(), nowMs 
 // Exported for the task preview's session face: it needs "is this forged
 // session live, and through which socket" without the full directory sweep.
 export function liveClaudeRegistrations(configDir = process.env.CLAUDE_CONFIG_DIR || claudeHome()) {
+  return runSteps(liveClaudeRegistrationSteps(configDir), fileStep);
+}
+
+function* liveClaudeRegistrationSteps(configDir) {
   const dir = process.env.RELAY_CLAUDE_SESSION_REGISTRY_DIR || path.join(configDir, "sessions");
   const bySession = new Map();
   let names = [];
   try {
-    names = fs.readdirSync(dir);
+    names = yield ["readdir", dir];
   } catch {
     return bySession;
   }
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
-    const row = readJson(path.join(dir, name));
+    const row = yield* readJsonSteps(path.join(dir, name));
     if (!row?.sessionId) continue;
     const socketPath = String(row.messagingSocketPath || "");
     // Unix leaves the socket file behind if a provider worker exits abruptly.
@@ -414,13 +456,15 @@ function projectDesktopMetadata(row) {
   };
 }
 
-function readDesktopMetadata(filePath) {
+function* readDesktopMetadata(filePath) {
   let stat;
-  try { stat = fs.statSync(filePath); } catch { return null; }
+  try { stat = yield ["stat", filePath]; } catch { return null; }
   const stamp = `${stat.size}:${stat.mtimeMs}`;
+  scanCount("claudeFiles");
+  scanCount("claudeMB", stat.size / 1048576);
   const cached = desktopMetadataCache.get(filePath);
   if (cached?.stamp === stamp) return cached.value;
-  const value = projectDesktopMetadata(readJson(filePath));
+  const value = projectDesktopMetadata(yield* readJsonSteps(filePath));
   desktopMetadataCache.delete(filePath);
   desktopMetadataCache.set(filePath, { stamp, value });
   if (desktopMetadataCache.size > DESKTOP_METADATA_CACHE_MAX) {
@@ -430,22 +474,22 @@ function readDesktopMetadata(filePath) {
 }
 
 // Everything about a Claude session that can be known without reading its
-// transcript. The transcript read is the only expensive step, so the sync and
-// async sweeps share this list and differ only in how they read the tail.
-function claudeCandidates({ configDir, desktopDir, nowMs }) {
+// transcript, shared by the sync and async sweeps (steps.js). Hundreds of
+// metadata files on a slow disk take seconds to read.
+function* claudeCandidates({ configDir, desktopDir, nowMs }) {
   const anonymous = anonymousSessionKeys();
-  const live = liveClaudeRegistrations(configDir);
+  const live = yield* liveClaudeRegistrationSteps(configDir);
   const seen = new Set();
   const candidates = [];
-  const metadataFiles = collectFiles(desktopDir, (name) => /^local_.*\.json$/.test(name));
+  const metadataFiles = yield* collectFiles(desktopDir, (name) => /^local_.*\.json$/.test(name));
   for (const filePath of metadataFiles) {
-    const row = readDesktopMetadata(filePath);
+    const row = yield* readDesktopMetadata(filePath);
     const nativeId = String(row?.cliSessionId || "").trim();
     if (!nativeId || anonymous.has(`claude:${nativeId}`) || row.isArchived || row.transcriptUnavailable || seen.has(nativeId)) continue;
     const lastActiveAt = Number(row.lastActivityAt || row.lastFocusedAt || row.createdAt || 0);
     if (!lastActiveAt || nowMs - lastActiveAt > CLAUDE_DESKTOP_LOOKBACK_MS) continue;
     const cwd = String(row.cwd || "");
-    const transcriptPath = claudeTranscriptPath(configDir, cwd, nativeId);
+    const transcriptPath = yield* knownTranscript(configDir, cwd, nativeId);
     seen.add(nativeId);
     candidates.push({ kind: "desktop", nativeId, row, filePath, cwd, transcriptPath, lastActiveAt, registration: live.get(nativeId) });
   }
@@ -455,8 +499,11 @@ function claudeCandidates({ configDir, desktopDir, nowMs }) {
     if (anonymous.has(`claude:${nativeId}`) || seen.has(nativeId)) continue;
     const cwd = String(registration.cwd || "");
     seen.add(nativeId);
-    candidates.push({ kind: "registry", nativeId, registration, cwd, transcriptPath: claudeTranscriptPath(configDir, cwd, nativeId) });
+    candidates.push({ kind: "registry", nativeId, registration, cwd, transcriptPath: yield* knownTranscript(configDir, cwd, nativeId) });
   }
+  const unknown = candidates.filter((candidate) => candidate.transcriptPath === null);
+  const searched = yield* searchTranscripts(configDir, unknown.map((candidate) => candidate.nativeId));
+  for (const candidate of unknown) candidate.transcriptPath = searched.get(candidate.nativeId);
   const controlled = readJson(path.join(storeDir(), "controlled-sessions.json"));
   for (const saved of Array.isArray(controlled?.sessions) ? controlled.sessions : []) {
     if (saved?.provider !== "claude" || !saved.nativeId || anonymous.has(`claude:${saved.nativeId}`) || seen.has(saved.nativeId)) continue;
@@ -550,7 +597,7 @@ export function discoverClaudeSessions({
   nowMs = Date.now(),
 } = {}) {
   const rows = [];
-  for (const candidate of claudeCandidates({ configDir, desktopDir, nowMs })) {
+  for (const candidate of runSteps(claudeCandidates({ configDir, desktopDir, nowMs }), fileStep)) {
     rows.push(claudeSessionRow(candidate, readClaudeTranscriptActivity(candidate.transcriptPath), nowMs));
   }
   return finishClaudeRows(rows);
@@ -563,7 +610,9 @@ export async function discoverClaudeSessionsAsync({
 } = {}) {
   const rows = [];
   let visited = 0;
-  for (const candidate of claudeCandidates({ configDir, desktopDir, nowMs })) {
+  const candidates = await scanStep("claudeFiles", () => runStepsAsync(claudeCandidates({ configDir, desktopDir, nowMs }), fileStepAsync));
+  scanCount("claudeSessions", candidates.length);
+  for (const candidate of candidates) {
     if (++visited % ASYNC_YIELD_EVERY === 0) await yieldToLoop();
     rows.push(claudeSessionRow(candidate, await readClaudeTranscriptActivityAsync(candidate.transcriptPath), nowMs));
   }
@@ -624,12 +673,11 @@ export function discoverSessions(options = {}) {
 // The daemon's periodic sweep: identical rows to discoverSessions, produced
 // without holding the event loop for the duration of the file reads.
 export async function discoverSessionsAsync(options = {}) {
-  const terminalBindings = options.terminalBindings || discoverTerminalSessionBindings(options.terminal);
-  const sessions = options.provider === "codex"
-    ? await discoverCodexSessionsAsync(options.codex)
-    : options.provider === "claude"
-      ? await discoverClaudeSessionsAsync(options.claude)
-      : [...await discoverCodexSessionsAsync(options.codex), ...await discoverClaudeSessionsAsync(options.claude)];
+  const terminalBindings = options.terminalBindings || await scanStep("terminals", () => discoverTerminalSessionBindingsAsync(options.terminal));
+  const sessions = [
+    ...(options.provider === "claude" ? [] : await scanStep("codex", () => discoverCodexSessionsAsync(options.codex))),
+    ...(options.provider === "codex" ? [] : await scanStep("claude", () => discoverClaudeSessionsAsync(options.claude))),
+  ];
   return enrichTerminalSessions(sessions, terminalBindings);
 }
 

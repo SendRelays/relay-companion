@@ -17,6 +17,7 @@ import { resumeBackgroundTaskRuns } from "./task-run-background.js";
 import { acpAvailable, acpMcpServers } from "./acp-client.js";
 import { startAcpRun, acpPermissionMode } from "./acp-session.js";
 import { acpSessionOwner } from "./acp-session-owner.js";
+import { finishScan, scanStep, startScan } from "./scan-report.js";
 import { relayMcpLaunchSpec } from "./runtime.js";
 import { relayCompletion } from "./relay-completion.js";
 import { claudeNativeEventsToWorkEvents, readClaudeNativeTranscriptRows } from "./claude-native-work-feed.js";
@@ -1285,12 +1286,15 @@ export async function runSessionDirectoryOnce({
   };
   for (const operation of urgent) await claim(operation);
 
-  const observations = tasksOnly ? [] : await withCheckouts(await discover());
+  if (!tasksOnly) startScan();
+  const found = tasksOnly ? [] : await discover();
+  const observations = tasksOnly ? [] : await scanStep("checkouts", () => withCheckouts(found));
   const batch = selectObservationsToPublish(publishLedger, observations, now());
   // A failed upload leaves the ledger untouched, so the next tick resends the
   // same rows (or the whole inventory) rather than trusting a publish that
   // never landed.
-  const published = await client.publishSessionObservations(batch.rows, controller());
+  const publish = () => client.publishSessionObservations(batch.rows, controller());
+  const published = await (tasksOnly ? publish() : scanStep("publish", publish));
   const directory = recordPublishedObservations(publishLedger, batch, published, now());
   cache(directory);
   for (const operation of ordinary) {
@@ -1298,8 +1302,9 @@ export async function runSessionDirectoryOnce({
   }
   // Last, so a long transcript never holds up the sessions or the work above.
   if (!tasksOnly) {
-    try { await publishEdits({ client, observations }); }
+    try { await scanStep("edits", () => publishEdits({ client, observations })); }
     catch (error) { log(`session edit history not sent: ${error?.message || error}`); }
+    finishScan();
   }
   return { sessions: directory.sessions || [], queuedOperations: inbox.operations?.length || 0 };
 }

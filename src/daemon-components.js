@@ -8,6 +8,10 @@ const diagnostics = require("../bootstrap/diagnostics.cjs");
 // that fails on every daemon tick cannot flood the bounded diagnostics store.
 const RECORD_EVERY_MS = 15 * 60_000;
 
+// The parts at work in this process, for the freeze report (recovery-health.js).
+let running = () => [];
+export const runningComponents = () => running();
+
 // Optional components run independently. A hung component remains in flight:
 // never launch overlapping work or replay its external effects on a timeout.
 //
@@ -23,11 +27,14 @@ const RECORD_EVERY_MS = 15 * 60_000;
 export function createDaemonComponents({
   health, log = () => {}, now = Date.now, stalledMs = 60_000, wokeAt = () => 0,
   record = (event) => diagnostics.record(event), classify = diagnostics.classifyFailure,
+  // Facts about the part that stalled, when it keeps any: { "agent-sessions": () => ({…}) }.
+  facts = {},
 } = {}) {
   const woke = () => { try { return Number(wokeAt()) || 0; } catch { return 0; } };
   const runningFor = (entry) => now() - Math.max(entry.startedAt, woke());
   const active = new Map();
   const recordedAt = new Map();
+  running = () => [...active].map(([name, entry]) => [name, ...entry.jobs].join("/"));
   function note(name, stage, code, elapsedMs, waitingOn = null) {
     const at = now();
     // waitingOn: the kind of server request the part was still waiting on
@@ -36,7 +43,9 @@ export function createDaemonComponents({
     const key = `${name}:${stage}:${code}`;
     if (at - (recordedAt.get(key) ?? -Infinity) < RECORD_EVERY_MS) return;
     recordedAt.set(key, at);
-    try { record({ component: "daemon", stage, outcome: "failed", code, elapsedMs }); } catch {}
+    let evidence = null;
+    try { evidence = facts[name]?.() || null; } catch {}
+    try { record({ component: "daemon", stage, outcome: "failed", code, elapsedMs, ...(evidence ? { evidence } : {}) }); } catch {}
   }
   function stalled(name, pending) {
     health?.component(name, "stalled");

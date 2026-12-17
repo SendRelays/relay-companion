@@ -80,8 +80,8 @@ function deps({ trusted = [plantpal], passport = "", started = [], reviews = [],
     acp: { acpPermissionMode: (provider, { permissionMode } = {}) => `${provider}:${permissionMode || "agent"}` },
     binary: { acpProviderBinary: () => "claude" },
     auth: { providerSignedOut: async () => signedOut },
-    repos: { buildRepoIndex: () => [{ dir: plantpal, lastUsedAt: 2 }, { dir: supabase, lastUsedAt: 1 }], findCheckouts: () => [] },
-    cwd: { chooseOpenCwd: () => (passport ? { reason: "workspace-passport", openable: true, cwd: passport } : { reason: "none" }) },
+    repos: { buildRepoIndexAsync: async () => [{ dir: plantpal, lastUsedAt: 2 }, { dir: supabase, lastUsedAt: 1 }], findCheckoutsAsync: async () => [] },
+    cwd: { chooseOpenCwdAsync: async () => (passport ? { reason: "workspace-passport", openable: true, cwd: passport } : { reason: "none" }) },
   };
 }
 

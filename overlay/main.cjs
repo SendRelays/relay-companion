@@ -2128,6 +2128,8 @@ function readRelays() {
       autoExecute: p.autoExecute || null,
       taskUpdates: Array.isArray(p.taskUpdates) ? p.taskUpdates : null,
       taskWaiting: p.taskWaiting === true,
+      // The working agent's estimate of the time left, for both sides.
+      taskTimeLeft: p.taskTimeLeft || null,
       autoExecuteNotice: p.autoExecuteNotice || null,
       senderUserId: p.senderUserId || "",
       taskCompletedAt: p.taskCompletedAt || null,
@@ -2352,6 +2354,7 @@ function sentFingerprintOf(items) {
       // The sender reads the host agent’s progress (Auto-execute).
       Array.isArray(r.taskUpdates) ? r.taskUpdates.length : 0,
       r.taskWaiting === true,
+      r.taskTimeLeft ? r.taskTimeLeft.expectedAt : "",
     ]),
   );
 }
@@ -3584,6 +3587,7 @@ async function pushInboxNow(force) {
       r.autoExecute ? [r.autoExecute.state, r.autoExecute.updatedAt, r.autoExecute.steps ? r.autoExecute.steps.length : 0] : "",
       r.taskUpdates ? r.taskUpdates.length : 0,
       r.taskWaiting === true,
+      r.taskTimeLeft ? r.taskTimeLeft.expectedAt : "",
       r.autoExecuteNotice ? [r.autoExecuteNotice.resolution ? r.autoExecuteNotice.resolution.at : "", r.autoExecuteNotice.heldSince || ""] : "",
       r.taskCompletedAt,
       r.taskRejectedAt,
@@ -3625,6 +3629,7 @@ async function pushInboxNow(force) {
       r.agentHandoff,
       Array.isArray(r.taskUpdates) ? r.taskUpdates.length : 0,
       r.taskWaiting === true,
+      r.taskTimeLeft ? r.taskTimeLeft.expectedAt : "",
       reactionStateFingerprint(r.reactions),
     ]),
     contacts: payload.contacts.map((c) => [c.id, c.name, c.email, c.relayUserId, c.onRelay, c.source]),
@@ -10047,9 +10052,12 @@ function fromRelayWindow(event) {
 }
 async function autoExecuteCall(method, args = []) {
   if (!currentProductFeatures().taskExecution) return { ok: false, error: "Auto-execute is available only to Relay developer accounts.", code: "developer_account_required" };
+  return relayClientCall(method, args, "Auto-execute");
+}
+async function relayClientCall(method, args, what) {
   try {
     const client = await relayClient();
-    if (typeof client[method] !== "function") return { ok: false, error: "This Relay build can't reach Auto-execute yet." };
+    if (typeof client[method] !== "function") return { ok: false, error: `This Relay build can't reach ${what} yet.` };
     return { ok: true, result: await client[method](...args) };
   } catch (error) {
     const code = error && error.body && typeof error.body.error === "string" ? error.body.error : "";
@@ -10063,6 +10071,16 @@ ipcMain.handle("relay:autoExecute", async (event, method, ...args) => {
   const result = await autoExecuteCall(name, args.slice(0, 2));
   if (result.ok && AUTO_EXECUTE_WRITES.has(name)) void pushInbox(true).catch(() => {});
   return result;
+});
+// Instructions for Tasks (docs/TASK_INSTRUCTIONS.md). Every account has them:
+// an agent that is asked to do a Task follows them, whether or not this
+// computer may run Tasks by itself.
+const TASK_INSTRUCTION_CALLS = new Set(["taskInstructions", "leaveOutTaskInstructions", "allTaskInstructions", "taskInstructionSubjects", "saveTaskInstructions", "updateTaskInstructions", "deleteTaskInstructions"]);
+ipcMain.handle("relay:taskInstructions", async (event, method, ...args) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  const name = String(method || "");
+  if (!TASK_INSTRUCTION_CALLS.has(name)) return { ok: false, error: "Unknown instructions call." };
+  return relayClientCall(name, args.slice(0, 2), "Instructions for Tasks");
 });
 // Agent chat (docs/AUTO_EXECUTE.md, "Chat"): the owner reads along, joins in, stops and answers.
 const AGENT_CHAT_CALLS = new Set(["agentChats", "agentChat", "agentChatRead", "agentChatSend", "agentChatStop", "agentChatAttachment"]);

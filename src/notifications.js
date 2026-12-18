@@ -337,6 +337,8 @@ export function stagePlainRelayItem(
     autoExecute: item.autoExecute ?? existing.autoExecute ?? null,
     taskUpdates: Array.isArray(item.taskUpdates) ? item.taskUpdates : (existing.taskUpdates || null),
     taskWaiting: item.taskWaiting === true,
+    // The working agent's estimate of the time left; gone when the server stops sending it.
+    taskTimeLeft: item.taskTimeLeft || null,
     autoExecuteNotice: item.autoExecuteNotice ?? existing.autoExecuteNotice ?? null,
     // The sender-declared nature (event, decision, plan, finding, opinion,
     // question) travels with the packet so the reader can label the message.

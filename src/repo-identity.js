@@ -31,6 +31,12 @@
 // checkouts and never treats any part of it as a path (see repo-index.js and
 // cwd-select.js).
 
+/** Whether a git remote is a folder on this computer rather than a host: a path in any form, or a file: URL. */
+export function isLocalOrigin(originUrl) {
+  const raw = String(originUrl || "").trim();
+  return /^file:/i.test(raw) || /^[a-z]:[\\/]/i.test(raw) || /^[\\/~]/.test(raw) || /^\.{1,2}([\\/]|$)/.test(raw);
+}
+
 // Normalize any git remote URL into a stable `host/owner/name` key.
 //
 // Collapses the scheme variants that would otherwise split one repo into
@@ -42,10 +48,13 @@
 // before the last `@` in the authority is dropped, so a token can never ride
 // out to a recipient inside the origin key.
 //
-// Returns "" when the input is not a recognizable remote.
+// Returns "" when the input is not a recognizable remote, a folder on this
+// computer included: a clone of a local folder has that path as its origin, and
+// reading a Windows drive as a host gave such clones boards of their own named
+// after the path (Shane, 2026-12-18). sessionCheckout follows the path instead.
 export function normalizeOriginKey(originUrl) {
   const raw = String(originUrl || "").trim();
-  if (!raw) return "";
+  if (!raw || isLocalOrigin(raw)) return "";
 
   let rest = raw;
   // scp-like syntax has no scheme: git@host:owner/name.git

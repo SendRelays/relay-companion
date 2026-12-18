@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { configDir, readConfig } from "./config.js";
 import atomicJson from "./atomic-json.cjs";
+import { savedTaskInstructions } from "./task-instructions.js";
 
 const { atomicWriteJsonSync } = atomicJson;
 
@@ -367,8 +368,9 @@ function createRunner({ client, config, log, deps, now }) {
     const out = await signedOutHold(permission.provider);
     if (out) { await report(taskId, run.id, { state: "failed", hold: out }); return; }
     const extra = [permission.instructions, instructions].map((text) => String(text || "").trim()).filter(Boolean).join("\n\n");
-    const prompt = deps.execute.autoExecutePrompt(packet, taskId, { cwd: folder }, extra, { senderName: firstName(run.senderName || packet?.senderName || packet?.sender?.name) });
     try {
+      const saved = await savedTaskInstructions(client, taskId);
+      const prompt = deps.execute.autoExecutePrompt(packet, taskId, { cwd: folder }, extra, { senderName: firstName(run.senderName || packet?.senderName || packet?.sender?.name), saved });
       const started = await startTurn({ run, permission, packet, folder, prompt, reserve: true });
       await report(taskId, run.id, {
         state: "running", hold: null, started: true, folder, nativeSessionId: started.nativeId,

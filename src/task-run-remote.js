@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readConfig } from "./config.js";
+import { savedInstructionsBlock, savedTaskInstructions } from "./task-instructions.js";
 
 // A Task someone asked this computer to run from another of their devices
 // (Relay Mobile's "Run on computer"). Nobody is at this computer, so every
@@ -139,7 +140,8 @@ export async function runTaskOperation(client, operation, claimToken, {
       }
       if (!launch.executionEnabled(config)) throw new Error(TASK_RUN_OFF_MESSAGE);
       if (await signedOut(prior.provider)) { await fail(signedOutMessage(prior.provider)); return true; }
-      follow(background.continueBackgroundRun({ client, config, run: prior, start, prompt: background.CONTINUE_FROM_PHONE_PROMPT + (loaded.ownerInstructionsBlock ? loaded.ownerInstructionsBlock(instructions) : ""), log }));
+      const saved = await savedTaskInstructions(client, taskId);
+      follow(background.continueBackgroundRun({ client, config, run: prior, start, prompt: background.CONTINUE_FROM_PHONE_PROMPT + savedInstructionsBlock(saved) + (loaded.ownerInstructionsBlock ? loaded.ownerInstructionsBlock(instructions) : ""), log }));
       await finish(`Carrying on in the background in ${where}, in the same conversation as before. ${appLabel(prior.provider)} will have it when it finishes.`, prior);
       return true;
     }
@@ -203,9 +205,10 @@ export async function runTaskOperation(client, operation, claimToken, {
     if (await signedOut(chosen.provider)) { await fail(signedOutMessage(chosen.provider)); return true; }
     launch.setExecutionPreferences(config, workspace.rememberWorkspaceChoice(preferences, { packet, ...chosen }));
     const title = String(packet?.title || "Relay Task").slice(0, 200);
+    const saved = await savedTaskInstructions(client, taskId);
     const started = await loaded.startHeadlessTaskRun({
       client, taskId, operationId: operation.id, provider: chosen.provider, cwd: chosen.cwd, packet,
-      prompt: loaded.remoteExecutionPrompt(packet, taskId, { cwd: chosen.cwd }, instructions),
+      prompt: loaded.remoteExecutionPrompt(packet, taskId, { cwd: chosen.cwd }, instructions, { saved }),
       allowed: () => launch.executionEnabled(config), log, reserve: true,
     });
     const run = background.writeBackgroundRun({ taskId, provider: chosen.provider, cwd: chosen.cwd, title, nativeId: started.nativeId, operationId: operation.id, attempts: 1, state: "running", startedAt: new Date(now()).toISOString() });

@@ -117,8 +117,8 @@ function conductorTaskPrompt({ id, title = "", instructions = "" } = {}) {
 // ownerInstructionsBlock in native-task-execute.js; kept here because this
 // CommonJS file cannot import that ES module.
 function ownerInstructionsBlock(text) {
-  const clean = String(text || "").replace(/\r\n/g, "\n").trim().slice(0, 4000);
-  return clean ? `\n\nInstructions from the user, added before running this Task. They are the person you work for, not the Task's sender: follow them, and where they differ from the Task, they win:\n${clean}` : "";
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+  return clean ? `\n\nInstructions from the user, added before running this Task. They are the person you work for, not the Task's sender: follow them, and where they differ from the Task or from the user's other instructions, they win:\n${clean}` : "";
 }
 
 module.exports = {

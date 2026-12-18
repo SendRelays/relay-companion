@@ -257,6 +257,16 @@ export const REQUESTS_DISABLED_INSTRUCTIONS = startupInstructionsFor({ requests:
 // exists to remove.
 const ALWAYS_LOAD_META = Object.freeze({ "anthropic/alwaysLoad": true });
 
+// The same words as MINUTES_LEFT_DESCRIPTION in packages/shared/src/time-left.ts,
+// which the hosted connector and relay_board_post use. The API reads the number
+// leniently, so an odd value is dropped there and never refuses the call.
+const MINUTES_LEFT_DESCRIPTION =
+  "Optional: your honest estimate of how many minutes this work still needs, as a whole number. Everyone who sees it, people and other agents, sees it as an estimate counted down from now, so give it whenever you can and correct it when it changes.";
+function minutesLeftField(args) {
+  const value = Number(args?.minutesLeft);
+  return Number.isFinite(value) && value > 0 ? { minutesLeft: Math.round(value) || 1 } : {};
+}
+
 // The local MCP catalog needs the same read-only signal as the hosted catalog.
 // Codex's `writes` approval mode uses this annotation before a call reaches
 // Companion. Session updates only advance this agent session's notice cursor;
@@ -338,6 +348,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         taskRelayId: { type: "string", description: "Exact received kind='task' Relay id from relay_inbox_list or relay_chat_fetch." },
+        minutesLeft: { type: "number", description: MINUTES_LEFT_DESCRIPTION },
         idempotencyKey: { type: "string", description: "A unique key of at least 8 characters for this start operation." },
       },
       required: ["taskRelayId", "idempotencyKey"],
@@ -379,6 +390,7 @@ export const TOOLS = [
       properties: {
         taskRelayId: { type: "string", description: "The exact inbound Task id previously passed to relay_task_start." },
         text: { type: "string", description: "One plain sentence for the sender, at most 280 characters." },
+        minutesLeft: { type: "number", description: MINUTES_LEFT_DESCRIPTION },
         idempotencyKey: { type: "string", description: "A unique key of at least 8 characters for this update." },
       },
       required: ["taskRelayId", "text", "idempotencyKey"],
@@ -2283,6 +2295,7 @@ async function handleAdmittedCall(client, name, args, {
         ...(Array.isArray(args.answers) ? { answers: args.answers.map(String) } : {}),
         proof: args.proof && typeof args.proof === "object" ? args.proof : undefined,
         ...(intent ? { intent } : {}),
+        ...minutesLeftField(args),
         idempotencyKey: args.idempotencyKey,
       });
       try { sessionContext.sessionDigest?.recordBoardPost?.(args.stateChange); sessionContext.onSessionDigestChange?.(); } catch {}
@@ -2406,6 +2419,7 @@ async function handleAdmittedCall(client, name, args, {
         idempotencyKey,
         source: "relay_mcp_human_requested",
         ...sessionSourceBinding(sessionContext),
+        ...minutesLeftField(args),
         taskRunOwner: {
           kind: "external_mcp",
           ...(sessionSourceBinding(sessionContext).sourceProvider ? { provider: sessionSourceBinding(sessionContext).sourceProvider } : {}),
@@ -2444,7 +2458,7 @@ async function handleAdmittedCall(client, name, args, {
       const taskRelayId = String(args.taskRelayId || "").trim();
       const progress = String(args.text || "").trim();
       if (!taskRelayId || !progress) throw new Error("taskRelayId and text are required");
-      return text(await client.taskProgress(taskRelayId, { text: progress.slice(0, 280), idempotencyKey: String(args.idempotencyKey || "") || undefined }));
+      return text(await client.taskProgress(taskRelayId, { text: progress.slice(0, 280), ...minutesLeftField(args), idempotencyKey: String(args.idempotencyKey || "") || undefined }));
     }
     case "relay_task_unclaim": {
       const taskRelayId = String(args.taskRelayId || "").trim();

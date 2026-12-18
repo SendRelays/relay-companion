@@ -78,7 +78,7 @@ const calls = (page, method) => page.evaluate((name) => window.calls.filter((cal
 const settle = (page) => page.waitForTimeout(250);
 
 try {
-  // An ordinary account: no line, no run block, no Settings row, no calls.
+  // An ordinary account: no line, no run block, no calls, and a Settings row only for Instructions for Tasks.
   {
     const page = await openPage({ taskExecution:false });
     await page.evaluate(() => { const f = window.fixturePayload = basePayload({ relays:[{ ...fx.reminder, autoExecute:fx.run() }] }); onPayload(f); openThreadDetail("t-dana", "Dana Reyes"); });
@@ -86,7 +86,12 @@ try {
     assert.equal(await page.locator(".ae-always, .ae-run").count(), 0, "an ordinary account sees no Auto-execute on a Task");
     await page.evaluate(() => { activeView = "settings"; commitNavigation(); });
     await settle(page);
-    assert.equal(await page.locator("[data-ae-open-settings]").count(), 0, "no Settings row on an ordinary account");
+    const row = page.locator("[data-ae-open-settings]");
+    assert.match(await row.innerText(), /Instructions for Tasks/);
+    assert.doesNotMatch(await row.innerText(), /Auto-execute|Run Tasks/, "the row names nothing this account doesn't have");
+    await row.click();
+    await page.locator(".ae-page").waitFor();
+    assert.doesNotMatch(await page.locator(".ae-page").innerText(), /Auto-execute|Run Tasks on this computer/, "nor does its page");
     assert.deepEqual(await calls(page, "autoExecuteOverview"), [], "an ordinary account never asks for the overview");
     await page.close();
   }

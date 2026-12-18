@@ -98,6 +98,22 @@
     const date = new Date(value || "");
     return Number.isNaN(date.getTime()) ? null : date;
   }
+  /**
+   * An agent's estimate of the time left (packages/shared/src/time-left.ts,
+   * the same words): "about 12 min left", and once that time has passed
+   * "taking longer than expected". Never zero, never "done".
+   */
+  function timeLeftWords(timeLeft, now = Date.now()) {
+    const expected = timeLeft ? Date.parse(timeLeft.expectedAt) : NaN;
+    if (!Number.isFinite(expected)) return "";
+    const minutes = Math.ceil((expected - now) / 60000);
+    if (minutes <= 0) return "taking longer than expected";
+    if (minutes < 60) return `about ${minutes} min left`;
+    const hours = Math.floor(minutes / 60);
+    const rest = Math.round((minutes % 60) / 5) * 5;
+    if (rest === 60) return `about ${hours + 1} h left`;
+    return rest ? `about ${hours} h ${rest} min left` : `about ${hours} h left`;
+  }
   /** "2:14" in a step's time column. */
   function clock(value) {
     const date = dateOf(value);
@@ -146,8 +162,8 @@
     bolt: (size = 12) => svg(size, '<path d="M9 1.8L3.6 9h4l-1 5.2L12.4 7h-4z"/>'),
     check: (size = 12) => svg(size, '<path d="M3.2 8.4l3 3 6.6-6.8"/>', 1.7),
     cross: (size = 12) => svg(size, '<path d="M4 4l8 8M12 4l-8 8"/>'),
-    chevDown: () => svg(12, '<path d="M4.5 6.5L8 10l3.5-3.5"/>'),
-    chevRight: () => svg(11, '<path d="M6 3.5L10.5 8 6 12.5"/>', 1.5),
+    chevDown: (size = 12) => svg(size, '<path d="M4.5 6.5L8 10l3.5-3.5"/>'),
+    chevRight: (size = 11) => svg(size, '<path d="M6 3.5L10.5 8 6 12.5"/>', 1.5),
     back: () => svg(14, '<path d="M10 3.5L5.5 8l4.5 4.5"/>', 1.6),
     folder: () => svg(12, '<path d="M1.8 4.2c0-.6.5-1 1-1h3.4l1.5 1.6h5.5c.6 0 1 .4 1 1v6.4c0 .6-.4 1-1 1H2.8c-.5 0-1-.4-1-1z"/>'),
     computer: () => svg(13, '<rect x="1.8" y="2.6" width="12.4" height="8.4" rx="1.2"/><path d="M5.5 13.6h5M8 11v2.6"/>'),
@@ -340,13 +356,16 @@
 
   // --- 6d–6f: the sender's view of a Task -----------------------------------------
 
-  /** `ctx`: { host, done, doneAt, resultHtml }. */
+  /** `ctx`: { host, done, doneAt, resultHtml, timeLeft, now }. */
   function senderBlockHtml(updates, waiting, ctx = {}) {
     const host = firstName(ctx.host) || "Their";
     let line;
     if (ctx.done) line = statusLineHtml("green", `Done · ${clockAmPm(ctx.doneAt)}`, `<span class="ae-grow"></span>${ctx.resultHtml || ""}`);
     else if (waiting) line = statusLineHtml("amber", `Waiting on ${host}`);
-    else line = statusLineHtml("accent", "In progress");
+    else {
+      const left = timeLeftWords(ctx.timeLeft, ctx.now);
+      line = statusLineHtml("accent", left ? `In progress · ${left}` : "In progress");
+    }
     const rows = list(updates).map((update) => {
       if (update.kind === "waiting") return stepRowHtml("Their agent stopped to ask them something. You don’t need to do anything; it carries on when they answer.", { mark: "wait", at: clock(update.at), strong: `Waiting on ${host}.` });
       return stepRowHtml(update.text, { at: clock(update.at) });
@@ -436,16 +455,19 @@
 
   // --- 1e, 3b: Settings ------------------------------------------------------------------
 
-  /** `ctx`: { permissions: [{ key, label, value, options:[[id,label]] }], runTasks, overview }. */
+  /** `ctx`: { permissions: [{ key, label, value, options:[[id,label]] }], runTasks, overview, instructionsHtml, executes }. */
   function settingsPageHtml(ctx = {}) {
     const row = (name, sub, end) => `<div class="ae-set-row"><span class="ae-set-copy"><span class="ae-set-name">${esc(name)}</span><span class="ae-set-sub">${sub}</span></span>${end}</div>`;
     const select = (entry) => `<span class="ae-select"><select data-ae-task-permission="${esc(entry.key)}" aria-label="${esc(`${entry.label} Task permission`)}">${entry.options.map(([value, label]) => `<option value="${esc(value)}"${value === entry.value ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><span class="ae-select-face">${esc(entry.options.find(([value]) => value === entry.value)?.[1] || entry.value)}${ICON.chevDown()}</span></span>`;
     let html = backHeadHtml("Settings", "", { "data-ae-back": "settings" });
+    // An account that can't run Tasks here keeps only its instructions for them.
+    if (ctx.executes === false) return `<div class="ae-page" data-stop="1">${html}${ctx.instructionsHtml || ""}</div>`;
     if (list(ctx.permissions).length) {
       html += `<h2 class="ae-sec">Your agent</h2>${ctx.permissions.map((entry) => row(entry.label, "Task permission", select(entry))).join("")}`;
     }
     html += `<h2 class="ae-sec">This computer</h2>${row("Run Tasks on this computer", "Lets Execute, your phone and Auto-execute start work here.", switchHtml(ctx.runTasks, { "data-ae-run-tasks": ctx.runTasks ? "off" : "on", disabled: ctx.runTasksBusy }, "Run Tasks on this computer"))}`;
     if (ctx.runTasksError) html += `<p class="ae-error pad">${esc(ctx.runTasksError)}</p>`;
+    html += ctx.instructionsHtml || "";
     html += `<h2 class="ae-sec amber">Auto-execute</h2>`;
     const permissions = list(ctx.overview?.permissions);
     if (!ctx.overview) {
@@ -610,9 +632,9 @@
     }).join("");
     html += section("Permission mode", esc(`For these runs only; your usual Task permission is ${TASK_PERMISSION_LABEL[usual] || usual || "unchanged"}.`), `<div class="ae-modes" role="radiogroup" aria-label="Permission mode">${modes}</div>`);
     // Instructions
-    const length = String(draft.instructions || "").length;
-    html += section("Your instructions for every run", draft.chat === true ? "In a chat, this is also what the agent keeps to. It steers anything else back." : "After the Task in the agent’s prompt; they win where they differ. Skills are fine.",
-      `<textarea class="ae-textarea" rows="5" maxlength="4000" data-ae-field="instructions" aria-label="Your instructions for every run" placeholder="What the agent should do with every Task, in your words"></textarea><span class="ae-count" data-ae-count="instructions">${esc(`${length.toLocaleString("en-US")} / 4,000`)}</span>`);
+    // The saved ones for these people come first (frame 3b, "Instructions for
+    // Tasks"); the box holds what only Auto-execute adds.
+    html += `<div class="ae-fsec ae-instructions"><span class="ae-fsec-title">Your instructions</span>${ctx.savedInstructionsHtml || ""}<label class="ae-own"><span class="ae-own-label">Only when it runs by itself <span>· optional</span></span>${draft.chat === true ? '<span class="ae-fsec-cap">In a chat, this is also what the agent keeps to. It steers anything else back.</span>' : ""}<textarea class="ae-textarea" rows="3" maxlength="4000" data-ae-field="instructions"></textarea></label></div>`;
     // Hold
     html += section("Hold high-risk Tasks for me", "", `<div class="ae-hold"><span class="ae-fsec-cap">${draft.chat === true ? "For Tasks. Chat messages skip this check, so replies stay quick." : "A Task the risk check calls high waits for you. Low and medium start once checked."}</span>${switchHtml(draft.holdHighRisk !== false, { "data-ae-hold": "1" }, "Hold high-risk Tasks for me")}</div>`);
     html += `<div class="ae-form-foot"><span class="ae-fsec-cap">Next shows what you’re allowing. Nothing turns on until you accept it.</span>${ctx.error ? `<span class="ae-error">${esc(ctx.error)}</span>` : ""}<div class="ae-form-btns">${btn("Cancel", "line", { "data-ae-form-cancel": "1" })}${btn(`Next${ICON.next()}`, "primary", { "data-ae-form-next": "1" })}</div></div>`;
@@ -757,9 +779,9 @@
   }
 
   return {
-    esc, firstName, displayFolder, ICON, svg, btn, stepRowHtml, dayKey: (value) => { const date = dateOf(value); return date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ""; }, sameDay, dateOf, suggestedAbout, formatTokens, formatUsd, formatDuration, totalTokens, costOf, clock, clockAmPm, dayMonth,
+    esc, firstName, displayFolder, ICON, svg, btn, avatarHtml, backHeadHtml, stepRowHtml, dayKey: (value) => { const date = dateOf(value); return date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ""; }, sameDay, dateOf, suggestedAbout, formatTokens, formatUsd, formatDuration, totalTokens, costOf, clock, clockAmPm, dayMonth,
     MODES, modeLabel, modeShort, neverAsks, appLabel, whoWords, principalsWords,
-    alwaysLineHtml, runBlockHtml, senderBlockHtml,
+    alwaysLineHtml, runBlockHtml, senderBlockHtml, timeLeftWords,
     permissionCardHtml, agentsSectionHtml, boardPanelHtml, agentsAsks, agentsWorking,
     settingsPageHtml, formStepOneHtml, formStepTwoHtml, formInput, formProblem, newDraft, draftFromPermission, formFolders, formBoard,
     noticeHtml, usageHtml,

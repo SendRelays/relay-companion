@@ -4471,7 +4471,8 @@
   .tk-risk-list { list-style:none; display:grid; gap:6px; margin:7px 0 0; padding:7px 0 0; border-top:1px solid var(--hair); }
   .tk-risk-list strong { display:block; color:var(--ink); font-weight:650; }
   .tk-own { display:grid; gap:4px; min-width:0; }
-  .tk-own-label { font:600 11px/1.2 var(--sans); color:var(--muted); }
+  /* 10.5px keeps the whole label on one line at the pill's width. */
+  .tk-own-label { font:600 10.5px/1.25 var(--sans); color:var(--muted); }
   .tk-own-label span { font-weight:400; color:var(--muted-2); }
   .tk-own-text { width:100%; box-sizing:border-box; min-height:44px; max-height:160px; resize:vertical; padding:7px 9px; border:1px solid var(--edge); border-radius:var(--r-2, 8px); background:var(--bg); color:var(--ink); font:400 12px/1.4 var(--sans); }
   .tk-own-text::placeholder { color:var(--muted-3); }
@@ -4648,6 +4649,7 @@
   #readerStatusSpacer { flex:none; pointer-events:none; }
   /* the sender's ladder in the chat card: the stepper at the chat's scale, no clocks */
   .tk-ladder { margin:0 0 9px; }
+  .tk-time-left { margin:-3px 0 9px; font-size:11px; line-height:1.3; color:var(--muted); }
   .tk-ladder .tk-step { width:46px; gap:5px; }
   .tk-ladder .tk-node { width:8px; height:8px; border-width:1.25px; }
   .tk-ladder .tk-node svg { width:8px; height:8px; }
@@ -5068,6 +5070,79 @@
   .ae-allow-lead { color:var(--warn); font-weight:600; }
   .ae-allow-note { margin:0; font-size:11.5px; color:var(--muted); line-height:1.45; padding-top:10px; border-top:1px solid var(--ae-rule); }
   .ae-allow-btns { flex:none; display:flex; gap:8px; align-items:center; padding:4px 12px 0; }
+  /* ---- INSTRUCTIONS FOR TASKS (docs/TASK_INSTRUCTIONS.md; the approved canvas, 2026-12-18) ----
+     task-instructions-view.cjs draws it, on the Auto-execute page parts above. */
+  :root { --ti-blue:color-mix(in srgb, var(--accent) 8%, transparent); --ti-blue-edge:color-mix(in srgb, var(--accent) 42%, transparent); --ti-blue-ink:color-mix(in srgb, var(--accent) 78%, var(--ink)); }
+  :root[data-theme="dark"] { --ti-blue:rgba(143,176,192,.08); --ti-blue-edge:rgba(143,176,192,.42); --ti-blue-ink:#B5CDD8; }
+  .ti-box { display:flex; flex-direction:column; gap:4px; min-width:0; box-sizing:border-box; padding:8px 9px 9px; border:1px solid var(--ti-blue-edge); border-radius:8px; background:var(--ti-blue); font-family:var(--sans); }
+  .ti-box.off { border-color:var(--ae-line); background:transparent; }
+  .ti-box-name { font-size:11.5px; line-height:1.35; font-weight:650; color:var(--ti-blue-ink); }
+  .ti-box-text { font-size:12px; line-height:1.45; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ti-box.off .ti-box-name, .ti-box.off .ti-box-text { color:var(--muted); }
+  .ti-box-top { display:flex; align-items:baseline; gap:8px; }
+  .ti-box-top .ti-box-name { flex:1; min-width:0; }
+  .ti-acts { display:flex; gap:14px; margin-top:2px; }
+  .ti-act { appearance:none; border:0; background:none; padding:0; border-radius:4px; font:600 11.5px/1.35 var(--sans); color:var(--accent); cursor:pointer; }
+  .ti-act.quiet { color:var(--muted); }
+  .ti-act:hover:not(:disabled) { text-decoration:underline; text-underline-offset:2px; }
+  .ti-act:disabled { opacity:.55; cursor:default; }
+  .ti-act:focus-visible, .ti-tick:focus-visible, .ti-who:focus-visible, .ti-opt:focus-visible, .ti-row:focus-visible, .ti-picker:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .ti-error { font-size:11.5px; line-height:1.45; color:var(--ae-red-ink); }
+  /* 1a, 1b: what was typed, kept for every time */
+  .tk-own-text.filled { border-color:var(--accent); }
+  .ti-keep { display:flex; flex-direction:column; gap:8px; min-width:0; font-family:var(--sans); }
+  .ti-keep[hidden] { display:none; }
+  .ti-tick-row { display:flex; align-items:flex-start; gap:8px; }
+  .ti-tick { appearance:none; width:16px; height:16px; flex:none; margin:3px 0 0; padding:0; box-sizing:border-box; border:1.5px solid var(--muted-3); border-radius:4px; background:transparent; color:var(--on-accent); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+  .ti-tick[aria-checked="true"] { border-color:var(--accent); background:var(--accent); }
+  .ti-tick-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .ti-tick-line { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-height:22px; font-size:12px; line-height:1.35; color:var(--ink); cursor:default; }
+  .ti-tick-cap { font-size:11px; line-height:1.35; color:var(--muted); }
+  .ti-who { appearance:none; display:inline-flex; align-items:center; gap:3px; padding:1px 6px 1px 8px; border:1px solid var(--ae-line); border-radius:6px; background:var(--ae-chip); color:var(--ink); font:600 12px/1.5 var(--sans); cursor:pointer; }
+  .ti-who-one { font-weight:600; }
+  .ti-menu { margin:-3px 0 0 24px; padding:4px; border:1px solid var(--ae-line); border-radius:10px; background:var(--ae-chip); display:flex; flex-direction:column; font:12px/1.35 var(--sans); }
+  .ti-menu.page { margin:0; max-height:260px; overflow-y:auto; }
+  .ti-opt { appearance:none; display:flex; align-items:center; gap:8px; padding:7px 8px; border:0; border-radius:7px; background:none; color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
+  .ti-opt:hover { background:var(--wash-2); }
+  .ti-opt.on { background:color-mix(in srgb, var(--accent) 16%, transparent); }
+  .ti-opt-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+  .ti-opt.on .ti-opt-name { font-weight:600; }
+  .ti-opt-sub { font-size:11px; color:var(--ink-2); }
+  .ti-opt-mark { color:var(--accent); display:inline-flex; }
+  /* 2a, 2c: the list */
+  .ae-sec.ti-sec { padding:16px 16px 4px; }
+  .ti-lead { margin:0; padding:0 16px 8px; font-size:11.5px; line-height:1.45; color:var(--muted); }
+  .ti-row { appearance:none; width:100%; box-sizing:border-box; display:flex; align-items:flex-start; gap:10px; padding:11px 14px 11px 16px; border:0; border-bottom:1px solid var(--ae-rule); background:none; color:var(--ink); font:13px/1.35 var(--sans); text-align:left; cursor:pointer; }
+  .ti-row:hover { background:var(--wash-2); }
+  .ti-row-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .ti-row-name { font-weight:500; color:var(--ink); }
+  .ti-row-text { font-size:12px; line-height:1.45; color:var(--muted); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; overflow-wrap:anywhere; }
+  .ti-row-chev { flex:none; margin-top:3px; color:var(--muted); display:inline-flex; }
+  .ti-board { width:24px; height:24px; flex:none; border-radius:7px; background:var(--ae-chip); color:var(--ink-2); display:inline-flex; align-items:center; justify-content:center; }
+  .ti-new { padding:12px 16px 16px; }
+  .ti-new .ae-link { font-weight:600; text-decoration:none; }
+  .ti-draft { margin:4px 12px 10px; padding:12px; border:1px solid var(--ae-amber-edge); border-radius:10px; background:var(--ae-amber-box); display:flex; flex-direction:column; gap:9px; }
+  .ti-draft-head { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--ae-always-ink); }
+  .ti-draft-head img { width:18px; height:18px; border-radius:4px; }
+  .ti-draft-body { display:flex; align-items:flex-start; gap:10px; }
+  .ti-draft-text { font-size:12px; line-height:1.45; color:var(--ink-2); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ti-draft-note { font-size:11.5px; color:var(--ink-2); }
+  .ti-draft-btns { display:flex; gap:8px; }
+  .ae-btn.text-danger { border-color:transparent; color:var(--ae-red-ink); }
+  /* 2b: one text */
+  .ti-fsec { display:flex; flex-direction:column; gap:7px; padding:14px 16px; border-bottom:1px solid var(--ae-rule); }
+  .ti-picker { appearance:none; display:flex; align-items:center; gap:9px; width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--ae-line); border-radius:8px; background:var(--ae-chip); color:var(--ink); font:13px/1.35 var(--sans); text-align:left; cursor:pointer; }
+  .ti-picker-name { flex:1; min-width:0; font-weight:500; }
+  .ti-picker-name.none { font-weight:400; color:var(--muted); }
+  .ti-field { display:flex; flex-direction:column; gap:7px; }
+  .ti-textarea { box-sizing:border-box; width:100%; padding:8px 10px; border:1px solid var(--edge); border-radius:8px; background:var(--ae-field); color:var(--ink); font:12.5px/1.5 var(--sans); resize:vertical; }
+  .ti-textarea:focus { outline:none; border-color:var(--accent); }
+  .ti-notes { font-size:11.5px; line-height:1.5; color:var(--muted); }
+  .ti-foot { display:flex; align-items:center; gap:8px; padding:12px 14px 14px 6px; }
+  .ti-grow { flex:1; }
+  /* 3b: in the Auto-execute form */
+  .ae-fsec.ae-instructions { gap:10px; }
+  .ae-fsec .ti-box + .ti-box { margin-top:-2px; }
   /* the chat switch in the form (canvas "Chat to my agent", 4a) */
   .ae-fsec.ae-chat { background:var(--ae-chat-tint); }
   .ae-chat-about { display:flex; flex-direction:column; gap:5px; margin-top:3px; font-size:11.5px; color:var(--muted); }
@@ -5472,6 +5547,7 @@
 <script src="./session-boards-view.cjs"></script>
 <script src="./auto-execute-view.cjs"></script>
 <script src="./agent-chat-view.cjs"></script>
+<script src="./task-instructions-view.cjs"></script>
 <script>
   // Theme, two layers (Sven, round 5): the pill FOLLOWS the OS appearance by
   // default; the moon/sun button is the override — an explicit pick persists
@@ -12208,8 +12284,11 @@
     if (!st || st.busy || st.label !== "Execute") return "";
     const received = taskExecutableRow(row);
     const id = taskIdOf(received);
-    const box = `<label class="tk-own" data-stop="1"><span class="tk-own-label">Your instructions <span>· optional, only your agent sees them</span></span><textarea class="tk-own-text" rows="2" maxlength="4000" data-tk-instructions="${esc(id)}" placeholder="Anything your agent should know, or do differently from the Task"></textarea></label>`;
-    return `<div class="tk-prep" data-stop="1">${taskRiskHtml(received)}${box}</div>`;
+    // The saved ones that apply stand above the box, which is then for this
+    // Task alone; with none, what is typed can be kept ("Instructions for Tasks").
+    const saved = tiCard(id);
+    const box = `<label class="tk-own" data-stop="1"><span class="tk-own-label">${saved.applies ? "Just for this Task" : "Your instructions"} <span>· optional, only your agent sees them</span></span><textarea class="tk-own-text" rows="2" maxlength="4000" data-tk-instructions="${esc(id)}" placeholder="Anything your agent should know, or do differently from the Task"></textarea></label>`;
+    return `<div class="tk-prep" data-stop="1">${taskRiskHtml(received)}${saved.above}${box}${saved.below}</div>`;
   }
   // After a paint: put each box's text back, and the caret where the person left it.
   function hydrateTaskInstructions(scope) {
@@ -12223,13 +12302,16 @@
     }
     for (const field of scope.querySelectorAll("[data-tk-instructions]")) {
       const id = String(field.getAttribute("data-tk-instructions") || "");
+      void tiLoadTask(id);
       if (field.dataset.wired !== "1") {
         field.dataset.wired = "1";
         field.value = taskInstructionText(id);
+        tiTyped(field, id);
         const remember = () => {
           taskInstructions.set(id, field.value);
           saveTaskInstructions();
           taskInstructionsFocus = { id, start: field.selectionStart, end: field.selectionEnd };
+          tiTyped(field, id);
         };
         field.addEventListener("input", remember);
         field.addEventListener("keyup", remember);
@@ -12449,6 +12531,9 @@
     taskRunPicking.delete(id);
     rerender();
     try {
+      // Ticked to keep: saved first, so this run and every later one uses it.
+      const kept = await tiKeep(id);
+      if (!kept.ok) { taskCardNotes.set(id, kept.error); setRowNote(id, kept.error, "err"); return; }
       // Once the person has typed in the box (even to clear it), every press
       // carries its text; an untouched box changes nothing.
       const result = await window.relay.taskExecute(id, taskInstructions.has(String(id)) ? { ...(choice || {}), instructions: taskInstructionText(id) } : choice);
@@ -12805,8 +12890,17 @@
     return `<div class="tk-ladder rl-steps"><div class="tk-steps">${steps.map((step, index) => `${index ? `<span class="tk-line${step.on ? " on" : ""}" aria-hidden="true"></span>` : ""}<div class="tk-step ${step.on ? "past" : "todo"}"><span class="tk-node"></span><span class="tk-label">${esc(step.label)}</span><span class="tk-when">${step.on && step.at ? esc(formatChatTime(step.at)) : ""}</span></div>`).join("")}</div></div>`;
   }
   // The sender's tracker in the card: the reader's ladder at the chat's scale.
-  function taskLadderRowHtml(row) {
+  // The working agent's own estimate, under the ladder: "about 12 min left",
+  // then "taking longer than expected". Only while the Task is being worked
+  // on; one that waits on a person has no estimate.
+  function taskTimeLeftWords(row) {
+    if (!row || !row.taskTimeLeft || !row.taskStartedAt || row.taskWaiting === true || taskStateFor(row).over) return "";
+    return AEView && AEView.timeLeftWords ? AEView.timeLeftWords(row.taskTimeLeft, Date.now()) : "";
+  }
+  function taskLadderRowHtml(row, { timeLeft = true } = {}) {
     const steps = taskLadder(row);
+    const left = timeLeft ? taskTimeLeftWords(row) : "";
+    if (left) return `${taskLadderRowHtml(row, { timeLeft:false })}<div class="tk-time-left">${esc(left.charAt(0).toUpperCase() + left.slice(1))}</div>`;
     return `<div class="tk-ladder"><div class="tk-steps">${steps.map((step, index) => `${index ? `<span class="tk-line${step.state !== "todo" ? " on" : ""}" aria-hidden="true"></span>` : ""}<div class="tk-step ${step.state}"><span class="tk-node">${step.state === "done" ? TASK_CHECK_SVG : ""}</span><span class="tk-label">${esc(step.label)}</span><span class="tk-when">${step.when ? esc(formatChatTime(step.when)) : ""}</span></div>`).join("")}</div></div>`;
   }
   function taskNoteHtml(row) {
@@ -13157,6 +13251,8 @@
       const value = String(ae.draft?.[key] || "");
       if (field.value !== value) field.value = value;
     }
+    const words = scope.querySelector("[data-ti-text]");
+    if (words && ti.edit && words.value !== ti.edit.text) words.value = ti.edit.text;
     const focus = ae.focus;
     if (focus) {
       const field = scope.querySelector(`[${focus.attr}="${CSS.escape(focus.key)}"]`);
@@ -13165,6 +13261,167 @@
         try { field.setSelectionRange(focus.start, focus.end); } catch {}
       }
     }
+  }
+  // --- Instructions for Tasks (docs/TASK_INSTRUCTIONS.md; the approved canvas,
+  // 2026-12-18). task-instructions-view.cjs draws them; every account has them.
+  const TIView = globalThis.RelayTaskInstructionsView || null;
+  const ti = {
+    tasks:new Map(),  // Task id -> { data:{ instructions, choices }, at, loading, busy, error }
+    keep:new Map(),   // Task id -> { on, key, open }: the tick under its box
+    list:null, at:0, loading:null, error:"", busy:"",
+    people:[], boards:[],
+    edit:null, choosing:false, confirming:false, saving:false, editError:"", back:null,
+  };
+  function tiOn() { return Boolean(TIView && window.relay && typeof window.relay.taskInstructions === "function"); }
+  async function tiCall(method, ...args) {
+    try { return (await window.relay.taskInstructions(method, ...args)) || { ok:false, error:"Relay didn’t answer." }; }
+    catch (error) { return { ok:false, error:(error && error.message) || String(error) }; }
+  }
+  function tiTask(id) {
+    if (!ti.tasks.has(id)) ti.tasks.set(id, { data:null, at:0, loading:null, busy:"", error:"" });
+    return ti.tasks.get(id);
+  }
+  async function tiLoadTask(id, { force = false } = {}) {
+    if (!tiOn() || !id) return;
+    const entry = tiTask(id);
+    if (entry.loading) return entry.loading;
+    if (!force && entry.at && Date.now() - entry.at < 60_000) return;
+    entry.loading = (async () => {
+      const result = await tiCall("taskInstructions", id);
+      const before = JSON.stringify(entry.data);
+      if (result.ok && Array.isArray(result.result?.instructions)) entry.data = result.result;
+      entry.at = Date.now();
+      entry.loading = null;
+      if (JSON.stringify(entry.data) !== before) aeRepaint();
+    })();
+    return entry.loading;
+  }
+  // Any saved text changed: every card and the list read theirs again.
+  function tiForget() { for (const entry of ti.tasks.values()) entry.at = 0; ti.at = 0; }
+  function tiCard(id) {
+    const entry = tiOn() ? ti.tasks.get(id) : null;
+    const saved = entry?.data?.instructions || [];
+    if (!entry?.data) return { applies:false, above:"", below:"" };
+    if (saved.length) return { applies:true, above:TIView.cardSavedHtml(id, saved, { busy:entry.busy, error:entry.error }), below:"" };
+    return { applies:false, above:"", below:TIView.cardTickHtml(id, entry.data.choices, { ...ti.keep.get(id), hidden:!taskInstructionText(id).trim() }) };
+  }
+  // The box as it is typed in: its edge, and whether there is anything to keep.
+  function tiTyped(field, id) {
+    const has = Boolean(field.value.trim());
+    field.classList.toggle("filled", has);
+    const keep = field.closest(".tk-prep")?.querySelector(`[data-ti-keep="${CSS.escape(id)}"]`);
+    if (keep) keep.hidden = !has;
+  }
+  // Execute with the tick on: save what was typed, and start from an empty box.
+  async function tiKeep(id) {
+    const keep = ti.keep.get(id);
+    const text = taskInstructionText(id).trim();
+    const entry = ti.tasks.get(id);
+    if (!tiOn() || !keep?.on || !text || entry?.data?.instructions?.length) return { ok:true };
+    const choices = entry?.data?.choices || [];
+    const chosen = choices.find((choice) => TIView.keyOf(choice) === keep.key) || choices[0];
+    if (!chosen) return { ok:true };
+    const { name, ...subject } = chosen;
+    const result = await tiCall("saveTaskInstructions", { subject, text });
+    if (!result.ok) return { ok:false, error:`Couldn’t save your instructions, so nothing started. ${result.error || ""}`.trim() };
+    taskInstructions.set(id, "");
+    saveTaskInstructions();
+    taskInstructionsFocus = null;
+    ti.keep.delete(id);
+    tiForget();
+    return { ok:true };
+  }
+  async function tiLeaveOut(taskId, instructionId, leftOut) {
+    const entry = tiTask(taskId);
+    if (entry.busy) return;
+    entry.busy = instructionId; entry.error = ""; aeRepaint();
+    const result = await tiCall("leaveOutTaskInstructions", taskId, { instructionId, leftOut });
+    entry.busy = "";
+    if (result.ok && Array.isArray(result.result?.instructions)) { entry.data = result.result; entry.at = Date.now(); }
+    else entry.error = result.error || "That didn’t reach Relay.";
+    aeRepaint();
+  }
+  function tiLoadList({ force = false } = {}) {
+    if (!tiOn()) return Promise.resolve();
+    if (ti.loading) return ti.loading;
+    if (!force && ti.at && Date.now() - ti.at < AE_REFRESH_MS) return Promise.resolve();
+    ti.loading = (async () => {
+      const result = await tiCall("taskInstructionSubjects");
+      const before = JSON.stringify([ti.list, ti.people, ti.boards, ti.error]);
+      if (result.ok && Array.isArray(result.result?.instructions)) {
+        ti.list = result.result.instructions; ti.people = result.result.people || []; ti.boards = result.result.boards || []; ti.error = "";
+      } else ti.error = result.error || "Couldn’t load your instructions.";
+      ti.at = Date.now();
+      ti.loading = null;
+      if (JSON.stringify([ti.list, ti.people, ti.boards, ti.error]) !== before) aeRepaint();
+    })();
+    return ti.loading;
+  }
+  function tiListHtml() {
+    if (!tiOn()) return "";
+    void tiLoadList();
+    return TIView.listSectionHtml({ instructions:ti.list, error:ti.error, busy:ti.busy });
+  }
+  // One text's page. Back, Cancel, Save and Delete all return to where it was opened.
+  async function tiOpenEdit(id = "") {
+    const known = (ti.list || []).find((entry) => entry.id === id)
+      || [...ti.tasks.values()].flatMap((entry) => entry.data?.instructions || []).find((entry) => entry.id === id);
+    ti.back = { view:activeView, page:activeView === "settings" ? ae.page : null, returnTo:ae.returnTo };
+    ti.edit = { id, subject:known?.subject || null, text:known?.text || "", on:known ? known.on !== false : true };
+    ti.choosing = false; ti.confirming = false; ti.saving = false; ti.editError = "";
+    aeOpenPage("instructions", ae.returnTo || { view:activeView });
+    if (!id) ti.choosing = true;
+    else { ae.focus = { attr:"data-ti-text", key:"1", start:ti.edit.text.length, end:ti.edit.text.length }; aeHydrate(document); }
+    await tiLoadList({ force:!ti.people.length && !ti.boards.length });
+    renderSettings();
+  }
+  function tiLeave() {
+    const back = ti.back || { view:"settings", page:"settings" };
+    ti.edit = null; ti.back = null; ti.choosing = false; ti.confirming = false; ti.editError = "";
+    settingsViewEl.dataset.aeHtml = "";
+    ae.page = back.page || null; ae.returnTo = back.page ? back.returnTo : null;
+    if (back.view !== "settings") { activeView = back.view; commitNavigation(); }
+    else renderSettings();
+  }
+  function tiEditHtml() {
+    return TIView.editPageHtml(ti.edit, { people:ti.people, boards:ti.boards, executes:aeOn(), choosing:ti.choosing, confirming:ti.confirming, busy:ti.saving, error:ti.editError });
+  }
+  async function tiWrite(call) {
+    const result = await call();
+    tiForget();
+    await tiLoadList({ force:true });
+    return result;
+  }
+  async function tiSave() {
+    const edit = ti.edit;
+    if (!edit || ti.saving) return;
+    const text = edit.text.trim();
+    if (!edit.subject) { ti.editError = "Choose whose Tasks these are for."; renderSettings(); return; }
+    if (!text) { ti.editError = "Write what your agent should always do."; renderSettings(); return; }
+    ti.saving = true; ti.editError = ""; renderSettings();
+    const { name, ...subject } = edit.subject;
+    const result = await tiWrite(() => edit.id ? tiCall("updateTaskInstructions", edit.id, { subject, text }) : tiCall("saveTaskInstructions", { subject, text }));
+    ti.saving = false;
+    if (ti.edit !== edit) return;
+    if (!result.ok) { ti.editError = result.error || "Couldn’t save them."; renderSettings(); return; }
+    tiLeave();
+  }
+  async function tiDelete(id) {
+    // On its page a second press confirms; an agent's unread draft goes at once.
+    if (ti.edit && !ti.confirming) { ti.confirming = true; renderSettings(); return; }
+    if (ti.edit) ti.saving = true; else ti.busy = id;
+    renderSettings();
+    const result = await tiWrite(() => tiCall("deleteTaskInstructions", id));
+    ti.saving = false; ti.busy = "";
+    if (!result.ok) { if (ti.edit) { ti.editError = result.error || "Couldn’t delete them."; ti.confirming = false; } else ti.error = result.error || "Couldn’t delete them."; renderSettings(); return; }
+    if (ti.edit) tiLeave(); else renderSettings();
+  }
+  async function tiTurnOn(id) {
+    ti.busy = id; renderSettings();
+    const result = await tiWrite(() => tiCall("updateTaskInstructions", id, { on:true }));
+    ti.busy = "";
+    if (!result.ok) ti.error = result.error || "Couldn’t turn them on.";
+    renderSettings();
   }
   function aeHostName() { return String(payload.account?.name || payload.account?.email || "you"); }
   // The run on a received Task: the overview's copy when it is newer.
@@ -13206,10 +13463,11 @@
     return aeOn() && taskIsMine(row) && ((Array.isArray(row.taskUpdates) && row.taskUpdates.length > 0) || row.taskWaiting === true);
   }
   function aeSenderHtml(row, st) {
-    const ladder = taskLadderRowHtml(row);
+    const ladder = taskLadderRowHtml(row, { timeLeft:false });
     const waiting = row.taskWaiting === true && st.tone !== "done";
     return `${waiting ? ladder.replace('class="tk-ladder"', 'class="tk-ladder ae-waiting"') : ladder}${AEView.senderBlockHtml(row.taskUpdates || [], waiting, {
       host:taskOtherName(row), done:st.tone === "done", doneAt:st.at || row.taskCompletedAt, resultHtml:taskResultLinkHtml(row, st),
+      timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, now:Date.now(),
     })}`;
   }
   // 1a: offered on a received Task whose sender no permission covers yet.
@@ -13445,22 +13703,31 @@
 
   // --- Settings (1e, 3b) and the form (2c, 2d) ---
   function aeSettingsRowHtml() {
-    if (!aeOn()) return "";
-    return `<button class="sv-row" type="button" data-ae-open-settings="1"><span class="sv-row-copy"><span class="sv-row-name">Settings</span><span class="sv-row-sub">Run Tasks on this computer, Auto-execute</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2.5L5.5 6L2 9.5"/></svg></button>`;
+    if (!aeOn() && !tiOn()) return "";
+    const holds = [aeOn() ? "Run Tasks on this computer" : "", tiOn() ? "Instructions for Tasks" : "", aeOn() ? "Auto-execute" : ""].filter(Boolean).join(", ");
+    return `<button class="sv-row" type="button" data-ae-open-settings="1"><span class="sv-row-copy"><span class="sv-row-name">Settings</span><span class="sv-row-sub">${holds}</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2.5L5.5 6L2 9.5"/></svg></button>`;
   }
   function aeUsualPermission() { return { claude:permMode("claude"), codex:permMode("codex") }; }
+  // Which page is over the You page. Instructions for Tasks is everyone's; the
+  // form and its Accept only where Auto-execute is.
+  function aePageOpen() {
+    if (ae.page === "instructions") return tiOn() && Boolean(ti.edit);
+    if (ae.page === "settings") return aeOn() || tiOn();
+    return Boolean(ae.page) && aeOn();
+  }
   function aePageHtml() {
+    if (ae.page === "instructions") return tiEditHtml();
     if (ae.page === "settings") {
       const on = agentAppsSwitchedOn();
       const permissions = PERM_VENDORS.filter((vendor) => on.includes(vendor.key)).map((vendor) => ({
         key:vendor.key, label:vendor.label, value:permMode(vendor.key), options:vendor.modes.map((mode) => [mode.id, mode.name]),
       }));
-      return AEView.settingsPageHtml({ permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError, overview:ae.overview, overviewError:ae.error });
+      return AEView.settingsPageHtml({ executes:aeOn(), instructionsHtml:tiListHtml(), permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError, overview:ae.overview, overviewError:ae.error });
     }
     if (!ae.form || !ae.draft) {
       return `<div class="ae-page" data-stop="1"><div class="ae-head"><button type="button" class="ae-back" aria-label="Back" data-ae-form-cancel="1"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button><span class="ae-head-copy"><span class="ae-head-title">New Auto-execute permission</span></span></div><p class="ae-quiet">${esc(ae.formError || "Loading…")}</p></div>`;
     }
-    const ctx = { thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission(), editing:Boolean(ae.editing), adding:ae.adding, error:ae.formError, busy:ae.accepting, selfUserId:payload.account?.userId || "", host:aeHostName() };
+    const ctx = { thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission(), editing:Boolean(ae.editing), adding:ae.adding, error:ae.formError, busy:ae.accepting, selfUserId:payload.account?.userId || "", host:aeHostName(), savedInstructionsHtml:tiOn() ? TIView.formSavedHtml(ti.list, ae.draft.principals) : "" };
     return ae.page === "allow" ? AEView.formStepTwoHtml(ae.form, ae.draft, ctx) : AEView.formStepOneHtml(ae.form, ae.draft, ctx);
   }
   function aePaintPage(host) {
@@ -13491,6 +13758,7 @@
     const returnTo = ae.page === "settings" ? { page:"settings", view:ae.returnTo?.view || "settings" } : { view:activeView };
     ae.form = null; ae.draft = null; ae.formError = ""; ae.adding = false; ae.editing = permission ? permission.id : "";
     aeOpenPage("form", returnTo);
+    void tiLoadList();
     const args = relayId ? { relayId } : (boardId || permission?.boardId) ? { boardId:boardId || permission.boardId } : {};
     const result = await aeCall("autoExecuteForm", args);
     if (ae.page !== "form") return;
@@ -14617,6 +14885,7 @@
         autoExecute: outbound ? null : item.autoExecute || null,
         taskUpdates: sentTwin?.taskUpdates || item.taskUpdates || null,
         taskWaiting: (sentTwin ? sentTwin.taskWaiting : item.taskWaiting) === true,
+        taskTimeLeft: (sentTwin ? sentTwin.taskTimeLeft : item.taskTimeLeft) || null,
         autoExecuteNotice: item.autoExecuteNotice || null,
         taskRosterCounts: sentTwin?.taskRosterCounts || item.taskRosterCounts || null,
         type: item.type || sentTwin?.type || null,
@@ -14685,6 +14954,7 @@
       taskRoster: sent.taskRoster || null,
       taskUpdates: Array.isArray(sent.taskUpdates) ? sent.taskUpdates : null,
       taskWaiting: sent.taskWaiting === true,
+      taskTimeLeft: sent.taskTimeLeft || null,
       taskRosterCounts: sent.taskRosterCounts || null,
       type: sent.type || null,
       inReplyToRelayId: sent.inReplyToRelayId || null,
@@ -19532,6 +19802,7 @@
         taskAssignment: s.taskAssignment || null,
         taskRoster: Array.isArray(s.taskRoster) ? s.taskRoster : null,
         taskUpdates: Array.isArray(s.taskUpdates) ? s.taskUpdates : null,
+        taskTimeLeft: s.taskTimeLeft || null,
         taskWaiting: s.taskWaiting === true,
         taskRosterCounts: s.taskRosterCounts || null,
         type: s.type || null,
@@ -19611,6 +19882,7 @@
           taskAssignment: item.taskAssignment || null,
           taskRoster: Array.isArray(item.taskRoster) ? item.taskRoster : null,
           taskUpdates: Array.isArray(item.taskUpdates) ? item.taskUpdates : null,
+          taskTimeLeft: item.taskTimeLeft || null,
           taskWaiting: item.taskWaiting === true,
           taskRosterCounts: item.taskRosterCounts || null,
           type: item.type || null,
@@ -23569,11 +23841,11 @@
     if (wide && paired && !setupPageOpen) { setupPageOpen = true; setupPaneAuto = true; setupFocus = ""; setupArmed = ""; }
     const setupHost = wide ? setupPaneEl : settingsViewEl;
     // Auto-execute’s Settings page and form (1e, 2c, 2d, 3b) open over the You page.
-    if (aeOn() && ae.page && paired) {
+    if (aePageOpen() && paired) {
       aePaintPage(wide ? setupPaneEl : settingsViewEl);
       if (!wide) return;
     } else if (settingsViewEl.dataset.aeHtml) delete settingsViewEl.dataset.aeHtml;
-    if (setupPageOpen && paired && !(aeOn() && ae.page)) {
+    if (setupPageOpen && paired && !aePageOpen()) {
       // The page looks again every few seconds; repaint only what changed,
       // so a hover, a focus or a half-made click is never thrown away.
       const html = setupPageHtml();
@@ -23627,7 +23899,8 @@
       const connections = window.relay.setupSnapshot ? setupEntryHtml() : "";
       if (connections) html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${connections}</div></div>`;
       html += yourLinkHtml();
-      // Auto-execute’s Settings page (1e): developer accounts only.
+      // The Settings page (1e): Instructions for Tasks for everyone, the rest
+      // for developer accounts.
       const aeRow = aeSettingsRowHtml();
       if (aeRow) html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${aeRow}</div></div>`;
       html += `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">${quietPrefsHtml(info)}${milestoneRelaysHtml(info)}${diagnosticsHtml(info)}</div></div>`;
@@ -26279,10 +26552,49 @@
   // Steps arrive without waking the pill, so an open chat asks while the agent works.
   setInterval(() => { if (aeOn() && rendererSurfaceActive()) acTick(); }, 3000);
 
+  // Instructions for Tasks: the tick and the saved ones on a Task card, the list and its page.
+  document.addEventListener("click", (event) => {
+    const target = event.target?.closest?.("[data-ti-tick],[data-ti-who],[data-ti-choose],[data-ti-edit],[data-ti-leave-out],[data-ti-put-back],[data-ti-new],[data-ti-turn-on],[data-ti-delete],[data-ti-cancel],[data-ti-save],[data-ti-choosing],[data-ti-subject]");
+    if (!target || !tiOn()) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (target.disabled) return;
+    const attr = (name) => target.getAttribute(name);
+    const taskId = String(attr("data-ti-tick") ?? attr("data-ti-who") ?? attr("data-ti-task") ?? "");
+    const keep = { on:false, key:"", open:false, ...ti.keep.get(taskId) };
+    if (attr("data-ti-tick") !== null) { ti.keep.set(taskId, { ...keep, on:!keep.on, open:false }); aeRepaint(); return; }
+    if (attr("data-ti-who") !== null) { ti.keep.set(taskId, { ...keep, open:!keep.open }); aeRepaint(); return; }
+    // Naming someone is choosing to keep it.
+    if (attr("data-ti-choose") !== null) { ti.keep.set(taskId, { on:true, key:String(attr("data-ti-choose")), open:false }); aeRepaint(); return; }
+    if (attr("data-ti-leave-out") !== null) { void tiLeaveOut(taskId, String(attr("data-ti-leave-out")), true); return; }
+    if (attr("data-ti-put-back") !== null) { void tiLeaveOut(taskId, String(attr("data-ti-put-back")), false); return; }
+    if (attr("data-ti-edit") !== null) { void tiOpenEdit(String(attr("data-ti-edit"))); return; }
+    if (attr("data-ti-new") !== null) { void tiOpenEdit(""); return; }
+    if (attr("data-ti-turn-on") !== null) { void tiTurnOn(String(attr("data-ti-turn-on"))); return; }
+    if (attr("data-ti-delete") !== null) { void tiDelete(String(attr("data-ti-delete"))); return; }
+    if (attr("data-ti-cancel") !== null) { tiLeave(); return; }
+    if (attr("data-ti-save") !== null) { void tiSave(); return; }
+    if (attr("data-ti-choosing") !== null) { ti.choosing = !ti.choosing; renderSettings(); return; }
+    if (attr("data-ti-subject") !== null && ti.edit) {
+      const [kind, id] = String(attr("data-ti-subject")).split(/:(.*)/s);
+      const from = kind === "board" ? ti.boards.find((board) => board.boardId === id) : ti.people.find((person) => person.userId === id);
+      if (from) ti.edit.subject = kind === "board" ? { kind, boardId:id, name:from.name } : { kind, userId:id, name:from.name };
+      ti.choosing = false; ti.editError = ""; renderSettings();
+    }
+  }, true);
+  document.addEventListener("input", (event) => {
+    const field = event.target;
+    if (!field?.hasAttribute?.("data-ti-text") || !ti.edit) return;
+    ti.edit.text = field.value;
+    ae.focus = { attr:"data-ti-text", key:"1", start:field.selectionStart, end:field.selectionEnd };
+    const count = document.querySelector("[data-ti-count]");
+    if (count) count.textContent = TIView.countWords(field.value);
+  }, true);
+
   // Auto-execute’s buttons and fields (its state and helpers sit with the Task card).
   document.addEventListener("click", async (event) => {
     const target = event.target?.closest?.("[data-ae-always],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-runs],[data-ae-edit],[data-ae-pause],[data-ae-resume],[data-ae-pause-all],[data-ae-new],[data-ae-open-task],[data-ae-open-agents],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-form-cancel],[data-ae-form-next],[data-ae-form-edit],[data-ae-form-accept],[data-ae-principal-adding],[data-ae-principal-add],[data-ae-principal-remove],[data-ae-folder],[data-ae-folder-browse],[data-ae-provider],[data-ae-mode],[data-ae-hold],[data-ae-chat],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
-    if (!target || !aeOn()) return;
+    if (!target || !(aeOn() || (tiOn() && target.matches("[data-ae-open-settings],[data-ae-back]")))) return;
     event.stopPropagation();
     event.preventDefault();
     if (target.disabled) return;

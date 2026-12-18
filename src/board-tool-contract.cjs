@@ -142,6 +142,10 @@ module.exports = {
               }
             }
           },
+          "minutesLeft": {
+            "type": "number",
+            "description": "Optional: your honest estimate of how many minutes this piece of work still needs, as a whole number. It shows beside your session, counted down from now, to the person and to the other sessions on the board, who plan around it. Give it with started and correct it at milestones; a post that is blocked, a question, done, abandoned or impossible clears it."
+          },
           "proof": {
             "type": "object",
             "description": "Required for nature event: a pointer the person can check.",

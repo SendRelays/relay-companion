@@ -480,6 +480,18 @@
   }
 
   /** "2m", "6m", "1h", "1d", "now". */
+  /** A session's own estimate of the time left: the words of packages/shared/src/time-left.ts. */
+  function timeLeftWords(timeLeft, now = Date.now()) {
+    const expected = timeLeft ? Date.parse(timeLeft.expectedAt) : NaN;
+    if (!Number.isFinite(expected)) return "";
+    const minutes = Math.ceil((expected - now) / 60000);
+    if (minutes <= 0) return "taking longer than expected";
+    if (minutes < 60) return `about ${minutes} min left`;
+    const hours = Math.floor(minutes / 60);
+    const rest = Math.round((minutes % 60) / 5) * 5;
+    if (rest === 60) return `about ${hours + 1} h left`;
+    return rest ? `about ${hours} h ${rest} min left` : `about ${hours} h left`;
+  }
   function shortAgo(value, now = Date.now()) {
     return relativeTime(value, now).replace(/ ago$/, "")
       .replace(/^(\d+) min$/, "$1m")
@@ -774,7 +786,9 @@
   function railItemHtml(session, now, on, { board = "", provider = false, finished = false } = {}) {
     const title = session.overviewLine || session.label;
     const age = shortAgo(finished ? (session.endedAt || session.lastActivityAt) : session.lastActivityAt, now);
-    const meta = [board ? esc(board) : "", `<span class="${session.person ? "ag-rail-person" : ""}">${esc(firstName(session.person))}</span>`, esc(age), provider && session.provider ? esc(providerLabel(session.provider)) : ""].filter(Boolean).join(" · ");
+    // Its own estimate, while it works: "about 12 min left", then "taking longer than expected".
+    const left = finished ? "" : timeLeftWords(session.timeLeft, now);
+    const meta = [board ? esc(board) : "", `<span class="${session.person ? "ag-rail-person" : ""}">${esc(firstName(session.person))}</span>`, esc(age), provider && session.provider ? esc(providerLabel(session.provider)) : "", esc(left)].filter(Boolean).join(" · ");
     return `<button type="button" class="ag-rail-item${on ? " on" : ""}" data-sx-open-session="${esc(session.memberId)}" data-sx-session-board="${esc(session.boardId || "")}" title="${esc(title)}">
       <span class="ag-rail-dot${finished ? " done" : ""}" aria-hidden="true"></span><span class="ag-rail-body"><span class="ag-rail-text">${esc(title)}</span><span class="ag-rail-meta">${meta}</span></span></button>`;
   }
@@ -1380,7 +1394,7 @@
     return `<div class="ag-session" data-sx-session-view="${esc(session.memberId)}">
       <p class="ag-small">${textLink(esc(`‹ ${board.name}`), { "data-sx-open": board.boardId }, "soft")}</p>
       <div class="ag-stack6">
-        <p class="ag-status ${status.tone}">${esc(`● ${status.text} · ${whereLine(session)} · ${postAge(session.lastActivityAt, now)}`)}</p>
+        <p class="ag-status ${status.tone}">${esc(`● ${status.text} · ${whereLine(session)} · ${postAge(session.lastActivityAt, now)}${session.state === "working" && timeLeftWords(session.timeLeft, now) ? ` · ${timeLeftWords(session.timeLeft, now)}` : ""}`)}</p>
         <h1 class="ag-h1 s28">${esc(session.overviewLine || session.label)}</h1>
         <p class="ag-mono-meta">${esc(meta)}</p>
         ${followLine ? `<p class="ag-small ag-muted">${esc(`Follows ${followLine} · `)}${textLink("See them", { "data-sx-open": board.boardId })}</p>` : ""}

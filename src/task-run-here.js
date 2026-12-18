@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { configDir } from "./config.js";
 import atomicJson from "./atomic-json.cjs";
+import { savedInstructionsBlock, savedTaskInstructions } from "./task-instructions.js";
 
 const { atomicWriteJsonSync } = atomicJson;
 
@@ -139,9 +140,11 @@ async function startOnce({ client, config, taskId, log, deps, onRun }) {
         note({ phase: "background", session: { ...record.session, ...execute.nativeSessionOf(prior) } });
         return;
       }
+      // They may have changed since it last ran, so it is told again.
+      const saved = await savedTaskInstructions(client, taskId);
       onRun(background.continueBackgroundRun({
         client, config, run: { ...prior, origin: "here" }, start, log,
-        prompt: background.CONTINUE_FROM_HERE_PROMPT + execute.ownerInstructionsBlock(record.instructions),
+        prompt: background.CONTINUE_FROM_HERE_PROMPT + savedInstructionsBlock(saved) + execute.ownerInstructionsBlock(record.instructions),
       }).catch((error) => {
         background.writeBackgroundRun({ ...(background.readBackgroundRun(taskId) || prior), state: "failed" });
         note({ phase: "background_failed", note: String(error?.message || error) });
@@ -150,10 +153,11 @@ async function startOnce({ client, config, taskId, log, deps, onRun }) {
     }
     const fetched = await client.fetchRelay(taskId);
     const packet = fetched?.packet || fetched?.relay || fetched || {};
+    const saved = await savedTaskInstructions(client, taskId);
     const operationId = `here:${record.messageId}`;
     const started = await deps.startHeadlessTaskRun({
       client, taskId, operationId, provider, cwd, packet,
-      prompt: execute.backgroundExecutionPrompt(packet, taskId, { cwd }, record.instructions), allowed, log, reserve: !restart,
+      prompt: execute.backgroundExecutionPrompt(packet, taskId, { cwd }, record.instructions, { saved }), allowed, log, reserve: !restart,
     });
     const run = background.writeBackgroundRun({
       taskId, provider, cwd, title: String(packet?.title || record.title || "Relay Task").slice(0, 200), nativeId: started.nativeId,

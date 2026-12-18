@@ -10,7 +10,8 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { normalizeOriginKey } from "./repo-identity.js";
+import { fileURLToPath } from "node:url";
+import { isLocalOrigin, normalizeOriginKey } from "./repo-identity.js";
 
 // The checkout of a folder rarely changes; its dirty files change constantly.
 // A board tool call reads them at most 20 seconds old; the session-directory
@@ -88,6 +89,25 @@ function cached(map, key, ttlMs, load, now) {
 }
 
 /**
+ * The git directory of the checkout whose top folder this is, and the one
+ * holding its config (a linked worktree keeps that in the main repository's).
+ * Null when the folder holds no `.git`, or one that points nowhere.
+ */
+async function gitDirectories(dir) {
+  const dotGit = path.join(dir, ".git");
+  const stat = await fs.stat(dotGit).catch(() => null);
+  if (!stat) return null;
+  let gitDir = dotGit;
+  if (stat.isFile()) {
+    const pointer = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(dotGit, "utf8").catch(() => ""));
+    if (!pointer) return null;
+    gitDir = path.resolve(dir, pointer[1].trim());
+  }
+  const common = (await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(() => "")).trim();
+  return { gitDir, configDir: common ? path.resolve(gitDir, common) : gitDir };
+}
+
+/**
  * The checkout a folder is in, read from the files of its git directory: the
  * folder or the nearest one above it holding `.git` (a directory, or a file
  * pointing at one, as a linked worktree or submodule has). Used when the git
@@ -100,23 +120,15 @@ function cached(map, key, ttlMs, load, now) {
 export async function readCheckoutFiles(cwd) {
   let dir = path.resolve(String(cwd));
   for (let depth = 0; depth < 40; depth += 1) {
-    const dotGit = path.join(dir, ".git");
-    const stat = await fs.stat(dotGit).catch(() => null);
-    if (stat) {
-      let gitDir = dotGit;
-      if (stat.isFile()) {
-        const pointer = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(dotGit, "utf8").catch(() => ""));
-        if (!pointer) return null;
-        gitDir = path.resolve(dir, pointer[1].trim());
-      }
-      // A linked worktree keeps its config in the main repository's git directory.
-      const common = (await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(() => "")).trim();
-      const configDir = common ? path.resolve(gitDir, common) : gitDir;
+    if (await fs.stat(path.join(dir, ".git")).catch(() => null)) {
+      const dirs = await gitDirectories(dir);
+      if (!dirs) return null;
+      const { gitDir, configDir } = dirs;
       const [config, head] = await Promise.all([
         fs.readFile(path.join(configDir, "config"), "utf8").catch(() => ""),
         fs.readFile(path.join(gitDir, "HEAD"), "utf8").catch(() => ""),
       ]);
-      const repo = normalizeOriginKey(originFromConfig(config));
+      const repo = await originRepoKey(originFromConfig(config), dir);
       const branch = /^ref:\s*refs\/heads\/(.+)$/m.exec(head)?.[1]?.trim() || "";
       return { ...(repo ? { repo } : {}), folder: path.basename(dir), ...(branch ? { branch } : {}), worktree: dir };
     }
@@ -138,7 +150,34 @@ export function originFromConfig(text) {
     }
     if (!inOrigin) continue;
     const url = /^url\s*=\s*(.+)$/i.exec(line);
-    if (url) return url[1].trim().replace(/^"(.*)"$/, "$1");
+    // Git writes a Windows path's backslashes escaped.
+    if (url) return url[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\(["\\])/g, "$1");
+  }
+  return "";
+}
+
+const LOCAL_ORIGIN_HOPS = 4;
+
+/**
+ * The repository an origin names. A checkout cloned from a folder on this
+ * computer has that folder as its origin, so it belongs to the repository that
+ * folder came from, through as many as four such clones. "" when the trail
+ * ends in a folder with no remote, or one that is gone.
+ */
+export async function originRepoKey(origin, from) {
+  let url = String(origin || "").trim();
+  let dir = path.resolve(String(from));
+  for (let hop = 0; hop <= LOCAL_ORIGIN_HOPS; hop += 1) {
+    if (!isLocalOrigin(url)) return normalizeOriginKey(url);
+    try {
+      dir = /^file:/i.test(url) ? fileURLToPath(url) : path.resolve(dir, url);
+    } catch {
+      return "";
+    }
+    // A checkout keeps its config under .git; a bare repository in the folder itself.
+    const configDir = (await gitDirectories(dir))?.configDir || dir;
+    const config = await fs.readFile(path.join(configDir, "config"), "utf8").catch(() => "");
+    url = originFromConfig(config);
   }
   return "";
 }
@@ -185,7 +224,7 @@ export async function sessionCheckout(cwd, { now = Date.now(), ttlMs = CHECKOUT_
       git(["remote", "get-url", "origin"], top),
       git(["rev-parse", "--abbrev-ref", "HEAD"], top),
     ]);
-    const repo = normalizeOriginKey(origin.trim()) || (await readCheckoutFiles(top))?.repo || "";
+    const repo = (await originRepoKey(origin, top)) || (await readCheckoutFiles(top))?.repo || "";
     return {
       ...(repo ? { repo } : {}),
       folder: path.basename(top),

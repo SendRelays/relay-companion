@@ -1099,8 +1099,47 @@ export class RelayClient {
   // The risk check this computer made of a Task it received, for the
   // recipient alone (task-risk-review.js).
   /** The agent's one-line progress for the Task's sender (relay_task_progress). */
-  taskProgress(id, payload) {
-    return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/progress`, payload);
+  async taskProgress(id, payload) {
+    const path = `/v1/relays/${encodeURIComponent(id)}/task/progress`;
+    try {
+      return await this.#req("POST", path, payload);
+    } catch (error) {
+      // An API from before minutesLeft refuses the unknown field: the words still go.
+      if (Number(error?.status) !== 400 || payload?.minutesLeft === undefined) throw error;
+      const { minutesLeft: _minutesLeft, ...words } = payload;
+      return this.#req("POST", path, words);
+    }
+  }
+
+  // --- Instructions for Tasks (docs/TASK_INSTRUCTIONS.md): the person's own, in their app ---
+  /** The ones that apply to one Task, and who a new one can be saved for. */
+  taskInstructions(relayId) {
+    return this.#req("GET", `/v1/relays/${encodeURIComponent(relayId)}/task/instructions`);
+  }
+
+  /** "Not this time" and "Put back", for this Task only. */
+  leaveOutTaskInstructions(relayId, payload) {
+    return this.#req("PUT", `/v1/relays/${encodeURIComponent(relayId)}/task/instructions`, payload, { clientName: "relay-app" });
+  }
+
+  allTaskInstructions() {
+    return this.#req("GET", "/v1/task-instructions");
+  }
+
+  taskInstructionSubjects() {
+    return this.#req("GET", "/v1/task-instructions/form");
+  }
+
+  saveTaskInstructions(payload) {
+    return this.#req("POST", "/v1/task-instructions", payload, { clientName: "relay-app" });
+  }
+
+  updateTaskInstructions(id, payload) {
+    return this.#req("PATCH", `/v1/task-instructions/${encodeURIComponent(id)}`, payload, { clientName: "relay-app" });
+  }
+
+  deleteTaskInstructions(id) {
+    return this.#req("DELETE", `/v1/task-instructions/${encodeURIComponent(id)}`, undefined, { clientName: "relay-app" });
   }
 
   /** Auto-execute (docs/AUTO_EXECUTE.md): this computer's permissions, matched Tasks, open runs and any Turn off. */

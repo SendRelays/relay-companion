@@ -10068,6 +10068,8 @@
     const received = requestRoomMessages(room);
     if (received.length > 1) return `Sent you ${received.length.toLocaleString()} relays`;
     const only = received[0];
+    // Adding you by email sends you this notice (API, relay-contact-added).
+    if (only?.source?.host === "relay-contact-added") return "Added you as a contact";
     return only && bannerIsTask(only) ? "Sent you a task" : only?.textLike ? "Sent you a message" : "Sent you a relay";
   }
   const LOCK_ICON = `<svg class="request-lock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;

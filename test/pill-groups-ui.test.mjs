@@ -78,7 +78,10 @@ test("foreign channels expose a self-only leave action without roster administra
   assert.match(rows, /class="cvg-sub">\$\{esc\(archived \? `Archived · \$\{sub\}` : sub\)\}/);
   // A foreign group's row is a row like any other: no "Added you" badge.
   // What separates it is in its details, where only Leave is offered.
-  assert.doesNotMatch(html, /Added you/);
+  // (A person's Request row may say "Added you as a contact": that is the
+  // contact-added notice, not a group badge, so the check is on group UI.)
+  assert.doesNotMatch(rows, /Added you/);
+  assert.doesNotMatch(details, /Added you/);
   assert.match(html, /editable && member\.role !== "owner" && id/);
   assert.match(html, /else if \(!mine\)/,
     "a group someone else owns offers Leave");

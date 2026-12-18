@@ -29,7 +29,7 @@ test("the Claude Code rules file carries the milestone and board doctrine and is
   assert.ok(text.includes(content.milestoneGuide), "the milestone doctrine is in the file");
   assert.ok(text.endsWith(content.boardGuide), "the board doctrine closes it");
   assert.match(text, /## Keeping Relay's session board in step/);
-  assert.match(text, /make "post what I finished to the board" the last step of your task\n\s*list/);
+  assert.match(text, /make "post what I finished to Relay's session board" the last step of\n\s*your task list/);
   assert.match(text, /## Creating a Relay at milestones/);
   assert.match(text, /A milestone Relay is always a link from relay_share_link, even when the\n\s*person it is for is a saved contact/);
   assert.match(text, /When nothing qualifies, do not mention Relay at all/);

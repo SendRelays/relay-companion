@@ -19,7 +19,8 @@ function waitForAnotherProgram(ms) {
   execFileSync(process.execPath, ["-e", `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})`]);
 }
 function readTheSameFileForever(ms) {
-  for (const start = Date.now(); Date.now() - start < ms;) fs.readFileSync(import.meta.filename);
+  // Not Date.now(): the build machine's clock is set forward by seconds at a time.
+  for (const start = performance.now(); performance.now() - start < ms;) fs.readFileSync(import.meta.filename);
 }
 
 test("a frozen loop is named by the thread watching it, whether it works or waits", async (t) => {

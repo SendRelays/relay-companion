@@ -48,6 +48,8 @@ test("the locked row shows who and what kind, never the words", () => {
   assert.match(sent, /Sent you a task/);
   assert.match(sent, /Sent you a message/);
   assert.match(sent, /Sent you a relay/);
+  // Someone who added you by email: the API's notice says so on the row.
+  assert.match(sent, /only\?\.source\?\.host === "relay-contact-added"\) return "Added you as a contact"/);
 });
 
 test("nothing else opens a locked sender's words", () => {

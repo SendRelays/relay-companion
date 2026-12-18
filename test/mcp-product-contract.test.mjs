@@ -170,7 +170,7 @@ test("startup guidance and owner schemas preserve the complete product ontology"
   // The board rule is for accounts with session boards; without Tasks the
   // opening names Relays alone.
   const boards = startupInstructionsFor({ requests: true, sessionBoards: true });
-  assert.match(boards, /make "post what I finished to the board" your task list's last step/);
+  assert.match(boards, /make "post what I finished to Relay's session board" your task list's last step/);
   assert.doesNotMatch(RELAY_MCP_INSTRUCTIONS, /relay_board/);
   assert.doesNotMatch(REQUESTS_DISABLED_INSTRUCTIONS, /\bTasks\b/);
   assert.doesNotMatch(boards, /Topic|auto-post/);

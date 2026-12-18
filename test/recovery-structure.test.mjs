@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { recover, write, read, STALE_CONFIRM_MS } = require("../bootstrap/recovery-runner.cjs");
-const { exactRuntimeHealth, restoreMissingPill } = require("../bootstrap/runtime-health.cjs");
+const { exactRuntimeHealth, restoreMissingPill, restartUnresponsivePill } = require("../bootstrap/runtime-health.cjs");
 const { repairProgress } = require("../bootstrap/recovery-progress.cjs");
 const { setStopped } = require("../bootstrap/recovery-intent.cjs");
 const { beginCall } = require("../bootstrap/update-activity.cjs");
@@ -189,4 +189,65 @@ test("process death after remote acceptance preserves the same send identity on 
   await resumed.flush();
   assert.equal(sends, 1); assert.equal(resumed.list()[0].relayId, "accepted-once");
   await createOutbox({ file, now: () => 1000, scheduleTimer: () => null, send: () => assert.fail("accepted receipt must suppress another send") }).flush();
+});
+
+// Dino's PC, 2026-12-18: the service was fine, the window answered late, and
+// the 77 s the check itself took counted as the minute of evidence.
+const slowWindow = { ok: false, windowOnly: true, detail: "probe:pill-probe-timeout" };
+const bothRunning = { ok: true, known: true, daemonCount: 1, pillCount: 1 };
+
+test("one slow check of the window restarts nothing; a second restarts only the window", async t => {
+  const f = fixture(t); let windows = 0;
+  const options = { ...f.options, health: () => ({ ...bothRunning }),
+    verifyReady: async () => { f.tick(77_000); return windows ? { ok: true, current: f.target, identity: "a", heartbeatAt: f.now() } : slowWindow; },
+    restartPill: async () => { windows++; return { ok: true, terminated: [7] }; } };
+  const first = await recover(options);
+  assert.equal(first.status, "stale-observed"); assert.equal(windows, 0);
+  f.tick(30_000); f.beat();
+  const second = await recover(options);
+  assert.equal(windows, 1); assert.equal(second.ok, true); assert.equal(second.repair, "window");
+});
+
+test("a window that answers the second check is left alone", async t => {
+  const f = fixture(t); let checks = 0;
+  const options = { ...f.options, health: () => ({ ...bothRunning }), discoverImpl: async () => f.target.version,
+    verifyReady: async () => { f.tick(77_000); return checks++ ? { ok: true, current: f.target, identity: "a", heartbeatAt: f.now() } : slowWindow; },
+    restartPill: () => assert.fail("a window that recovered must not be restarted") };
+  assert.equal((await recover(options)).status, "stale-observed");
+  f.tick(30_000); f.beat();
+  assert.equal((await recover(options)).ok, true);
+});
+
+test("a window restart that does not help hands over to the full restart", async t => {
+  const f = fixture(t); const did = [];
+  const options = { ...f.options, health: () => ({ ...bothRunning }),
+    verifyReady: async () => { f.tick(50_000); return slowWindow; },
+    restartPill: async () => { did.push("window"); return { ok: false, reason: "service-target-unverified" }; },
+    restart: async () => { did.push("everything"); return { ok: false, reason: "test-stop" }; } };
+  const statuses = [];
+  for (let i = 0; i < 3; i++) { statuses.push((await recover(options)).status); f.tick(20_000); f.beat(); }
+  assert.deepEqual(statuses, ["stale-observed", "pill-repair-failed", "restart-failed"]);
+  assert.deepEqual(did, ["window", "everything"]);
+});
+
+test("restarting a stuck window stops that window alone and starts its own service", async t => {
+  const f = fixture(t); const calls = [];
+  const xml = `${path.join(f.target.packageRoot, "overlay", "main.cjs")}<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`;
+  const options = { homeDir: f.homeDir, platform: "win32", healthCheck: () => ({ ...bothRunning }), pillPid: () => 4242, calls: () => [], sleep: async () => {},
+    run: (command, args) => {
+      calls.push([command, ...args].join(" "));
+      if (args.includes("/Query")) return { status: 0, stdout: xml };
+      return { status: 0, stdout: /Stop-Process/.test(args.at(-1)) ? "4242\n" : "" };
+    } };
+  assert.deepEqual(await restartUnresponsivePill(f.target, options), { ok: true, changed: true, terminated: [4242] });
+  assert.equal(calls.filter(call => /Stop-Process/.test(call)).length, 1);
+  assert.match(calls.find(call => /Stop-Process/.test(call)), /ProcessId = 4242/);
+  assert.match(calls.at(-1), /schtasks\.exe \/Run \/TN .*Pill/i);
+  assert.equal(calls.some(call => /\/Run.*Daemon/i.test(call)), false);
+
+  // The window is doing marked work, Relay was quit, or an update owns it.
+  const refuse = { ...options, run: () => assert.fail("must not touch a process") };
+  assert.equal((await restartUnresponsivePill(f.target, { ...refuse, calls: () => [{ alive: true, pid: 4242 }] })).reason, "deferred-active-work");
+  setStopped(true, f.homeDir);
+  assert.equal((await restartUnresponsivePill(f.target, refuse)).reason, "intentionally-stopped");
 });

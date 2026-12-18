@@ -21,6 +21,7 @@
 
 const { app, dialog, BaseWindow, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, shell, screen, systemPreferences } = require("electron");
 const { createCompanionWindow, createCompanionWindowOwner, setCompanionAppWindow } = require("./companion-window.cjs");
+const { createWindowWatch, claimReopen } = require("./window-watch.cjs");
 const { applyAppBadge } = require("./app-badge.cjs");
 const { createFirstRelayOnboarding, firstMintedLink } = require("./first-relay-onboarding.cjs");
 const { createAgentOnboarding } = require("./agent-onboarding.cjs");
@@ -6911,6 +6912,44 @@ function scheduleNativeGeometryReconcile(delayMs) {
   if (typeof nativeGeometryTimer.unref === "function") nativeGeometryTimer.unref();
 }
 
+// CLOSING THE WINDOW FROM OUTSIDE. Alt+F4, "Close window" on the taskbar button
+// and Cmd+W all ask the window to close. Nothing answered, so it was destroyed
+// while Relay kept running with no window: no pill, no notifications and a tray
+// icon that did nothing until the recovery check noticed, twelve minutes later
+// on Shane's PC (2026-12-18). Closing now means what Relay's own ✕ means.
+let leavingApp = false;
+app.on("before-quit", () => { leavingApp = true; });
+const WINDOW_REOPENS_PATH = path.join(RELAY_HOME, "window-reopens.json");
+const CLOSE_ANSWER_MS = 1500;
+function appIsLeaving() {
+  return leavingApp || quittingRelay;
+}
+function keepWindowOnClose(event) {
+  if (appIsLeaving()) return;
+  event.preventDefault();
+  if (!win || win.isDestroyed()) return;
+  console.error(`[overlay] ${new Date().toISOString()} the window was asked to close; putting it away like the ✕`);
+  const asked = win;
+  // The window plays its own exit and then sends relay:dismiss. One that does
+  // not answer is put away here.
+  if (rendererListening) win.webContents.send("relay:closeRequested");
+  setTimeout(() => {
+    if (win === asked && !asked.isDestroyed() && !dismissed && !appIsLeaving() && trayAvailable) dismissWindow();
+  }, rendererListening ? CLOSE_ANSWER_MS : 0);
+}
+// Destroyed some other way: start Relay's window again. Every way out of this
+// process closes the window too, so only a process still here a moment later
+// has lost it. Starting the pill afresh is the path an account change already
+// takes; building a second window in this process would double its timers.
+function recoverLostWindow() {
+  setTimeout(() => {
+    if (appIsLeaving() || (win && !win.isDestroyed())) return;
+    const allowed = claimReopen(WINDOW_REOPENS_PATH);
+    console.error(`[overlay] ${new Date().toISOString()} the window is gone while Relay is running; ${allowed ? "starting it again" : "it keeps going away, so the recovery check takes over"}`);
+    if (allowed) relaunchPillSoon({ delayMs: 0, reason: "window-lost" });
+  }, 1000);
+}
+
 function createWindow() {
   decideSetupPlacement();
   // Harness overlays share the user's screen with the real pill and are visually
@@ -6922,7 +6961,11 @@ function createWindow() {
   // Keep the ordinary harness translucent so parallel probes remain unmistakable,
   // but let an explicitly requested recording own the foreground for visual QA.
   const isRecordingHarness = isHarness && process.env.RELAY_OVERLAY_TEST_RECORDING === "1";
-  if (!pillOwner || pillOwner.isDestroyed()) pillOwner = createCompanionWindowOwner(BaseWindow);
+  if (!pillOwner || pillOwner.isDestroyed()) {
+    pillOwner = createCompanionWindowOwner(BaseWindow);
+    // Windows destroys an owned window together with its owner.
+    pillOwner?.on("close", (event) => { if (!appIsLeaving()) event.preventDefault(); });
+  }
   appWindow = false;
   win = createCompanionWindow(BrowserWindow, {
     ...overlayHomeBounds(),
@@ -6959,6 +7002,10 @@ function createWindow() {
     },
   }, { owner: pillOwner });
   setPillAppDetails();
+  win.on("close", keepWindowOnClose);
+  win.on("closed", recoverLostWindow);
+  // Windows is shutting down or signing out: let the window go.
+  win.on("session-end", () => { leavingApp = true; });
 
   // Windows strips WS_EX_TOPMOST from a scheduled-task-launched overlay that only asks
   // politely ("floating"); "screen-saver" is the level that survives. The periodic
@@ -9109,6 +9156,7 @@ function installPowerAttentionLifecycle() {
   powerMonitor.on("resume", () => {
     systemSuspended = false;
     restartSentLiveWake();
+    windowWatch.reset();
     scheduleReturnReconciliation();
     syncViewTelemetryAway();
   });
@@ -11440,6 +11488,25 @@ function repairCompanionDaemon(decision) {
     if (daemonWatchEnabled && transport) judgeConnectivity(transport, readJson(DAEMON_HEARTBEAT_PATH), now);
   }, pillLiveness.PILL_HEARTBEAT_MS).unref?.();
 }
+// What the window and this process were spending while the window was late to
+// answer (window-watch.cjs). CPU is the total each process has used, so two
+// readings give what it used in between.
+const windowWatch = createWindowWatch({
+  record: (event) => require("../bootstrap/diagnostics.cjs").record({ ...event, version: pillVersion() }),
+  sample: () => {
+    const usage = process.cpuUsage();
+    const facts = { mainCpuMs: (usage.user + usage.system) / 1000 };
+    const alive = win && !win.isDestroyed() && !win.webContents.isDestroyed();
+    const windowPid = alive ? win.webContents.getOSProcessId() : 0;
+    for (const metric of app.getAppMetrics()) {
+      const cpuMs = Number(metric.cpu?.cumulativeCPUUsage) * 1000;
+      if (metric.pid === windowPid) { facts.windowCpuMs = cpuMs; facts.windowMemoryMB = Math.round((metric.memory?.workingSetSize || 0) / 1024); }
+      else if (metric.type === "GPU") facts.graphicsCpuMs = cpuMs;
+    }
+    return { ...facts, mainStallMs: worstMainStallMs, visible: Boolean(alive && win.isVisible()), fullApp: inFullApp(),
+      pendingAttention: attention.pendingCount(attentionQueue) };
+  },
+});
 // No network is said, never acted on: the pill stays up and calls again until
 // Relay answers (src/pill-liveness.cjs pillConnectivityDecision).
 let lastConnectivityProbeAt = 0;
@@ -11541,7 +11608,8 @@ ipcMain.on("relay:reopenPresented", (event, nonce) => {
   writePillStatus(nonce);
 });
 
-ipcMain.on("relay:dismiss", () => {
+ipcMain.on("relay:dismiss", () => dismissWindow());
+function dismissWindow() {
   // Ignore only a dismiss whose IPC was already in flight when a tray "Show Relay"
   // just landed (narrow window). A genuine ✕ click is always honored.
   if (shouldIgnoreDismiss({ now: Date.now(), lastTrayShowAt })) return;
@@ -11573,7 +11641,7 @@ ipcMain.on("relay:dismiss", () => {
   leaveAppSurfaceForHide();
   if (win && !win.isDestroyed() && win.isVisible()) { win.hide(); applyThrottlingPolicy(); }
   writePillStatus();
-});
+}
 // The renderer finished registering every IPC listener (last line of its
 // script). Only now is it safe to deliver arrivals; the queue held them.
 ipcMain.on("relay:rendererReady", () => {
@@ -11769,7 +11837,7 @@ if (!gotSingleInstanceLock) {
             if (!rendererListening) return { ok: false, reason: "renderer-not-listening" };
             // This traverses Electron IPC and runs on the renderer's event loop;
             // a living main process with a frozen UI cannot answer it.
-            const loaded = await win.webContents.executeJavaScript("document.readyState === 'complete'") === true;
+            const loaded = await windowWatch.ask(() => win.webContents.executeJavaScript("document.readyState === 'complete'")) === true;
             return loaded ? true : { ok: false, reason: "renderer-not-loaded" };
           },
         });

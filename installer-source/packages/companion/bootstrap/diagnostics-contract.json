@@ -5,7 +5,8 @@
     "launcher",
     "collector",
     "unknown",
-    "daemon"
+    "daemon",
+    "pill"
   ],
   "stages": [
     "discovery",

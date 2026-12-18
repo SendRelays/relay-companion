@@ -598,6 +598,59 @@ function windowsPillNeedsRestart(health) {
   return Boolean(health && health.known !== false && health.daemon && health.pillCount === 0 && !health.oldPill);
 }
 
+// The OS service's own command to start the window (the pill), or with `restart`
+// to replace a running one, once its registration is known to point at `target`.
+function pillServiceCommand(target, { homeDir, platform, run, userId, restart = false }) {
+  const refuse = reason => ({ refused: { ok: false, deferred: true, reason } });
+  const normalize = text => String(text).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replaceAll("\\", "/").toLowerCase();
+  const script = normalize(path.join(target.packageRoot, "overlay", "main.cjs"));
+  if (platform === "win32") {
+    const task = run("schtasks.exe", ["/Query", "/TN", WINDOWS_PILL_TASK, "/XML"]);
+    if (!commandOk(task)) return refuse("service-registration-query-failed");
+    const xml = normalize(task.stdout);
+    // Stock Windows tasks normally delegate to a hidden launcher. Follow only
+    // that exact managed file, never an arbitrary path supplied by task text.
+    const launcher = path.join(homeDir, ".relay", "relay-companion-pill.vbs");
+    const launcherTargetsCurrent = () => {
+      const bytes = fs.readFileSync(launcher);
+      // install.js writes the stock WScript launcher as UTF-16LE with a BOM
+      // so non-ASCII account paths survive the Windows ANSI code page.
+      const text = bytes[0] === 0xff && bytes[1] === 0xfe
+        ? bytes.subarray(2).toString("utf16le") : bytes.toString("utf8");
+      return normalize(text).includes(script);
+    };
+    const targetsCurrent = xml.includes(script) || (xml.includes(normalize(launcher))
+      && launcherTargetsCurrent());
+    if (!targetsCurrent || !/<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/i.test(task.stdout)) return refuse("service-target-unverified");
+    return { command: "schtasks.exe", args: ["/Run", "/TN", WINDOWS_PILL_TASK] };
+  } else if (platform === "linux") {
+    const unit = `${PILL_LABEL}.service`;
+    const service = run("systemctl", ["--user", "show", "--property=ExecStart", "--value", unit]);
+    if (!commandOk(service)) return refuse("service-registration-query-failed");
+    if (!normalize(service.stdout).includes(script)) return refuse("service-target-unverified");
+    return { command: "systemctl", args: ["--user", restart ? "restart" : "start", unit] };
+  } else if (platform === "darwin") {
+    const mac = require("./mac-service-recovery.cjs");
+    // An unusable registration is a failure, not a reason to wait: deferring
+    // refunds the runner's budget and it would retry this same step forever
+    // instead of escalating to reactivation or a download (Sven, 2026-10-12).
+    let record;
+    try {
+      record = mac.readRegistration(PILL_LABEL, { homeDir, run });
+      if (record.packageRoot === target.packageRoot) mac.alignPillLink([record], { homeDir });
+    } catch (error) { return { refused: { ok: false, reason: `pill-registration-invalid: ${error.message}` } }; }
+    if (record.packageRoot !== target.packageRoot) return refuse("runtime-changed");
+    const observed = mac.registration(PILL_LABEL, { run, userId });
+    if (!observed.known) return refuse("service-registration-query-failed");
+    // The earlier registration-repair budget may already be spent. Known
+    // absence is actionable here too: this operation owns a separate bounded
+    // attempt and has validated the existing plist against the active root.
+    return { command: "/bin/launchctl", args: observed.present ? ["kickstart", ...(restart ? ["-k"] : []), `gui/${userId}/${PILL_LABEL}`]
+      : ["bootstrap", `gui/${userId}`, record.file] };
+  }
+  return refuse("activation-platform-unsupported");
+}
+
 // Use the existing OS service's idempotent start operation. Never spawn a second
 // pill directly, kill a daemon, rewrite registrations, or drain unrelated work.
 async function restoreMissingPill(target, {
@@ -620,59 +673,74 @@ async function restoreMissingPill(target, {
     if (health.known === false) return defer("service-process-query-failed");
     if (health.ok) return { ok: true, changed: false };
     if (health.daemonCount !== 1 || health.pillCount !== 0 || health.oldDaemon || health.oldPill || health.oldBroker) return defer("runtime-changed");
-    let command, args;
-    const normalize = text => String(text).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replaceAll("\\", "/").toLowerCase();
-    const script = normalize(path.join(target.packageRoot, "overlay", "main.cjs"));
-    if (platform === "win32") {
-      const task = run("schtasks.exe", ["/Query", "/TN", WINDOWS_PILL_TASK, "/XML"]);
-      if (!commandOk(task)) return defer("service-registration-query-failed");
-      const xml = normalize(task.stdout);
-      // Stock Windows tasks normally delegate to a hidden launcher. Follow only
-      // that exact managed file, never an arbitrary path supplied by task text.
-      const launcher = path.join(homeDir, ".relay", "relay-companion-pill.vbs");
-      const launcherTargetsCurrent = () => {
-        const bytes = fs.readFileSync(launcher);
-        // install.js writes the stock WScript launcher as UTF-16LE with a BOM
-        // so non-ASCII account paths survive the Windows ANSI code page.
-        const text = bytes[0] === 0xff && bytes[1] === 0xfe
-          ? bytes.subarray(2).toString("utf16le") : bytes.toString("utf8");
-        return normalize(text).includes(script);
-      };
-      const targetsCurrent = xml.includes(script) || (xml.includes(normalize(launcher))
-        && launcherTargetsCurrent());
-      if (!targetsCurrent || !/<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/i.test(task.stdout)) return defer("service-target-unverified");
-      command = "schtasks.exe"; args = ["/Run", "/TN", WINDOWS_PILL_TASK];
-    } else if (platform === "linux") {
-      const unit = `${PILL_LABEL}.service`;
-      const service = run("systemctl", ["--user", "show", "--property=ExecStart", "--value", unit]);
-      if (!commandOk(service)) return defer("service-registration-query-failed");
-      if (!normalize(service.stdout).includes(script)) return defer("service-target-unverified");
-      command = "systemctl"; args = ["--user", "start", unit];
-    } else if (platform === "darwin") {
-      const mac = require("./mac-service-recovery.cjs");
-      // An unusable registration is a failure, not a reason to wait: deferring
-      // refunds the runner's budget and it would retry this same step forever
-      // instead of escalating to reactivation or a download (Sven, 2026-10-12).
-      let record;
-      try {
-        record = mac.readRegistration(PILL_LABEL, { homeDir, run });
-        if (record.packageRoot === target.packageRoot) mac.alignPillLink([record], { homeDir });
-      } catch (error) { return { ok: false, reason: `pill-registration-invalid: ${error.message}` }; }
-      if (record.packageRoot !== target.packageRoot) return defer("runtime-changed");
-      const observed = mac.registration(PILL_LABEL, { run, userId });
-      if (!observed.known) return defer("service-registration-query-failed");
-      // The earlier registration-repair budget may already be spent. Known
-      // absence is actionable here too: this operation owns a separate bounded
-      // attempt and has validated the existing plist against the active root.
-      command = "/bin/launchctl";
-      args = observed.present ? ["kickstart", `gui/${userId}/${PILL_LABEL}`]
-        : ["bootstrap", `gui/${userId}`, record.file];
-    } else return defer("activation-platform-unsupported");
+    const start = pillServiceCommand(target, { homeDir, platform, run, userId });
+    if (start.refused) return start.refused;
     // An updater cannot race this generation. Quit may have arrived while the
     // observer was waiting; check it again at the mutation boundary.
     assertTarget();
-    const started = run(command, args);
+    const started = run(start.command, start.args);
     return commandOk(started) ? { ok: true, changed: true } : { ok: false, reason: "service-start-failed" };
+  } catch (error) { return defer(error.message); }
+  finally { lease?.release(); }
+}
+
+// Stops one window process, and only while that pid still is this release's
+// window: a pid reused by another program is left alone.
+const windowsStopPillScript = (pid) => [
+  `$relayPill = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop`,
+  "if ($relayPill -and $relayPill.CommandLine -match 'node_modules[\\\\/]relay-companion[\\\\/]overlay[\\\\/]main\\.cjs') { Stop-Process -Id $relayPill.ProcessId -Force -ErrorAction Stop; $relayPill.ProcessId }",
+].join("; ");
+
+/**
+ * Replace a window (the pill) that stopped answering, and leave the background
+ * service and the work it is doing alone. The caller has already seen the
+ * window fail two checks in a row while the service answered both.
+ */
+async function restartUnresponsivePill(target, {
+  homeDir = os.homedir(), platform = process.platform, run = defaultRun,
+  own = require("./lifecycle-ownership.cjs").lifecycleOwnership,
+  healthCheck = exactRuntimeHealth, userId = process.getuid?.() ?? 0,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now,
+  pillPid = () => lastReportedPillPid(homeDir),
+  calls = () => require("./update-activity.cjs").describeCalls({ homeDir }),
+  exitWaitMs = WINDOWS_EXIT_WAIT_MS,
+} = {}) {
+  let lease;
+  const defer = reason => ({ ok: false, deferred: true, reason });
+  const assertTarget = () => {
+    lease.assert();
+    if (require("./recovery-intent.cjs").stopped(homeDir)) throw Error("intentionally-stopped");
+    const current = JSON.parse(fs.readFileSync(path.join(homeDir, ".relay", "runtime", "current.json"), "utf8"));
+    if (!current.active || current.packageRoot !== target.packageRoot || current.committedAt !== target.committedAt) throw Error("runtime-changed");
+  };
+  try {
+    try { lease = own({ homeDir }); } catch { return defer("deferred-update-owner"); }
+    assertTarget();
+    const health = await healthCheck(target, { platform, run });
+    if (health.known === false) return defer("service-process-query-failed");
+    if (health.daemonCount !== 1 || health.pillCount !== 1 || health.oldDaemon || health.oldPill || health.oldBroker) return defer("runtime-changed");
+    const pid = pillPid();
+    // Work the window itself has marked as in progress is not interrupted.
+    if (pid && calls().some(call => call.alive && call.pid === pid)) return defer("deferred-active-work");
+    // A registration that cannot be used is a failure here, never a reason to
+    // wait: the caller then falls back to restarting everything.
+    const start = pillServiceCommand(target, { homeDir, platform, run, userId, restart: true });
+    if (start.refused) return { ok: false, reason: start.refused.reason };
+    const terminated = [];
+    if (platform === "win32") {
+      // Task Scheduler cannot restart a task, so the window is stopped first.
+      if (!pid) return { ok: false, reason: "pill-process-unknown" };
+      assertTarget();
+      const stopped = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsStopPillScript(pid)]);
+      if (!commandOk(stopped)) return { ok: false, reason: "service-process-stop-failed" };
+      terminated.push(...printedPids(stopped.stdout));
+      if (!terminated.length) return { ok: false, reason: "pill-process-unknown" };
+      const gone = await waitForWindowsProcessesGone(terminated, { run, sleep, now, timeoutMs: exitWaitMs });
+      if (!gone.ok) return { ok: false, reason: "service-process-stop-failed", terminated };
+    }
+    assertTarget();
+    const started = run(start.command, start.args);
+    return commandOk(started) ? { ok: true, changed: true, terminated } : { ok: false, reason: "service-start-failed", terminated };
   } catch (error) { return defer(error.message); }
   finally { lease?.release(); }
 }
@@ -711,6 +779,7 @@ module.exports = {
   healthFacts,
   healthTally,
   restoreMissingPill,
+  restartUnresponsivePill,
   activateLinuxRuntimeServices,
   activateMacRuntimeServices,
   activateWindowsRuntimeServices,

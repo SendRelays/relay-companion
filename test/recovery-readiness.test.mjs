@@ -208,3 +208,20 @@ test("continuity cannot vouch for loop progress it never recorded", async () => 
   const stalled = await probe(({ now }) => ({ requireProgress: true, continuity: { identity: IDENTITY, heartbeatAt: 95000, progressSequence: 100 }, probe: async () => progressing(now) }));
   assert.notEqual(stalled.continued, true);
 });
+
+// Which side a failed check blames decides what is restarted: the window alone,
+// or the background service with whatever it is doing.
+for (const [name, windowOnly, answer] of [
+  ["a window that never answers", true, () => ({ daemon: { ok: true, pid: 12 }, pill: { ok: false, reason: "pill-probe-timeout" } })],
+  ["a window that only answers at the very end", true, (elapsed) => ({ daemon: { ok: true, pid: 12, progress: { sequence: 5, phase: "running", at: 100000 + elapsed } },
+    pill: elapsed < 44_000 ? { ok: false, reason: "pill-probe-timeout" } : { ok: true, pid: 13 } })],
+  ["a service that never answers", false, () => ({ daemon: { ok: false, reason: "daemon-probe-timeout" }, pill: { ok: true, pid: 13 } })],
+  ["both silent", false, () => ({ daemon: { ok: false, reason: "daemon-probe-timeout" }, pill: { ok: false, reason: "pill-probe-timeout" } })],
+]) test(`a failed check blames ${windowOnly ? "only the window" : "the service"} for ${name}`, async () => {
+  const result = await probe(({ now }) => ({ requireProgress: true, probe: async () => {
+    const value = answer(now() - 100000);
+    return { ok: value.daemon.ok && value.pill.ok, identity: "daemon:renderer", ...value };
+  } }));
+  assert.equal(result.ok, false);
+  assert.equal(result.windowOnly, windowOnly, result.detail);
+});

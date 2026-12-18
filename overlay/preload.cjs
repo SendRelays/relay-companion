@@ -346,6 +346,8 @@ contextBridge.exposeInMainWorld("relay", {
   minimizeApp: () => ipcRenderer.invoke("relay:minimizeApp"),
   // dismissal (the card's ✕ / the status-area mark / ghost notifications)
   dismiss: () => ipcRenderer.send("relay:dismiss"),
+  // Alt+F4, the taskbar's Close window or Cmd+W: main asks for the ✕.
+  onCloseRequested: (cb) => ipcRenderer.on("relay:closeRequested", () => cb()),
   undismiss: () => ipcRenderer.send("relay:undismiss"),
   notifDone: () => ipcRenderer.send("relay:notifDone"),
   // Legacy array form = bare id list; object form carries dwell/interaction

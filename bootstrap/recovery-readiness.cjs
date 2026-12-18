@@ -57,6 +57,13 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
   const probeSummary = (value) => value?.reason || [value?.daemon?.reason, value?.pill?.reason].filter(Boolean).join(",") || "answer-did-not-match-the-live-processes";
   // Each side's reason from the last probe that failed, for the caller's decision.
   let probeFailure = null;
+  // The window (the pill) went unanswered at some point, and the last sample
+  // saw both processes alive and the daemon answering. That is a slow or lost
+  // window, not a runtime that needs its background service restarted. Judged
+  // over the whole check: the daemon's own progress is only read from a probe
+  // both sides answered, so a window that comes back on the last sample leaves
+  // "daemon-loop-not-advancing" behind, and the daemon is not what was slow.
+  let windowSilent = false, windowOnly = false;
   // The attempt bound also terminates a faulty/frozen clock in injected hosts.
   for (let attempt = 0; attempt <= Math.ceil(timeoutMs / 1000); attempt++) {
     const at = now(), current = readCurrent(), beat = readHeartbeat();
@@ -85,6 +92,8 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
     const alive = Boolean(live?.ok) && jobsReady && fresh;
     const probeIdentityNow = probeMatches && !responsive.legacy ? responsive.identity || null : null;
     const suspended = gap < 0 || gap > SAMPLE_GAP_MAX_MS || sampleMs > SAMPLE_MAX_MS;
+    if (alive && responsive.pill && responsive.pill.ok !== true) windowSilent = true;
+    windowOnly = windowSilent && alive && !suspended && responsive.daemon?.ok === true && responsive.daemon.pid === beat?.pid;
     // Incomplete observation is neither proof of a hung application nor a
     // reason to charge its release. A later successful proof may still win.
     if (suspended || live?.known === false || (identity !== null && key !== identity)
@@ -147,7 +156,7 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
     if (at - started >= timeoutMs) break;
     await sleep(1000);
   }
-  return { ok: false, reason: "runtime-did-not-stay-responsive", observationInvalid, probeFailure,
+  return { ok: false, reason: "runtime-did-not-stay-responsive", observationInvalid, probeFailure, windowOnly,
     detail: `${block || "no-sample"}; samples=${samples} slowestSampleMs=${slowestSampleMs} probeSeen=${probeSeen}` };
 }
 module.exports = { waitForRecoveryReady, HEARTBEAT_FRESH_MS, PROBE_TIMEOUT_MS, SAMPLE_GAP_MAX_MS, SAMPLE_MAX_MS };

@@ -214,6 +214,7 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
   health = require("./runtime-health.cjs").exactRuntimeHealth,
   restart = require("./runtime-health.cjs").restartInstalledRuntimeServices,
   restorePill = require("./runtime-health.cjs").restoreMissingPill,
+  restartPill = require("./runtime-health.cjs").restartUnresponsivePill,
   memory = require("./runtime-health.cjs").memoryPressure,
   verifyReady = require("./recovery-readiness.cjs").waitForRecoveryReady,
   policyFactory = require("./recovery-policy.cjs").recoveryPolicy,
@@ -500,6 +501,32 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
         }
         const observed = outcome.ok ? await ready(current, startedAt) : null;
         if (observed?.ok) return proven({ ok: true, status: "current", version, desiredVersion: base.desiredVersion, repair: "pill", lastSuccessAt: now() }, observed);
+        progress.fail(outcome.reason || observed?.reason);
+        return status({ ok: false, status: "pill-repair-failed", ...base, lastError: outcome.reason || observed?.detail || observed?.reason });
+      }
+      // The background service answered and only the window did not. One slow
+      // check used to be enough: its own running time counted towards the
+      // minute of evidence, so a 77 s check restarted everything (Dino's PC,
+      // 2026-12-18). A window now has to fail in a second, separate check, and
+      // then only the window is replaced: the service, and any agent run it is
+      // carrying, keep going. If that does not help, the full restart below
+      // takes over on the next check.
+      const windowOnly = readiness?.windowOnly === true && heartbeatFresh && heartbeat.version === current.version
+        && live?.known === true && live.daemonCount === 1 && live.pillCount === 1 && !live.oldDaemon && !live.oldPill && !live.oldBroker;
+      if (windowOnly && (staleSince >= observationStartedAt || now() - staleSince < STALE_CONFIRM_MS)) {
+        return status({ ok: true, status: "stale-observed", ...base, lastError: readiness.detail });
+      }
+      if (windowOnly && !repeatedCrash && progress.claim(`window:${current.packageRoot || current.version}`, 1)) {
+        status({ ok: true, status: "restarting", ...base });
+        const startedAt = now();
+        const outcome = await restartPill(current, { homeDir, platform });
+        log(`window restart ${outcome.ok ? "ok" : `failed: ${outcome.reason || "unknown"}`} terminated=${JSON.stringify(outcome.terminated || [])}`);
+        if (outcome.deferred) {
+          progress.refund(`window:${current.packageRoot || current.version}`);
+          return status({ ok: true, status: outcome.reason, runtimeHealthy: false, ...base });
+        }
+        const observed = outcome.ok ? await ready(current, startedAt) : null;
+        if (observed?.ok) return proven({ ok: true, status: "current", version, desiredVersion: base.desiredVersion, repair: "window", lastSuccessAt: now() }, observed);
         progress.fail(outcome.reason || observed?.reason);
         return status({ ok: false, status: "pill-repair-failed", ...base, lastError: outcome.reason || observed?.detail || observed?.reason });
       }

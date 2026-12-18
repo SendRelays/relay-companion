@@ -6556,6 +6556,10 @@
     noteViewCause("close");
     dismissOverlay();
   });
+  if (window.relay.onCloseRequested) window.relay.onCloseRequested(() => {
+    noteViewCause("close");
+    dismissOverlay();
+  });
 
   // Theme and minimize — the other two window buttons, same drag-swallowing rule.
   const themeToggleEl = document.getElementById("themeToggle");

@@ -2130,6 +2130,7 @@ function readRelays() {
       taskWaiting: p.taskWaiting === true,
       // The working agent's estimate of the time left, for both sides.
       taskTimeLeft: p.taskTimeLeft || null,
+      taskStoppedAt: p.taskStoppedAt || null,
       autoExecuteNotice: p.autoExecuteNotice || null,
       senderUserId: p.senderUserId || "",
       taskCompletedAt: p.taskCompletedAt || null,
@@ -3588,6 +3589,7 @@ async function pushInboxNow(force) {
       r.taskUpdates ? r.taskUpdates.length : 0,
       r.taskWaiting === true,
       r.taskTimeLeft ? r.taskTimeLeft.expectedAt : "",
+      r.taskStoppedAt,
       r.autoExecuteNotice ? [r.autoExecuteNotice.resolution ? r.autoExecuteNotice.resolution.at : "", r.autoExecuteNotice.heldSince || ""] : "",
       r.taskCompletedAt,
       r.taskRejectedAt,

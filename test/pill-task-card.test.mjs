@@ -74,6 +74,14 @@ const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const inboundTask = (over = {}) => ({ id: "t1", direction: "in", relayNotificationKind: "task", kind: "task", request: true, party: "Sven Wellmann", senderName: "Sven Wellmann", senderEmail: "sven@example.com", title: "Check the patch", createdAt: ago(13 * 60), ...over });
 const sentTask = (over = {}) => ({ id: "s1", relayId: "s1", direction: "out", kind: "task", request: true, recipient: { name: "Shane Acton", email: "shane@example.com" }, recipientName: "Shane Acton", party: "Shane Acton", title: "Check the patch", createdAt: ago(36), state: "read", readAt: ago(31), ...over });
 
+test("a Task is headed by the title its sender gave it, never the start of its body", () => {
+  const source = between(inbox, "  function relaySubject(row) {", "  // Always the real person");
+  const relaySubject = Function("firstLine", "relayKindLabel", `${source}; return relaySubject;`)((body) => String(body).split("\n")[0], () => "Task");
+  const task = inboundTask({ title: "Further improving chess app.", forHuman: "Im going to make changes header by header." });
+  assert.equal(relaySubject(task), "Further improving chess app.");
+  assert.equal(relaySubject({ ...task, title: "" }), "Im going to make changes header by header.", "an untitled Task still shows its first words");
+});
+
 test("the recipient's open Task: Yours to do, Reject and Done, the ring on Seen", () => {
   const t = boot();
   const st = t.taskStateFor(inboundTask());

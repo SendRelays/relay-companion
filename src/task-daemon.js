@@ -109,8 +109,8 @@ export function autoExecuteKeyOf(item) {
     updates.length ? `${updates.length}:${updates[updates.length - 1].at}` : "",
     item.taskWaiting ? "w" : "",
     notice ? `${notice.kind}:${notice.resolution?.at || ""}` : "",
-    // Added only when there is one, so a Task without an estimate keeps the key it had.
-  ].join("|").replace(/^\|+$/, "") + (item.taskTimeLeft ? `|t:${item.taskTimeLeft.expectedAt}` : "");
+    // Added only when there is one, so a Task without an estimate or a stop keeps the key it had.
+  ].join("|").replace(/^\|+$/, "") + (item.taskTimeLeft ? `|t:${item.taskTimeLeft.expectedAt}` : "") + (item.taskStoppedAt ? `|s:${item.taskStoppedAt}` : "");
 }
 
 function markPlainRelaysProcessed(ledger, items) {

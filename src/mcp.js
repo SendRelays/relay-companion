@@ -384,7 +384,7 @@ export const TOOLS = [
   },
   {
     name: "relay_task_progress",
-    description: "Tell the person who sent a Task how the work is going, in one short sentence, while you carry it out: what you just did or found, or what you are about to do. Post one at real steps (a fix found, tests passing, a question for them), not for every command. They see it under the Task as an update from their contact's agent. Only for a Task this person received and started.",
+    description: "Tell the person who sent a Task, and the person you work for, how the work is going, in one short sentence, while you carry it out: what you just did or found, or what you are about to do. Post one at real steps (a fix found, tests passing, a change of plan), not for every command. Both see it under the Task as an update from the agent. Only for a Task this person received and started.",
     inputSchema: {
       type: "object",
       properties: {

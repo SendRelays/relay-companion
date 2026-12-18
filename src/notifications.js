@@ -339,6 +339,8 @@ export function stagePlainRelayItem(
     taskWaiting: item.taskWaiting === true,
     // The working agent's estimate of the time left; gone when the server stops sending it.
     taskTimeLeft: item.taskTimeLeft || null,
+    // Its run stopped before the Task was done; a new start clears it.
+    taskStoppedAt: item.taskStoppedAt || null,
     autoExecuteNotice: item.autoExecuteNotice ?? existing.autoExecuteNotice ?? null,
     // The sender-declared nature (event, decision, plan, finding, opinion,
     // question) travels with the packet so the reader can label the message.

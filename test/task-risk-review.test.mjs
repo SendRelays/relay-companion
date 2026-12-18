@@ -119,6 +119,21 @@ test("the sweep checks each new received Task once, skips your own and started o
   assert.deepEqual(checked, ["rel_1", "rel_1"]);
 });
 
+test("every way Relay runs a Task asks the agent to post updates and a time estimate", () => {
+  const packet = { title: "T", forHuman: "Do X", forAgent: "details" };
+  for (const prompt of [
+    execute.executionPrompt(packet, "rel_1", { cwd: "C:/w" }),
+    execute.backgroundExecutionPrompt(packet, "rel_1", { cwd: "C:/w" }),
+    execute.remoteExecutionPrompt(packet, "rel_1", { cwd: "C:/w" }),
+    execute.autoExecutePrompt(packet, "rel_1", { cwd: "C:/w" }, "", { senderName: "Dana" }),
+  ]) {
+    assert.equal(prompt.split("post updates with relay_task_progress").length, 2, "said once");
+    assert.match(prompt, /minutesLeft/);
+    // Read before "no additional correspondence", which must not forbid them.
+    assert.ok(prompt.indexOf("Updates are part of carrying out the Task") < prompt.indexOf("Do not send additional correspondence"));
+  }
+});
+
 test("the person's instructions go into every Execute prompt, after the Task's rules", () => {
   const packet = { title: "T", forHuman: "Do X", forAgent: "details" };
   const own = "Use the staging branch only.";

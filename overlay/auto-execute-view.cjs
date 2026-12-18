@@ -376,6 +376,20 @@
     return `<div class="ae-sender">${line}<span class="ae-label">${esc(`Updates from ${host}’s agent`)}</span><div class="ae-steps">${rows.join("")}</div></div>`;
   }
 
+  /**
+   * The recipient's own copy of a Task being worked on: the same updates their
+   * agent posts for the sender, so a run they started is never only "In
+   * progress". `ctx`: { timeLeft, stopped, now }.
+   */
+  function ownUpdatesHtml(updates, ctx = {}) {
+    const left = ctx.stopped ? "" : timeLeftWords(ctx.timeLeft, ctx.now);
+    const rows = list(updates).filter((update) => update.kind !== "waiting" && update.text)
+      .map((update) => stepRowHtml(update.text, { at: clock(update.at) }));
+    if (!rows.length && !left) return "";
+    if (!ctx.stopped) rows.push(stepRowHtml(`Working on it${left ? ` · ${left}` : ""}`, { mark: "live", at: "now" }));
+    return `<div class="ae-sender ae-own"><span class="ae-label">Updates from your agent</span><div class="ae-steps">${rows.join("")}</div></div>`;
+  }
+
   // --- 3a, 1d: permissions -----------------------------------------------------------
 
   function countsHtml(permission) {
@@ -781,7 +795,7 @@
   return {
     esc, firstName, displayFolder, ICON, svg, btn, avatarHtml, backHeadHtml, stepRowHtml, dayKey: (value) => { const date = dateOf(value); return date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ""; }, sameDay, dateOf, suggestedAbout, formatTokens, formatUsd, formatDuration, totalTokens, costOf, clock, clockAmPm, dayMonth,
     MODES, modeLabel, modeShort, neverAsks, appLabel, whoWords, principalsWords,
-    alwaysLineHtml, runBlockHtml, senderBlockHtml, timeLeftWords,
+    alwaysLineHtml, runBlockHtml, senderBlockHtml, ownUpdatesHtml, timeLeftWords,
     permissionCardHtml, agentsSectionHtml, boardPanelHtml, agentsAsks, agentsWorking,
     settingsPageHtml, formStepOneHtml, formStepTwoHtml, formInput, formProblem, newDraft, draftFromPermission, formFolders, formBoard,
     noticeHtml, usageHtml,

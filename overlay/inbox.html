@@ -4890,6 +4890,8 @@
   .ae-status.accent { color:var(--ink); } .ae-status.accent .ae-status-dot { background:var(--accent); }
   .ae-status-text { min-width:0; }
   .ae-status .tk-link { margin-left:auto; }
+  .ae-own { margin-bottom:10px; }
+  .tk-status .ae-own { margin:12px 0 0; }
   .ae-steps { display:flex; flex-direction:column; gap:5px; }
   .ae-step { display:flex; align-items:flex-start; gap:7px; font-size:11.5px; line-height:1.4; color:var(--ink); }
   .ae-step-mark { flex:none; margin-top:1px; display:inline-flex; width:12px; justify-content:center; }
@@ -7980,14 +7982,14 @@
   }
 
   // The serif subject line per kind, using REAL fields:
-  //  - result / task_completed: the one kind with a real title -> title is the subject.
+  //  - Relay, Task and Task result: the sender gave it a title -> title is the subject.
   //  - plain message / notice: no real title — derive the subject from the first meaningful
   //    line of forHuman (never promote a fake title and throw the body away).
   function relaySubject(row) {
     const kind = row.relayNotificationKind;
     const body = row.forHuman || row.body || "";
     const title = String(row.title || row.displayTitle || "").trim();
-    if (kind === "plain_relay" || kind === "task_completed" || kind === "result") {
+    if (kind === "plain_relay" || kind === "task" || kind === "task_completed" || kind === "result") {
       return title || firstLine(body, 90) || relayKindLabel(kind);
     }
     // plain message / notice: subject is the first meaningful body line
@@ -13182,7 +13184,7 @@
       const people = Number(claim.memberCount || 0);
       return `${open}${taskStateRowHtml(row, st)}${live && st.claim !== "other" ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${people ? `<div class="tk-tally quiet"><span class="tk-state">${taskMarkHtml("open")}<span class="tk-text">Sent to ${esc(taskRosterPeopleText(people))}</span></span></div>` : ""}${taskNoteHtml(row)}</div>`;
     }
-    return `${open}${mine ? taskLadderRowHtml(row) : ""}${live ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${taskStateRowHtml(row, st)}${taskNoteHtml(row)}${aeAlwaysLineHtml(row, st)}</div>`;
+    return `${open}${mine ? taskLadderRowHtml(row) : ""}${aeOwnUpdatesHtml(row, st)}${live ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${taskStateRowHtml(row, st)}${taskNoteHtml(row)}${aeAlwaysLineHtml(row, st)}</div>`;
   }
   // ---------- AUTO-EXECUTE (docs/AUTO_EXECUTE.md) ----------
   // The approved canvas "Auto-execute: the whole flow" (2026-12-14) is the
@@ -13469,6 +13471,13 @@
       host:taskOtherName(row), done:st.tone === "done", doneAt:st.at || row.taskCompletedAt, resultHtml:taskResultLinkHtml(row, st),
       timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, now:Date.now(),
     })}`;
+  }
+  // The recipient's own direct Task while it is worked on: their agent's
+  // updates and its estimate. An Auto-execute run has its own block, and a
+  // channel Task may be in someone else's hands.
+  function aeOwnUpdatesHtml(row, st) {
+    if (!aeOn() || taskIsMine(row) || st.tone !== "started" || taskIsEveryone(row) || taskChannelClaim(row)) return "";
+    return AEView.ownUpdatesHtml(row.taskUpdates || [], { timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, stopped:Boolean(row.taskStoppedAt), now:Date.now() });
   }
   // 1a: offered on a received Task whose sender no permission covers yet.
   function aeAlwaysLineHtml(row, st) {
@@ -13950,7 +13959,7 @@
       if (!line && !verbs && !note) return "";
       // Nothing to say beside the verbs (a direct Task, not started): the
       // verbs stand on their own under the letter, with no box around them.
-      return `<div class="tk-status lean ${line ? "" : "bare "}${st.tone}" ${card}><div class="tk-row">${line}${verbs}</div>${taskAskRowHtml(row)}${note}</div>`;
+      return `<div class="tk-status lean ${line ? "" : "bare "}${st.tone}" ${card}><div class="tk-row">${line}${verbs}</div>${taskAskRowHtml(row)}${aeOwnUpdatesHtml(row, st)}${note}</div>`;
     }
     // An Everyone Task: the roster grouped by state in place of the ladder,
     // with the viewer's own row as a strip above it.
@@ -14886,6 +14895,7 @@
         taskUpdates: sentTwin?.taskUpdates || item.taskUpdates || null,
         taskWaiting: (sentTwin ? sentTwin.taskWaiting : item.taskWaiting) === true,
         taskTimeLeft: (sentTwin ? sentTwin.taskTimeLeft : item.taskTimeLeft) || null,
+        taskStoppedAt: item.taskStoppedAt || null,
         autoExecuteNotice: item.autoExecuteNotice || null,
         taskRosterCounts: sentTwin?.taskRosterCounts || item.taskRosterCounts || null,
         type: item.type || sentTwin?.type || null,
@@ -19692,6 +19702,9 @@
         taskAssignment: r.taskAssignment || null,
         taskRoster: Array.isArray(r.taskRoster) ? r.taskRoster : null,
         autoExecute: r.autoExecute || null,
+        taskUpdates: Array.isArray(r.taskUpdates) ? r.taskUpdates : null,
+        taskTimeLeft: r.taskTimeLeft || null,
+        taskStoppedAt: r.taskStoppedAt || null,
         autoExecuteNotice: r.autoExecuteNotice || null,
         taskRosterCounts: r.taskRosterCounts || null,
         type: r.type || null,
@@ -19883,6 +19896,7 @@
           taskRoster: Array.isArray(item.taskRoster) ? item.taskRoster : null,
           taskUpdates: Array.isArray(item.taskUpdates) ? item.taskUpdates : null,
           taskTimeLeft: item.taskTimeLeft || null,
+          taskStoppedAt: item.taskStoppedAt || null,
           taskWaiting: item.taskWaiting === true,
           taskRosterCounts: item.taskRosterCounts || null,
           type: item.type || null,

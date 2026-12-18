@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTaskOperation, TASK_RUN_OFF_MESSAGE, QUEUED_TOO_LONG_MESSAGE, workspaceKey, signedOutMessage } from "../src/task-run-remote.js";
+import { runTaskOperation, TASK_RUN_OFF_MESSAGE, QUEUED_TOO_LONG_MESSAGE, workspaceKey, signedOutMessage, signInFailedMessage } from "../src/task-run-remote.js";
 import { runSessionDirectoryOnce } from "../src/session-controller.js";
 
 // A computer with Claude Code and Codex, a background runner that records
@@ -128,6 +128,80 @@ test("a signed-out app is said at once and nothing runs, before any folder quest
   await run(fine, { taskAppChosen: true });
   assert.deepEqual(fine.calls.signInChecks, ["claude"], "asked once per app");
   assert.equal(fine.calls.background.length, 1);
+});
+
+// The app's own login on this computer, waiting for the phone. `finish` is the
+// command exiting; a submitted code finishes it, or fails it when `rejects`.
+function phoneSignIn(h, { provider = "claude", rejects = null, onWait = () => {} } = {}) {
+  const calls = { submitted: [], cancelled: 0, begun: [], leases: 0 };
+  let resolve, reject;
+  const completion = new Promise((yes, no) => { resolve = yes; reject = no; });
+  completion.catch(() => {});
+  const attempt = {
+    id: "pa_1", provider, completion,
+    challenge: Promise.resolve({ kind: "provider_auth", authId: "pa_1", provider }),
+    submit: (envelope) => { calls.submitted.push(envelope); if (rejects) reject(new Error(rejects)); else resolve({ ok: true }); },
+    cancel: () => { calls.cancelled += 1; },
+  };
+  const load = async () => ({ ...(await h.load()), beginSignIn: (id) => { calls.begun.push(id); return attempt; } });
+  let polls = 0;
+  const wait = async () => { polls += 1; await onWait(polls, { resolve, reject }); };
+  h.client.renewSessionOperationLease = async () => {
+    calls.leases += 1;
+    if (calls.leases === 1) throw new Error("network");
+    if (calls.leases === 2) return { leaseExpiresAt: "x", providerAuthSubmission: { authId: "pa_old", envelope: "old" } };
+    return { leaseExpiresAt: "x", providerAuthSubmission: { authId: "pa_1", envelope: "sealed" } };
+  };
+  return { calls, options: { load, wait } };
+}
+
+test("a phone that can sign in finishes a signed-out app's sign-in, and the same run carries on", async () => {
+  const h = harness({ signedOut: ["claude"] });
+  const phone = phoneSignIn(h);
+  await run(h, { taskAppChosen: true, taskPhoneSignIn: true }, phone.options);
+  assert.deepEqual(h.evidence.map((entry) => [entry.state, Object.keys(entry.result.output || {})[0]]),
+    [["handed_off", "providerAuth"], ["handed_off", "signedIn"], ["completed", "message"]]);
+  assert.deepEqual(phone.calls.submitted, ["sealed"], "a dropped poll is retried and an older sign-in's code is ignored");
+  assert.equal(h.calls.background.length, 1);
+  assert.deepEqual([phone.calls.begun, phone.calls.cancelled], [["claude"], 0], "signed in once for the whole run");
+
+  const again = harness({ signedOut: ["claude"], prior: { taskId: "relay_task", provider: "claude", cwd: "C:/work/relay", nativeId: "native_0", attempts: 3, state: "failed" } });
+  await run(again, { taskPhoneSignIn: true }, phoneSignIn(again).options);
+  assert.equal(again.calls.continued.length, 1, "a run the sign-out cut off carries on in its conversation");
+});
+
+test("Codex finishes on its own page, with no code to send back", async () => {
+  const h = harness({ signedOut: ["codex"] });
+  const phone = phoneSignIn(h, { provider: "codex", onWait: (polls, { resolve }) => { if (polls === 2) resolve({ ok: true }); } });
+  await run(h, { provider: "codex", taskAppChosen: true, taskPhoneSignIn: true }, phone.options);
+  assert.equal(phone.calls.leases, 0);
+  assert.equal(h.calls.background[0].provider, "codex");
+});
+
+test("a sign-in that fails, or is no longer wanted, runs nothing and says why", async () => {
+  const wrong = harness({ signedOut: ["claude"] });
+  const refused = phoneSignIn(wrong, { rejects: "Claude Code sign-in was cancelled or did not complete." });
+  await run(wrong, { taskPhoneSignIn: true }, refused.options);
+  assert.deepEqual([wrong.evidence.at(-1).state, wrong.evidence.at(-1).error], ["failed", signInFailedMessage("claude", "")]);
+  assert.equal(wrong.calls.background.length, 0);
+  assert.match(signInFailedMessage("claude", "Claude Code sign-in expired before it completed."), /in time/);
+  assert.match(signInFailedMessage("claude", "sign-in completed without the required subscription."), /no Claude subscription/);
+
+  // Device execution turned off while the phone was signing in.
+  const state = { enabled: true };
+  const off = harness({ signedOut: ["claude"] });
+  const stopped = phoneSignIn(off, { onWait: () => { state.enabled = false; } });
+  const load = async () => { const loaded = await stopped.options.load(); return { ...loaded, launch: { ...loaded.launch, executionEnabled: () => state.enabled } }; };
+  await run(off, { taskPhoneSignIn: true }, { ...stopped.options, load });
+  assert.equal(off.evidence.at(-1).error, TASK_RUN_OFF_MESSAGE);
+  assert.deepEqual([stopped.calls.cancelled, stopped.calls.submitted.length, off.calls.background.length], [1, 0, 0]);
+
+  // The Task was finished somewhere else meanwhile.
+  const taskState = { state: "open" };
+  const finished = harness({ signedOut: ["claude"], taskState });
+  await run(finished, { taskPhoneSignIn: true }, phoneSignIn(finished, { onWait: () => { taskState.state = "done"; } }).options);
+  assert.match(finished.evidence.at(-1).error, /already finished/);
+  assert.equal(finished.calls.background.length, 0);
 });
 
 test("a run asked for while the computer was offline starts when it is back, unless that was over a day ago", async () => {

@@ -24,7 +24,9 @@ function readTheSameFileForever(ms) {
 }
 
 test("a frozen loop is named by the thread watching it, whether it works or waits", async (t) => {
-  const watch = createLoopWatch({ beatMs: 100, lateMs: 400, answerMs: 1200 });
+  // A sample takes a second once the freeze ends, and a busy build machine adds to
+  // that: 1200 here left it 200 ms and failed a release build (2026-12-18).
+  const watch = createLoopWatch({ beatMs: 100, lateMs: 400, answerMs: 4000 });
   const attached = watch.attach();
   const worker = new Worker(watcher, { eval: true, transferList: [attached.port], workerData: { url: new URL("../src/loop-watch-worker.js", import.meta.url).href, watch: attached } });
   t.after(() => { watch.stop(); return worker.terminate(); });

@@ -30,6 +30,11 @@ import { savedInstructionsBlock, savedTaskInstructions } from "./task-instructio
 // which tells this computer's owner (never the Task's sender) how it ended,
 // and picks up a run a restart cut off. Running the Task again from the phone
 // continues that same conversation.
+// A signed-out app does not end the run when the phone can sign in (Shane,
+// 2026-12-18, after Dino's phone said "Claude Code is signed out on this
+// computer" with nothing to press): the app's own sign-in starts here, the
+// phone finishes it, and the run carries on. The login stays on this computer;
+// Claude's one-time code arrives sealed to a key only this process holds.
 // Execute on this computer runs a Claude Task the same way (Shane, 2026-12-18:
 // task-run-here.js); a Codex one still runs in Codex's app.
 
@@ -45,8 +50,66 @@ export const QUEUED_RUN_MAX_AGE_MS = 24 * 60 * 60_000;
 export function signedOutMessage(provider) {
   const app = appLabel(provider);
   const terminal = provider === "codex" ? "run codex login in a terminal" : "run claude in a terminal and type /login";
-  return `${app} is signed out on this computer, so nothing ran. Sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${terminal}), then run the Task again.`;
+  return `${app} is signed out on this computer, so nothing ran. Sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${terminal}), then run the Task again. The desktop app's own sign-in is separate.`;
 }
+// How often a waiting sign-in looks for the phone's code. The lease renewal
+// that carries it also keeps this run claimed here.
+const SIGN_IN_POLL_MS = 2_000;
+
+/** Why a sign-in from the phone did not finish, as the phone shows it. */
+export function signInFailedMessage(provider, error) {
+  const app = appLabel(provider);
+  const said = String(error?.message || error || "");
+  if (/without the required subscription/i.test(said)) return `That account has no ${provider === "codex" ? "ChatGPT" : "Claude"} subscription, which ${app} needs to run Tasks. Nothing ran. Run the Task again and sign in with another account.`;
+  if (/expired/i.test(said)) return `Nobody finished signing in to ${app} in time, so nothing ran. Run the Task again for a new sign-in.`;
+  return `Signing in to ${app} did not work, so nothing ran. ${provider === "codex" ? "" : "The code may have been incomplete or too old. "}Run the Task again for a new sign-in.`;
+}
+
+/**
+ * Sign `provider` in on this computer with the phone's help: publish the
+ * app's own sign-in on the run, hand Claude's returned code to the waiting
+ * command, and return once the app says it is signed in. Throws when it does
+ * not, or when Device execution is turned off meanwhile.
+ */
+async function signInFromPhone({ client, operation, claimToken, provider, recordEvidence, begin, allowed = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  const attempt = begin(provider);
+  const finished = attempt.completion.then(() => ({ done: true }), (error) => ({ done: true, error }));
+  try {
+    const challenge = await attempt.challenge;
+    if (challenge) {
+      await recordEvidence(client, operation.id, claimToken, "handed_off", { output: { providerAuth: challenge } });
+      let submitted = false;
+      while (true) {
+        const next = await Promise.race([finished, wait(SIGN_IN_POLL_MS)]);
+        if (next?.done) break;
+        if (!allowed()) throw new Error(TASK_RUN_OFF_MESSAGE);
+        if (provider !== "claude" || submitted) continue;
+        let lease;
+        try { lease = await client.renewSessionOperationLease(operation.id, claimToken); }
+        catch (error) {
+          // A dropped call is tried again; a refused one means the run is no longer ours.
+          if (error?.status === 404 || error?.status === 409) throw error;
+          continue;
+        }
+        const submission = lease?.providerAuthSubmission;
+        if (submission?.authId !== attempt.id) continue;
+        submitted = true;
+        try { attempt.submit(submission.envelope); }
+        catch (error) {
+          // Another run waiting on this same sign-in already handed its code over.
+          if (!/not waiting/i.test(String(error?.message))) throw error;
+        }
+      }
+    }
+    const result = await finished;
+    if (result.error) throw result.error;
+  } catch (error) {
+    attempt.cancel();
+    throw error;
+  }
+  await recordEvidence(client, operation.id, claimToken, "handed_off", { output: { signedIn: true } });
+}
+
 export const QUEUED_TOO_LONG_MESSAGE = "This was asked for more than a day ago, while this computer was offline, so it did not start. Run it again if you still want it.";
 // Execution-record phases after which the Task may be in an app conversation.
 const SENT_PHASES = new Set(["submitting", "uncertain", "accepted"]);
@@ -87,11 +150,13 @@ export async function runTaskOperation(client, operation, claimToken, {
       workspace,
       background,
       signedOut: (provider) => auth.providerSignedOut(provider),
+      beginSignIn: (provider) => auth.beginRemoteProviderAuth(provider),
     };
   },
   now = Date.now,
   // Receives the follow of a run that started, which outlives this call.
   onRun = () => {},
+  wait,
 } = {}) {
   const taskId = String(operation.input?.taskRelayId || "");
   // What the person typed on their phone before running it, for the agent only.
@@ -120,15 +185,32 @@ export async function runTaskOperation(client, operation, claimToken, {
     if (!checked.has(provider)) checked.set(provider, Promise.resolve().then(() => loaded.signedOut(provider)).catch(() => false));
     return checked.get(provider);
   };
+  const readState = async () => {
+    const state = await background.taskRunState(client, taskId);
+    if (state?.state !== "done" && state?.state !== "closed") return true;
+    background.removeBackgroundRun(taskId);
+    await fail("This Task is already finished, so nothing ran.");
+    return false;
+  };
+  // True when the app can run. Otherwise the phone has been told why not.
+  const ready = async (provider) => {
+    if (!await signedOut(provider)) return true;
+    if (operation.input?.taskPhoneSignIn !== true || !loaded.beginSignIn) { await fail(signedOutMessage(provider)); return false; }
+    try {
+      await signInFromPhone({ client, operation, claimToken, provider, recordEvidence, begin: loaded.beginSignIn, allowed: () => launch.executionEnabled(config), ...(wait ? { wait } : {}) });
+    } catch (error) {
+      log(`remote Task run ${taskId}: ${provider} sign-in from the phone: ${error?.message || error}`);
+      await fail(error?.message === TASK_RUN_OFF_MESSAGE ? TASK_RUN_OFF_MESSAGE : signInFailedMessage(provider, error));
+      return false;
+    }
+    checked.set(provider, Promise.resolve(false));
+    // That can take minutes: the Task may have been finished elsewhere.
+    return readState();
+  };
   const follow = (promise) => onRun(promise.catch((error) => log(`remote Task run ${taskId}: ${error?.message || error}`)));
 
   try {
-    const state = await background.taskRunState(client, taskId);
-    if (state?.state === "done" || state?.state === "closed") {
-      background.removeBackgroundRun(taskId);
-      await fail("This Task is already finished, so nothing ran.");
-      return true;
-    }
+    if (!await readState()) return true;
     // This computer ran it in the background before: carry on in that same
     // conversation (the server holds it as the Task's owner), never a second one.
     const prior = background.readBackgroundRun(taskId);
@@ -139,7 +221,7 @@ export async function runTaskOperation(client, operation, claimToken, {
         return true;
       }
       if (!launch.executionEnabled(config)) throw new Error(TASK_RUN_OFF_MESSAGE);
-      if (await signedOut(prior.provider)) { await fail(signedOutMessage(prior.provider)); return true; }
+      if (!await ready(prior.provider)) return true;
       const saved = await savedTaskInstructions(client, taskId);
       follow(background.continueBackgroundRun({ client, config, run: prior, start, prompt: background.CONTINUE_FROM_PHONE_PROMPT + savedInstructionsBlock(saved) + (loaded.ownerInstructionsBlock ? loaded.ownerInstructionsBlock(instructions) : ""), log }));
       await finish(`Carrying on in the background in ${where}, in the same conversation as before. ${appLabel(prior.provider)} will have it when it finishes.`, prior);
@@ -159,7 +241,7 @@ export async function runTaskOperation(client, operation, claimToken, {
     }
     // An app chosen on the phone is checked before the folder question, so a
     // signed-out app costs no second trip.
-    if (wantedApp && await signedOut(wantedApp)) { await fail(signedOutMessage(wantedApp)); return true; }
+    if (wantedApp && !await ready(wantedApp)) return true;
     const fetched = await client.fetchRelay(taskId);
     const packet = fetched?.packet || fetched?.relay || fetched || {};
     const preferences = launch.executionPreferences?.(config) || {};
@@ -202,7 +284,7 @@ export async function runTaskOperation(client, operation, claimToken, {
       return true;
     }
     const chosen = { provider: pick.provider, cwd: pick.cwd };
-    if (await signedOut(chosen.provider)) { await fail(signedOutMessage(chosen.provider)); return true; }
+    if (!await ready(chosen.provider)) return true;
     launch.setExecutionPreferences(config, workspace.rememberWorkspaceChoice(preferences, { packet, ...chosen }));
     const title = String(packet?.title || "Relay Task").slice(0, 200);
     const saved = await savedTaskInstructions(client, taskId);

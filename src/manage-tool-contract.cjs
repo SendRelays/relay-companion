@@ -121,6 +121,23 @@ module.exports = { MANAGE_TOOL_DEFINITIONS: [
               "type": "boolean",
               "description": "Hold a high-risk Task for the person instead of running it. Default true."
             },
+            "chat": {
+              "type": "object",
+              "description": "Let the people it covers type straight to the person's agent in a chat, inside this permission: {enabled, about}. Needs a folder. Messages start without a risk check.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "about": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "What the chat is about, as they see it, e.g. Chess app."
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            },
             "originRelayId": {
               "type": "string",
               "maxLength": 200,

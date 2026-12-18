@@ -2653,6 +2653,16 @@
   .reader-bar .th-message-more { position:static; opacity:1; transform:none; margin-left:auto; width:25px; height:25px; flex:0 0 25px;
     border-radius:var(--r-1); color:var(--muted-3); }
   .reader-bar .th-message-more:hover, .reader-bar .th-message-more[aria-expanded="true"] { background:var(--wash-2); color:var(--ink); }
+  /* A received Task's More menu (Shane, 2026-12-18), worded as the phone's (frame 1b). */
+  .task-more-menu { width:196px; }
+  .task-more-menu .tk-more-name { display:block; font-size:12.5px; }
+  .task-more-menu .tk-more-why { display:block; margin-top:2px; font-size:11px; color:var(--muted); }
+  .task-more-menu .tk-more-reject { font-size:12.5px; color:var(--danger); }
+  .tk-more { appearance:none; width:28px; height:26px; padding:0; border:0; border-radius:8px; background:transparent; color:var(--muted);
+    cursor:pointer; display:grid; place-items:center; transition:background var(--t-fast) var(--settle), color var(--t-fast) var(--settle); }
+  .tk-more:hover, .tk-more:focus-visible, .tk-more[aria-expanded="true"] { background:var(--wash-2); color:var(--ink); }
+  .tk-more:disabled { opacity:.45; cursor:default; }
+  .reader-bar .tk-more { margin-left:auto; flex:none; }
   /* A link to this sent Relay: the two kinds to choose from, then the url. */
   .sent-link-menu { width:372px; }
   .sent-link-menu button .sv-open-name { display:block; font-size:12.5px; }
@@ -4402,26 +4412,40 @@
   .tk-agents .act-btn { font-size:11.5px; line-height:1; }
   .tk-agent-verbs { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px 14px; }
   .tk-execute-status { font-size:11.5px; line-height:1.3; color:var(--muted); }
-  /* Run from the card (Shane, 2026-10-08): the folder on its own line, then
-     the room bar's app marks and Copy prompt. The app chosen before wears its
-     colour; while one app's folder list is open the others step back. */
-  .tk-run { margin:0 0 8px; min-width:0; }
+  /* Run from the card (Shane, 2026-10-08; the picker and Execute, his option
+     C, 2026-12-18): the folder on its own line, then the app icons in one box,
+     the chosen one in its colour, and Execute. Copy prompt is a link: at the
+     end of that row where there is room, under it where there is not. */
+  .tk-run { container-type:inline-size; margin:0 0 8px; min-width:0; }
   .tk-run-where { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; margin:0 0 7px; min-width:0; font:500 11.5px/1.3 var(--sans); color:var(--muted); }
   .tk-run-folder { display:inline-flex; align-items:center; gap:4px; padding:3px 7px 3px 6px; border:1px solid var(--hair); border-radius:6px; background:var(--wash); color:var(--ink); font-weight:650; }
   .tk-run-folder svg { width:12px; height:12px; color:var(--muted); flex:none; }
   .tk-run-path { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10.5px; color:var(--muted-2); }
-  .tk-run-apps { display:flex; align-items:center; gap:10px; min-width:0; }
-  .tk-run-marks { display:flex; flex-wrap:wrap; gap:4px; min-width:0; }
-  .tk-run-copy { margin-left:auto; }
+  .tk-run-go { display:flex; flex-wrap:wrap; align-items:center; gap:0 6px; min-width:0; }
+  .tk-run-marks { flex:none; display:inline-flex; gap:3px; padding:3px; border:1px solid var(--edge); border-radius:12px; }
   .tk-run-mark[data-host="conductor"] { --host-color:var(--ink); }
-  .tk-run-mark.last { border-color:color-mix(in srgb, var(--host-color) 60%, transparent); background:color-mix(in srgb, var(--host-color) 16%, var(--wash)); }
-  .tk-run-mark.pressed { border-color:var(--host-color); box-shadow:0 0 0 3px color-mix(in srgb, var(--host-color) 18%, transparent); }
-  .tk-run.picking .tk-run-mark:not(.pressed) { opacity:.5; }
-  .tk-run-mark:disabled { cursor:default; opacity:.5; transform:none; }
+  .tk-run-marks .tk-run-mark { width:36px; height:30px; border-color:transparent; border-radius:9px; background:none; box-shadow:none; }
+  .tk-run-marks .tk-run-mark:hover { transform:none; background:var(--wash); }
+  .tk-run-marks .tk-run-mark[aria-pressed="true"] { border-color:color-mix(in srgb, var(--host-color) 60%, transparent); background:color-mix(in srgb, var(--host-color) 16%, var(--wash)); }
+  .tk-run-marks .tk-run-mark[aria-pressed="false"] .th-host-logo { opacity:.5; transition:opacity var(--t-fast) var(--settle); }
+  .tk-run-marks .tk-run-mark[aria-pressed="false"]:hover .th-host-logo { opacity:1; }
+  .tk-run-exec { appearance:none; flex:none; height:36px; padding:0 19px; border:0; border-radius:10px; background:var(--accent); color:#FFFFFF; font:600 12.5px/1 var(--sans); white-space:nowrap; cursor:pointer; }
+  :root[data-theme="dark"] .tk-run-exec { color:#141110; }
+  .tk-run-exec:hover { background:color-mix(in srgb, var(--accent) 88%, black); }
+  .tk-run-exec:active { transform:translateY(.5px); }
+  .tk-run-exec:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .tk-run-copy { order:1; appearance:none; border:0; background:none; margin-left:auto; padding:4px 0; border-radius:4px; color:var(--accent); font:600 11.5px/1.2 var(--sans); cursor:pointer; }
+  .tk-run-copy:hover { text-decoration:underline; }
+  .tk-run-copy:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .tk-run-caption { order:2; flex:1 0 100%; margin-top:7px; font-size:11px; line-height:1.35; color:var(--muted-2); }
+  @container (max-width: 340px) {
+    .tk-run-copy { order:3; margin:11px auto -4px 0; }
+    .tk-run-go::after { content:""; order:2; flex:1 0 100%; }
+  }
+  @container (max-width: 240px) { .tk-run-exec { flex:1 1 auto; } }
   .tk-run-mark.sm { width:28px; height:28px; border-radius:8px; flex:none; }
   .tk-run-mark.sm .th-host-logo { width:16px; height:16px; border-radius:4px; }
-  .tk-run-caption { margin-top:6px; font-size:11px; line-height:1.35; color:var(--muted-2); }
-  .tk-run-pop { margin:8px 0 0; }
+  .tk-run > .tk-run-pop { margin:14px 0 0; }
   /* Before Execute (Shane, 2026-12-14): what this computer's own agent found
      when it read the Task, and the person's own instructions for the agent.
      Both are the recipient's alone; the sender never sees either. */
@@ -4434,12 +4458,18 @@
   .tk-risk-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; }
   .tk-risk-level { font-weight:700; color:var(--risk); }
   .tk-risk.pending .tk-risk-level { color:var(--muted); font-weight:600; }
-  .tk-risk-by { font-size:10.5px; color:var(--muted-2); }
-  .tk-risk-sum { margin-top:3px; color:var(--ink); }
-  .tk-risk-list { margin:5px 0 0; padding-left:16px; }
-  .tk-risk-list li { margin:2px 0; }
-  .tk-risk-list strong { color:var(--ink); font-weight:650; }
-  .tk-risk details summary { cursor:pointer; margin-top:4px; color:var(--muted); font-size:11px; }
+  .tk-risk summary { display:block; cursor:pointer; list-style:none; border-radius:4px; }
+  .tk-risk summary::-webkit-details-marker { display:none; }
+  .tk-risk summary:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .tk-risk-more { margin-left:auto; font-size:11px; font-weight:600; color:var(--muted); }
+  .tk-risk-more::after { content:"Details"; }
+  .tk-risk details[open] .tk-risk-more::after { content:"Hide"; }
+  .tk-risk summary:hover .tk-risk-more { color:var(--ink); }
+  .tk-risk-by { margin-top:7px; font-size:10.5px; color:var(--muted-2); }
+  .tk-risk-sum { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:2px; color:var(--ink); }
+  .tk-risk details[open] .tk-risk-sum { display:block; }
+  .tk-risk-list { list-style:none; display:grid; gap:6px; margin:7px 0 0; padding:7px 0 0; border-top:1px solid var(--hair); }
+  .tk-risk-list strong { display:block; color:var(--ink); font-weight:650; }
   .tk-own { display:grid; gap:4px; min-width:0; }
   .tk-own-label { font:600 11px/1.2 var(--sans); color:var(--muted); }
   .tk-own-label span { font-weight:400; color:var(--muted-2); }
@@ -4628,7 +4658,7 @@
      columns, the ask on the left and the footer as a rail on the right. In
      the pill's own window .tk-main is no box at all and the card is as before. */
   .tk-main { display:contents; }
-  .tk-ladder .tk-when, .tk-run-name, .tk-run-last { display:none; }
+  .tk-ladder .tk-when { display:none; }
   .wide-cards .th-msg.tk-card { display:grid; grid-template-columns:minmax(0,1fr) 236px; gap:0 22px; align-items:start;
     width:min(88%, 940px); max-width:none; padding:14px 16px 12px; }
   .wide-cards .th-msg.tk-card > * { grid-column:1 / -1; min-width:0; }
@@ -4671,17 +4701,9 @@
   .wide-cards .rl-rail .th-host-name { display:inline; font:600 12.5px/1 var(--sans); color:var(--ink); }
   .wide-cards .rl-rail .th-host-copy { flex-direction:row; justify-content:flex-start; gap:4px; height:auto; margin:2px 0 0; padding:5px 2px; background:none; font-weight:600; }
   .wide-cards .rl-rail .th-host-copy:hover { background:none; text-decoration:underline; }
-  .wide-cards .tk-card .tk-run-where { margin-bottom:8px; }
-  .wide-cards .tk-card .tk-run-apps { flex-direction:column; align-items:stretch; gap:6px; }
-  .wide-cards .tk-card .tk-run-marks { flex-direction:column; gap:5px; }
-  .wide-cards .tk-card .tk-run-mark:not(.sm) { width:auto; height:34px; display:flex; align-items:center; gap:9px; padding:0 10px 0 7px; border-radius:9px; }
-  .wide-cards .tk-card .tk-run-mark:not(.sm) .th-host-logo { width:20px; height:20px; border-radius:5px; flex:none; }
-  .wide-cards .tk-card .tk-run-name { display:inline; font:600 12.5px/1 var(--sans); color:var(--ink); }
-  .wide-cards .tk-card .tk-run-last { display:inline; margin-left:auto; font:500 11px/1 var(--sans); color:var(--muted-2); }
-  .wide-cards .tk-card .tk-run-caption.remembered { display:none; }
-  .wide-cards .tk-card .tk-run-copy { flex-direction:row; justify-content:flex-start; gap:4px; height:auto; margin:2px 0 0; padding:5px 2px; background:none; font-weight:600; }
-  .wide-cards .tk-card .tk-run-copy:hover { background:none; text-decoration:underline; }
   .wide-cards .tk-card .tk-agents { flex-wrap:wrap; }
+  .wide-cards .tk-card .tk-wide-prep { flex:1 0 100%; min-width:0; margin-top:10px; cursor:default; }
+  .wide-cards .tk-card .tk-wide-prep .tk-prep { margin:0; gap:10px; }
   .wide-cards .th-msg.tk-card > .tk-wide-pick { margin-top:12px; padding-top:10px; border-top:1px solid var(--hair); cursor:default; }
   .wide-cards .tk-wide-pick .tk-run-pop { margin:0; }
   .wide-cards .tk-wide-pick .xp-rows { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:6px; }
@@ -5046,6 +5068,70 @@
   .ae-allow-lead { color:var(--warn); font-weight:600; }
   .ae-allow-note { margin:0; font-size:11.5px; color:var(--muted); line-height:1.45; padding-top:10px; border-top:1px solid var(--ae-rule); }
   .ae-allow-btns { flex:none; display:flex; gap:8px; align-items:center; padding:4px 12px 0; }
+  /* the chat switch in the form (canvas "Chat to my agent", 4a) */
+  .ae-fsec.ae-chat { background:var(--ae-chat-tint); }
+  .ae-chat-about { display:flex; flex-direction:column; gap:5px; margin-top:3px; font-size:11.5px; color:var(--muted); }
+  .ae-input { box-sizing:border-box; width:100%; height:30px; padding:0 9px; border:1px solid var(--edge); border-radius:8px; background:var(--ae-field); color:var(--ink); font:12px/1.3 var(--sans); }
+  .ae-input:focus { outline:none; border-color:var(--accent); }
+  :root { --ae-chat-tint:color-mix(in srgb, var(--warn) 5%, var(--bg)); --ac-mark-bg:color-mix(in srgb, var(--warn) 10%, var(--bg)); --ac-mark-edge:color-mix(in srgb, var(--warn) 45%, var(--bg)); --ac-mark-ink:var(--warn); --ac-who:#2F6B64; --ac-mine:var(--ink); --ac-on-mine:var(--bg); }
+  :root[data-theme="dark"] { --ae-chat-tint:#312B26; --ac-mark-bg:#2A2620; --ac-mark-edge:#5C4A30; --ac-mark-ink:#D9A86C; --ac-who:#8CC3BC; }
+  /* 4b: the inbox row */
+  .ac-mark { width:var(--ac-mark); height:var(--ac-mark); flex:none; box-sizing:border-box; border-radius:calc(var(--ac-mark) * .3); background:var(--ac-mark-bg); border:1px solid var(--ac-mark-edge); color:var(--ac-mark-ink); display:inline-flex; align-items:center; justify-content:center; }
+  .ac-row > .ac-mark { margin:0 -2px; }
+  .ac-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+  .ac-green { color:var(--ae-green-ink); font-weight:600; } .ac-amber { color:var(--warn); font-weight:600; }
+  /* 4c: reading along. The head and the box stay put; the chat scrolls between them. */
+  .scroll.agent-chat-active { padding-bottom:0; overflow:hidden; display:flex; flex-direction:column; }
+  #agentChatView:not(.hidden) { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; font:13px/1.35 var(--sans); color:var(--ink); }
+  .ac-head { position:relative; padding-right:12px; }
+  .card.wide .ac-head { padding-top:12px; }
+  .ac-head .ae-head-title, .ac-head .ae-head-sub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ac-more { appearance:none; width:26px; height:28px; padding:0; border:0; border-radius:7px; background:none; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+  .ac-more:hover { background:var(--wash-2); color:var(--ink); }
+  .ac-menu { position:absolute; z-index:5; top:34px; right:12px; min-width:178px; padding:4px; border-radius:10px; border:1px solid var(--agc-menu-edge); background:var(--agc-menu-bg); box-shadow:var(--shadow-pop); display:flex; flex-direction:column; }
+  .ac-menu button { appearance:none; border:0; background:none; padding:7px 9px; border-radius:7px; text-align:left; color:var(--ink); font:12.5px/1.3 var(--sans); cursor:pointer; }
+  .ac-menu button:hover { background:var(--agc-menu-on); }
+  .ac-history { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:11px; padding:12px 14px; user-select:text; }
+  .ac-history > * { flex:none; }
+  .card.wide .ac-history > *, .card.wide .ac-composer > * { width:100%; max-width:720px; margin-left:auto; margin-right:auto; box-sizing:border-box; }
+  .ac-day { text-align:center; font-size:11px; color:var(--muted); }
+  .ac-earlier { align-self:center; font-size:12px; }
+  .ac-msg { display:flex; flex-direction:column; align-items:flex-start; gap:3px; }
+  .ac-msg.mine { align-items:flex-end; }
+  .ac-who { font-size:11px; font-weight:700; color:var(--ac-who); } .ac-who span { font-weight:400; color:var(--muted); }
+  .ac-when { font-size:10.5px; color:var(--muted); }
+  .ac-bubble { max-width:88%; box-sizing:border-box; background:var(--ae-chip); border-radius:12px; border-bottom-left-radius:4px; padding:7px 11px; font-size:12.5px; line-height:1.45; overflow-wrap:anywhere; }
+  .ac-msg.mine .ac-bubble { background:var(--ac-mine); color:var(--ac-on-mine); border-bottom-left-radius:12px; border-bottom-right-radius:4px; }
+  .ac-words { white-space:pre-wrap; }
+  .ac-files { display:flex; flex-wrap:wrap; gap:6px; margin-top:5px; }
+  .ac-words + .ac-files { margin-top:6px; } .ac-files:first-child { margin-top:0; }
+  .ac-file { appearance:none; display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:3px 7px; border-radius:7px; border:1px solid color-mix(in srgb, currentColor 25%, transparent); background:none; color:inherit; font:11.5px/1.35 var(--sans); cursor:pointer; }
+  .ac-file span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ac-file svg { flex:none; }
+  .ac-card { background:var(--ae-card); border-radius:12px; min-width:0; }
+  .ac-card.done { padding:9px 12px 0; display:flex; flex-direction:column; gap:7px; }
+  .ac-card.done.bare { padding-top:0; }
+  .ac-card.live { padding:10px 12px; display:flex; flex-direction:column; gap:8px; box-shadow:inset 0 0 0 1px var(--ae-ring-green); }
+  .ac-card.live.amber { box-shadow:inset 0 0 0 1px var(--ae-ring-amber); } .ac-card.live.muted { box-shadow:inset 0 0 0 1px var(--ae-line); }
+  .ac-reply { font:12.5px/1.45 var(--sans); overflow-wrap:anywhere; }
+  .ac-reply > * { font-family:inherit; font-size:inherit; line-height:inherit; margin:0 0 7px; } .ac-reply > *:last-child { margin-bottom:0; }
+  .ac-foot { appearance:none; margin:0 -12px; min-height:28px; padding:0 12px; border:0; border-top:1px solid var(--hair); background:none; color:var(--muted); font:11px/1.35 var(--sans); display:flex; align-items:center; gap:6px; text-align:left; cursor:pointer; }
+  .ac-card.bare .ac-foot { border-top:0; }
+  .ac-foot:disabled { cursor:default; } .ac-foot:hover:not(:disabled) { color:var(--ink); }
+  .ac-foot-mark { display:inline-flex; } .ac-foot-mark.green { color:var(--ok); } .ac-foot-mark.red { color:var(--ae-red-ink); }
+  .ac-foot-text { flex:1; }
+  .ac-steps { padding:0 0 10px; }
+  .ac-arts { display:flex; flex-direction:column; gap:6px; }
+  .ac-art { appearance:none; display:flex; align-items:center; gap:8px; padding:6px 9px; border-radius:9px; border:1px solid var(--ae-line); background:var(--ae-chip); color:var(--ink); text-align:left; cursor:pointer; font:inherit; }
+  .ac-art > svg { flex:none; color:var(--muted); }
+  .ac-art-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+  .ac-art-title { font-size:12.5px; font-weight:600; } .ac-art-sub { font-size:11px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ac-changes { display:flex; flex-direction:column; gap:3px; padding:0 4px; font-size:11.5px; }
+  .ac-composer { flex:none; border-top:1px solid var(--ae-rule); padding:9px 12px 12px; display:flex; flex-direction:column; gap:6px; }
+  .ac-compose-row { display:flex; gap:8px; align-items:flex-end; }
+  .ac-compose-row textarea { flex:1; min-width:0; min-height:32px; box-sizing:border-box; border:1px solid var(--ae-line); border-radius:10px; background:var(--ae-field); color:var(--ink); padding:7px 10px; font:12.5px/16px var(--sans); resize:none; }
+  .ac-compose-row textarea::placeholder { color:var(--muted); } .ac-compose-row textarea:focus { outline:none; border-color:var(--accent); }
+  .ac-compose-row .ae-btn { margin-bottom:2px; }
+  .ac-note { font-size:11px; color:var(--muted); }
   /* 8c: usage */
   .ae-periods { display:flex; gap:6px; padding:12px 16px 0; }
   .ae-period { appearance:none; height:24px; padding:0 9px; border-radius:7px; border:0; background:none; color:var(--muted); font:500 12px/1 var(--sans); cursor:pointer; }
@@ -5271,6 +5357,9 @@
         <div id="sessionsBody"></div>
       </section>
 
+      <!-- A chat someone you cover has with your agent (agent-chat-view.cjs). -->
+      <section class="view hidden" id="agentChatView" data-stop="1"></section>
+
       <!-- Reader view: one relay as a full page (message: reply; request: approve) -->
       <section class="view hidden" id="readerView">
         <div id="readerBody"></div>
@@ -5363,6 +5452,10 @@
 <!-- A link to a sent Relay: the reader's options menu. Outside the reader on
      purpose, because the reader's header is rebuilt on every poll and a menu
      inside it would close mid-choice. Filled by sentLinkMenuHtml. -->
+<div class="th-message-menu task-more-menu" id="taskMoreMenu" popover="auto" role="menu" aria-label="More options" data-stop="1">
+  <button type="button" role="menuitem" data-task-more-verb="done"><span class="tk-more-name">Done</span><span class="tk-more-why">Mark it done without running</span></button>
+  <button type="button" role="menuitem" class="tk-more-reject" data-task-more-verb="reject">Reject…</button>
+</div>
 <div class="th-message-menu sent-link-menu" id="sentLinkMenu" popover="auto" role="group" aria-label="Relay options" data-stop="1"></div>
 <script src="./hover-intent.js"></script>
 <script src="./read-receipts.cjs"></script>
@@ -5378,6 +5471,7 @@
 <script src="./link-chats.js"></script>
 <script src="./session-boards-view.cjs"></script>
 <script src="./auto-execute-view.cjs"></script>
+<script src="./agent-chat-view.cjs"></script>
 <script>
   // Theme, two layers (Sven, round 5): the pill FOLLOWS the OS appearance by
   // default; the moon/sun button is the override — an explicit pick persists
@@ -5428,6 +5522,7 @@
   const sessionsSideEl = document.getElementById("sessionsSide");
   const sessionsFreshEl = document.getElementById("sessionsFresh");
   const sessionsBadgeEl = document.getElementById("sessionsBadge");
+  const agentChatViewEl = document.getElementById("agentChatView");
   const readerViewEl = document.getElementById("readerView");
   const readerBodyEl = document.getElementById("readerBody");
   const sentListEl = document.getElementById("sentList");
@@ -9112,8 +9207,11 @@
     }
   }
   // A top-layer menu must not remain floating over a different message after scrolling.
-  document.addEventListener("scroll", () => {
-    document.querySelectorAll(".th-message-menu:popover-open").forEach((menu) => menu.hidePopover());
+  // A Task's More menu follows its button instead: the click that opens it can
+  // nudge the conversation, and that is not the person scrolling away.
+  document.addEventListener("scroll", (event) => {
+    document.querySelectorAll(".th-message-menu:popover-open").forEach((menu) => { if (menu.id !== "taskMoreMenu") menu.hidePopover(); });
+    followTaskMore(event.target);
   }, true);
   window.addEventListener("resize", () => {
     document.querySelectorAll(".th-message-menu:popover-open").forEach((menu) => menu.hidePopover());
@@ -9528,7 +9626,7 @@
     const listRows = relaysLayout === "received" ? receivedRelayRows(allRows, identityRows.filter((room) => !room.requestRoom)).filter(relaysFilterKeeps)
       : relaysLayout === "sent" ? (payload.sent || []).filter(relaysFilterKeeps)
       : identityRows;
-    relaysEmptyEl.classList.toggle("gone", listRows.length > 0);
+    relaysEmptyEl.classList.toggle("gone", listRows.length > 0 || (relaysLayout !== "received" && relaysLayout !== "sent" && acRows().length > 0));
     const filterWord = relaysFilter === "tasks" ? "tasks" : relaysFilter === "relays" ? "relays" : "relays";
     relaysEmptyEl.querySelector(".t1").textContent = relaysLayout === "received" ? `No received ${filterWord} yet` : relaysLayout === "sent" ? `No sent ${filterWord} yet` : "No relays yet";
     relaysEmptyEl.querySelector(".t2").textContent = relaysLayout === "received"
@@ -9542,7 +9640,7 @@
       ? groupedTasks ? receivedTaskGroupsHtml(listRows) : visible.map((row) => relayRowHtml(row, new Set(), { received:true })).join("")
       : relaysLayout === "sent"
         ? sentRowsHtml(visible)
-        : visible.map((row) => relayIdentityRowHtml(row)).join("");
+        : acListHtml(visible);
     if (relaysListEl.innerHTML === nextListHtml) return;
     const previousPositions = groupedTasks && !REDUCED
       ? new Map([...relaysListEl.querySelectorAll(".row")].map((row) => [row.dataset.id, row.getBoundingClientRect().top])) : null;
@@ -12013,16 +12111,20 @@
     const id = taskIdOf(received);
     const current = payload.nativeExecutions?.[id];
     const busy = nativeExecuteBusy.has(id);
-    const submitted = current && ["accepted", "submitting", "uncertain"].includes(current.phase);
+    const submitted = current && ["accepted", "submitting", "uncertain", "background_done"].includes(current.phase);
+    // Claude runs it in the background: there is no conversation to open until it ends.
+    const running = ["background_requested", "background"].includes(current?.phase);
     const draft = ["awaiting_send", "draft_opening"].includes(current?.phase);
     // Codex is still opening the conversation; main sends the Task when it can.
     const waiting = current?.phase === "awaiting_app";
     // The card's button sits beside Reject and Done, so it wears the short word.
-    return { id, busy, waiting, label: busy ? "Opening…" : submitted ? "Continue in native app" : draft ? "Open Claude draft…" : waiting ? "Show the conversation in Codex" : "Execute",
-      short: busy ? "Opening…" : submitted ? "Continue" : draft ? "Open draft" : waiting ? "Show" : "Execute", status: current?.status || "" };
+    return { id, busy, waiting, running, stoppable: current?.phase === "background" && !current.stopping, label: running ? "Running in the background" : busy ? "Opening…" : submitted ? "Continue in native app" : draft ? "Open Claude draft…" : waiting ? "Show the conversation in Codex" : "Execute",
+      short: running ? "Running" : busy ? "Opening…" : submitted ? "Continue" : draft ? "Open draft" : waiting ? "Show" : "Execute", status: current?.status || "" };
   }
-  // Stop waiting for Codex: the Task stays unsent until Execute is pressed again.
+  // Stop waiting for Codex: the Task stays unsent until Execute is pressed
+  // again. Stop on a Task running in the background ends that run.
   function nativeStopWaitingHtml(st) {
+    if (st && st.stoppable && !st.busy) return `<button type="button" class="tk-btn ghost tk-run-stop" data-execute-stop-wait="${esc(st.id)}">Stop</button>`;
     return st && st.waiting && !st.busy ? `<button type="button" class="tk-btn ghost tk-run-stop" data-execute-stop-wait="${esc(st.id)}">Stop waiting</button>` : "";
   }
   // The reader: the full action under the ladder, with its caption.
@@ -12030,7 +12132,7 @@
     const st = nativeExecuteState(row);
     if (!st) return "";
     if (nativeExecuteChoice.has(st.id)) return `<div class="rd-host-actions" data-stop="1">${nativeExecutePickerHtml(row)}</div>`;
-    return `<div class="rd-host-actions" data-stop="1"><button class="oa-item oa-primary" type="button" data-native-execute="${esc(st.id)}" ${st.busy ? "disabled" : ""}>${st.label}</button>${nativeStopWaitingHtml(st)}<div class="sv-copy">${esc(st.status || "Run this Task in your native app · developer preview")}</div></div>`;
+    return `<div class="rd-host-actions" data-stop="1"><button class="oa-item oa-primary" type="button" data-native-execute="${esc(st.id)}" ${st.busy || st.running ? "disabled" : ""}>${st.label}</button>${nativeStopWaitingHtml(st)}<div class="sv-copy">${esc(st.status || "Run this Task in your native app · developer preview")}</div></div>`;
   }
   // The picker, on either surface, asks the app first and the folder second
   // (Shane, 2026-10-13), the order the card's Run row already asks in. With
@@ -12080,6 +12182,7 @@
   const TASK_RISK_LEVELS = { low: "Looks safe to run", medium: "Check before running", high: "Risky: read it before running" };
   // A Task this new with no check yet is still being read by this computer.
   const TASK_RISK_PENDING_MS = 15 * 60 * 1000;
+  const taskRiskOpen = new Set(); // Tasks whose check the person opened, so a repaint keeps it open
   function taskRiskHtml(received) {
     const review = received && received.taskReview;
     if (!review) {
@@ -12091,11 +12194,13 @@
     const level = ["low", "medium", "high"].includes(review.level) ? review.level : "low";
     const risks = Array.isArray(review.risks) ? review.risks.filter((risk) => risk && risk.title) : [];
     const list = risks.length
-      ? `<ul class="tk-risk-list">${risks.map((risk) => `<li><strong>${esc(risk.title)}</strong>${risk.detail ? ` ${esc(risk.detail)}` : ""}</li>`).join("")}</ul>`
+      ? `<ul class="tk-risk-list">${risks.map((risk) => `<li><strong>${esc(risk.title)}</strong>${risk.detail ? `<span>${esc(risk.detail)}</span>` : ""}</li>`).join("")}</ul>`
       : "";
-    // Nothing worrying: the list folds away under one line.
-    const body = list && level === "low" ? `<details><summary>What it would use (${risks.length})</summary>${list}</details>` : list;
-    return `<div class="tk-risk ${level}" role="status"><div class="tk-risk-head"><span class="tk-risk-level">${esc(TASK_RISK_LEVELS[level])}</span><span class="tk-risk-by">${esc(review.method === "words" ? `${review.checkedBy || "Word check"} · no AI could read it` : `Checked by ${review.checkedBy || "your agent"}`)}</span></div>${review.summary ? `<div class="tk-risk-sum">${esc(review.summary)}</div>` : ""}${body}</div>`;
+    // Closed, it is the verdict and one short line; a click opens the rest
+    // (Shane, 2026-12-18). An older, longer summary is cut at two lines.
+    const id = taskIdOf(received);
+    const by = review.method === "words" ? `${review.checkedBy || "Word check"} · no AI could read it` : `Checked by ${review.checkedBy || "your agent"}`;
+    return `<div class="tk-risk ${level}" role="status"><details data-tk-risk="${esc(id)}"${taskRiskOpen.has(id) ? " open" : ""}><summary><span class="tk-risk-head"><span class="tk-risk-level">${esc(TASK_RISK_LEVELS[level])}</span><span class="tk-risk-more" aria-hidden="true"></span></span>${review.summary ? `<span class="tk-risk-sum">${esc(review.summary)}</span>` : ""}</summary>${list}<div class="tk-risk-by">${esc(by)}</div></details></div>`;
   }
   // Only before the Task runs here: once it is running the agent has it.
   function taskPrepHtml(row) {
@@ -12108,6 +12213,14 @@
   }
   // After a paint: put each box's text back, and the caret where the person left it.
   function hydrateTaskInstructions(scope) {
+    for (const details of scope.querySelectorAll("[data-tk-risk]")) {
+      if (details.dataset.wired === "1") continue;
+      details.dataset.wired = "1";
+      const id = String(details.getAttribute("data-tk-risk") || "");
+      details.addEventListener("toggle", () => { if (details.open) taskRiskOpen.add(id); else taskRiskOpen.delete(id); });
+      // Enter and Space open the check, not the bubble around it.
+      details.addEventListener("keydown", (event) => event.stopPropagation());
+    }
     for (const field of scope.querySelectorAll("[data-tk-instructions]")) {
       const id = String(field.getAttribute("data-tk-instructions") || "");
       if (field.dataset.wired !== "1") {
@@ -12133,14 +12246,14 @@
     }
   }
   // ---------- RUN FROM THE CARD (Shane, 2026-10-08) ----------
-  // The card runs the Task itself, in place of an Execute verb: one icon per
-  // coding app on this computer that Settings › Your agent has on, under a
-  // line naming the folder when the Task names exactly one checkout here. A
-  // tap runs it there. With no folder known there is no folder line, and the
-  // tap opens a short folder list for that app instead. Main works the plan
-  // out once per Task (taskRunPlan) and its pairs are the offers Execute
-  // honours. No coding app: the agent row, Copy for your agent, as before.
-  // The reader keeps Execute and the full question.
+  // The card and the open Task run it the same way (Shane's option C,
+  // 2026-12-18): one icon per coding app on this computer that Settings › Your
+  // agent has on, the one used last first and already chosen, then Execute.
+  // An icon only chooses. A line above names the folder when the Task names
+  // exactly one checkout here, and Execute runs it there; with no folder known
+  // Execute opens that app's short folder list. Main works the plan out once
+  // per Task (taskRunPlan) and its pairs are the offers Execute honours. No
+  // coding app: the agent row, Copy for your agent, as before.
   const taskRunPlans = new Map(); // received id -> plan from main, or null when there is none
   // Full screen (Shane, 2026-10-13): once the conversation is this wide a
   // card lays out in two columns, the words on the left and a rail on the
@@ -12174,6 +12287,7 @@
     cardsWidthObserver.observe(thHistoryEl);
   }
   const taskRunPicking = new Map(); // received id -> the app whose folder list is open
+  const taskRunChosen = new Map(); // received id -> the app icon the person chose; none: the first
   const TASK_RUN_APPS = {
     claude: { app: "Claude Code", mark: "claudeCodeMark.svg" },
     codex: { app: "Codex", mark: "codexMark.svg" },
@@ -12185,6 +12299,21 @@
     return (plan && plan.providers || []).filter((p) => TASK_RUN_APPS[p.provider]
       && (p.provider === "conductor" ? typeof conductorEnabled === "function" && conductorEnabled() : on.includes(p.provider)));
   }
+  // The apps in the order the icons stand: the one used last, then Claude
+  // Code, then the rest as main lists them.
+  function taskRunApps(plan) {
+    const last = plan && plan.remembered ? plan.remembered.provider : "";
+    const rank = (p) => p.provider === last ? 0 : p.provider === "claude" ? 1 : 2;
+    return taskRunProviders(plan).slice().sort((a, b) => rank(a) - rank(b));
+  }
+  function taskRunApp(id, apps) {
+    const chosen = taskRunChosen.get(id);
+    return apps.some((p) => p.provider === chosen) ? chosen : apps[0].provider;
+  }
+  // The folder this app can run in without asking, or null.
+  function taskRunDirect(plan, provider) {
+    return (plan.folder && (plan.options || []).find((option) => option.provider === provider && option.cwd === plan.folder.cwd)) || null;
+  }
   // "Documents\relay": enough of the path to tell two checkouts apart.
   function taskRunFolderPath(cwd) {
     const raw = String(cwd || "");
@@ -12195,9 +12324,9 @@
   function taskRunStatusHtml(st, current) {
     const provider = current && TASK_RUN_APPS[current.provider] ? current.provider : "";
     const app = provider ? TASK_RUN_APPS[provider] : null;
-    const text = st.busy ? "Opening…" : (current && current.status) || (app ? `Opened in ${app.app}` : st.label);
+    const text = st.busy && !st.running ? "Opening…" : (current && current.status) || (app ? `Opened in ${app.app}` : st.label);
     const back = app
-      ? `<button type="button" class="th-host-mark tk-run-mark sm" data-host="${provider}" data-native-execute="${esc(st.id)}" title="${esc(st.label)}" aria-label="${esc(st.label)}"${st.busy ? " disabled" : ""}><img class="th-host-logo" src="${app.mark}" alt=""></button>`
+      ? `<button type="button" class="th-host-mark tk-run-mark sm" data-host="${provider}" data-native-execute="${esc(st.id)}" title="${esc(st.label)}" aria-label="${esc(st.label)}"${st.busy || st.running ? " disabled" : ""}><img class="th-host-logo" src="${app.mark}" alt=""></button>`
       : `<button type="button" class="tk-btn execute" data-native-execute="${esc(st.id)}" title="${esc(st.label)}"${st.busy ? " disabled" : ""}>${esc(st.short)}</button>`;
     return `<div class="tk-run status"><span class="tk-run-dot" aria-hidden="true"></span><span class="tk-run-state">${esc(text)}</span>${nativeStopWaitingHtml(st)}${back}</div>`;
   }
@@ -12224,38 +12353,38 @@
     if (nativeExecuteChoice.has(st.id)) return "";
     if (!taskRunPlans.has(st.id)) return `<div class="tk-run-plan" data-task-run-plan="${esc(st.id)}" hidden></div>`;
     const plan = taskRunPlans.get(st.id);
-    const providers = taskRunProviders(plan);
-    if (!providers.length) return "";
+    const apps = taskRunApps(plan);
+    if (!apps.length) return "";
     const yours = taskIsEveryone(row) && !taskIsMine(row);
     const lead = yours ? "Run yours in" : "Run in";
-    const pick = providers.some((p) => p.provider === taskRunPicking.get(st.id)) ? taskRunPicking.get(st.id) : "";
+    const chosen = taskRunApp(st.id, apps);
+    const open = taskRunPicking.get(st.id) === chosen;
     const folder = plan.folder;
-    const remembered = providers.length > 1 && plan.remembered && providers.some((p) => p.provider === plan.remembered.provider) ? plan.remembered : null;
     const where = folder
       ? `<div class="tk-run-where">${lead}<span class="tk-run-folder" title="${esc(folder.cwd)}">${TASK_RUN_FOLDER_SVG}${esc(folder.name)}</span><span class="tk-run-path">${esc(taskRunFolderPath(folder.cwd))}</span></div>`
       : "";
-    const marks = providers.map((p) => {
+    const marks = apps.map((p) => {
       const app = TASK_RUN_APPS[p.provider];
-      const verb = `${lead} ${app.app}`;
-      const last = remembered && remembered.provider === p.provider;
-      return `<button type="button" class="th-host-mark tk-run-mark${last ? " last" : ""}${pick === p.provider ? " pressed" : ""}" data-host="${p.provider}" data-task-run="${esc(st.id)}" data-provider="${p.provider}" title="${esc(verb)}" aria-label="${esc(verb)}"${pick === p.provider ? ' aria-expanded="true"' : ""}${st.busy ? " disabled" : ""}><img class="th-host-logo" src="${app.mark}" alt=""><span class="tk-run-name" aria-hidden="true">${esc(app.app)}</span>${last ? '<span class="tk-run-last" aria-hidden="true">Last used</span>' : ""}</button>`;
+      const why = apps.length > 1 && plan.remembered && plan.remembered.provider === p.provider ? plan.remembered.why : "";
+      return `<button type="button" class="th-host-mark tk-run-mark" data-host="${p.provider}" data-task-run-app="${esc(st.id)}" data-provider="${p.provider}" title="${esc(why || app.app)}" aria-label="${esc(app.app)}" aria-pressed="${p.provider === chosen}"><img class="th-host-logo" src="${app.mark}" alt=""></button>`;
     }).join("");
+    const verb = `${lead} ${TASK_RUN_APPS[chosen].app}`;
     const claim = taskChannelClaim(row);
-    const caption = (current && current.status)
-      || (remembered && !pick ? remembered.why : "")
-      || (claim && (claim.state === "unclaimed" || !claim.claimant) ? "Running it claims it for you, so nobody else starts it too." : "");
-    // The rail says "Last used" on the app itself, so it drops the sentence that says the same.
-    const rememberedCaption = Boolean(caption) && !(current && current.status) && remembered && !pick && caption === remembered.why;
-    const folders = pick ? taskRunFoldersHtml(st.id, plan, pick) : "";
+    const captions = [
+      (current && current.status) || "",
+      claim && (claim.state === "unclaimed" || !claim.claimant) ? "Running it claims it for you, so nobody else starts it too." : "",
+      !open && !taskRunDirect(plan, chosen) ? "Relay asks which folder first." : "",
+    ].filter(Boolean);
+    const folders = open ? taskRunFoldersHtml(st.id, plan, chosen) : "";
     if (folders && wide) wide.pickers.push(folders);
-    return `<div class="tk-run${pick ? " picking" : ""}">${where}`
-      + `<div class="tk-run-apps"><span class="tk-run-marks" role="group" aria-label="${lead}">${marks}</span>`
-      + `<button type="button" class="th-host-copy tk-run-copy" data-tk-copy="${esc(taskIdOf(row))}"><span>Copy prompt</span><span>for your agent</span></button></div>`
-      + `${caption ? `<div class="tk-run-caption${rememberedCaption ? " remembered" : ""}">${esc(caption)}</div>` : ""}${wide ? "" : folders}</div>`;
+    return `<div class="tk-run${open ? " picking" : ""}">${where}`
+      + `<div class="tk-run-go"><span class="tk-run-marks" role="group" aria-label="Which app runs it">${marks}</span>`
+      + `<button type="button" class="tk-run-exec" data-task-run="${esc(st.id)}" data-provider="${chosen}" title="${esc(verb)}" aria-label="Execute: ${esc(verb)}"${open ? ' aria-expanded="true"' : ""}>Execute</button>`
+      + `<button type="button" class="tk-run-copy" data-tk-copy="${esc(taskIdOf(row))}">Copy prompt for your agent</button>`
+      + `${captions.map((text) => `<div class="tk-run-caption">${esc(text)}</div>`).join("")}</div>${wide ? "" : folders}</div>`;
   }
-  // The reader runs a Task the way its card does (Shane, 2026-10-08): one
-  // icon per coding app, the folder when the Task names one here, the folder
-  // list when it doesn't. Execute stays only where no plan can be read.
+  // The reader runs a Task the way its card does, from the same Run block. The
+  // older Execute and its full question stay only where no plan can be read.
   function taskReaderRunHtml(row) {
     const run = taskRunBlockHtml(row);
     const prep = taskPrepHtml(row);
@@ -12270,15 +12399,30 @@
   // stands in, so the card never jumps empty.
   function taskAgentAreaHtml(row, wide = null) {
     const run = taskRunBlockHtml(row, wide);
-    if (run && !run.startsWith('<div class="tk-run-plan"')) return `${taskPrepHtml(row)}${run}`;
+    if (run && !run.startsWith('<div class="tk-run-plan"')) {
+      const prep = taskPrepHtml(row);
+      if (wide && prep) { wide.prep.push(prep); return run; }
+      return `${prep}${run}`;
+    }
     return `${run}${taskAgentRowHtml(row)}`;
   }
-  // A tap on an app: with the folder known, run it there; otherwise open
-  // (or close) that app's folder list.
+  // An icon chooses the app. An open folder list follows it to that app, or
+  // closes when that app has nothing to ask.
+  function taskRunChoose(id, provider, rerender) {
+    const plan = taskRunPlans.get(id);
+    if (!plan) return;
+    taskRunChosen.set(id, provider);
+    if (taskRunPicking.has(id)) {
+      if (taskRunDirect(plan, provider)) taskRunPicking.delete(id); else taskRunPicking.set(id, provider);
+    }
+    rerender();
+  }
+  // Execute: with the folder known, run it there; otherwise open (or close)
+  // the chosen app's folder list.
   function taskRunTap(id, provider, rerender) {
     const plan = taskRunPlans.get(id);
     if (!plan) return;
-    const direct = plan.folder && (plan.options || []).find((option) => option.provider === provider && option.cwd === plan.folder.cwd);
+    const direct = taskRunDirect(plan, provider);
     if (direct) { runNativeExecute(id, rerender, { provider, cwd: direct.cwd }); return; }
     if (taskRunPicking.get(id) === provider) taskRunPicking.delete(id); else taskRunPicking.set(id, provider);
     rerender();
@@ -12510,6 +12654,91 @@
   // the claim lifecycle (Claim · Unclaim · Release) plus Done. On the
   // card the Task runs from the Run block's app icons (Shane, 2026-10-08);
   // the reader has Execute, captioned, under the ladder.
+  // Done and Reject sit in a More menu where the Task can run from here, as on
+  // the phone (Shane, 2026-12-18): running it is the way forward, and closing it
+  // by hand is the exception. On the card the button ends the state line; on the
+  // open Task's page it is in the top bar. Accounts without Execute keep the two
+  // buttons, as their phones do.
+  function taskMoreOffered(row, st) {
+    return Boolean(payload.features?.taskExecution) && Boolean(row && row.request !== false) && !st.over && st.tone !== "started"
+      && !taskIsMine(row) && !taskChannelClaim(row) && !taskAsking.has(taskIdOf(row)) && !aeRunFor(row);
+  }
+  function taskMoreHtml(row) {
+    const id = taskIdOf(row);
+    const open = Boolean(taskMoreFor) && taskMoreFor.id === id;
+    return `<button type="button" class="tk-more" data-task-more="${esc(id)}" data-stop="1" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="${open}" aria-controls="taskMoreMenu"${taskBusy.has(id) ? " disabled" : ""}><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="14" cy="9" r="1.3"/></svg></button>`;
+  }
+  let taskMoreFor = null; // { id, rerender } while the menu is open
+  function taskMoreMenuEl() {
+    const menu = document.getElementById("taskMoreMenu");
+    if (!menu || menu.dataset.wired === "1") return menu;
+    menu.dataset.wired = "1";
+    const buttons = () => [...menu.querySelectorAll("button")];
+    menu.addEventListener("pointerdown", (event) => { if (event.target.closest("button")) event.preventDefault(); });
+    menu.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const pick = event.target.closest("[data-task-more-verb]");
+      const open = taskMoreFor;
+      if (!pick || !open) return;
+      menu.hidePopover();
+      void taskVerb(pick.getAttribute("data-task-more-verb"), open.id, open.rerender);
+    });
+    menu.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault(); event.stopPropagation();
+        const trigger = taskMoreTrigger();
+        menu.hidePopover(); trigger?.focus();
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const list = buttons();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : (list.indexOf(document.activeElement) + step + list.length) % list.length;
+        list[next]?.focus({ preventScroll:true });
+      }
+    });
+    menu.addEventListener("toggle", () => {
+      if (menu.matches(":popover-open")) return;
+      taskMoreFor = null;
+      for (const trigger of document.querySelectorAll("[data-task-more]")) trigger.setAttribute("aria-expanded", "false");
+    });
+    return menu;
+  }
+  function taskMoreTrigger() {
+    if (!taskMoreFor) return null;
+    return [...document.querySelectorAll("[data-task-more]")].find((button) => button.getAttribute("data-task-more") === taskMoreFor.id && button.getClientRects().length) || null;
+  }
+  function followTaskMore(scroller) {
+    const trigger = taskMoreTrigger();
+    if (!trigger || !scroller?.contains?.(trigger)) return;
+    const menu = document.getElementById("taskMoreMenu");
+    const at = trigger.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect ? scroller.getBoundingClientRect() : { top:0, bottom:window.innerHeight };
+    if (at.bottom <= view.top || at.top >= view.bottom) menu.hidePopover();
+    else positionMessageSideMenu(menu, trigger);
+  }
+  function wireTaskMore(scope, rerender) {
+    for (const trigger of scope.querySelectorAll("[data-task-more]")) {
+      trigger.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const menu = taskMoreMenuEl();
+        if (!menu) return;
+        if (menu.matches(":popover-open")) { menu.hidePopover(); return; }
+        taskMoreFor = { id:String(trigger.getAttribute("data-task-more") || ""), rerender };
+        taskInstructionsFocus = null; // the person is in the menu now: a repaint leaves the focus there
+        menu.showPopover();
+        positionMessageSideMenu(menu, trigger);
+        trigger.setAttribute("aria-expanded", "true");
+        menu.querySelector("button")?.focus({ preventScroll:true });
+      });
+    }
+    // A repaint under the open menu: keep it beside its button, or close it
+    // when the Task no longer offers one.
+    if (!taskMoreFor) return;
+    const trigger = taskMoreTrigger();
+    const menu = document.getElementById("taskMoreMenu");
+    if (trigger) positionMessageSideMenu(menu, trigger);
+    else if (scope.isConnected) menu.hidePopover();
+  }
   function taskVerbsHtml(row, st, { surface = "chat" } = {}) {
     const id = taskIdOf(row);
     if (st.over) return "";
@@ -12534,6 +12763,7 @@
       return verbs(`${taskBtn("Release", "ghost", at("release"), busy)}${taskBtn(done, "primary", at("done"), busy)}`);
     }
     if (st.tone === "started") return verbs(`${taskBtn("Cancel", "ghost", at("cancel"), busy)}${taskBtn(done, "primary", at("done"), busy)}`);
+    if (taskMoreOffered(row, st)) return surface === "reader" ? "" : verbs(taskMoreHtml(row));
     return verbs(`${taskBtn("Reject", "ghost", at("reject"), busy)}${taskBtn(done, "primary", at("done"), busy)}`);
   }
   // Reject asks for a word before it refuses; Cancel and Done too. One line
@@ -12834,7 +13064,7 @@
     const open = `<div class="tk-footer" data-stop="1" data-task-card="${esc(taskIdOf(row))}">`;
     // Auto-execute: the run takes the footer on the host’s copy (4a–4f), the
     // host agent’s progress on the sender’s (6d–6f).
-    const aeRun = aeRunBlockHtml(row, st);
+    const aeRun = aeRunBlockHtml(row, st, wide);
     if (aeRun) return `${open.replace("tk-footer", "tk-footer ae-footer")}${aeRun}${taskNoteHtml(row)}</div>`;
     if (aeHasUpdates(row)) return `${open}${aeSenderHtml(row, st)}${taskNoteHtml(row)}</div>`;
     if (!mine && st.over) return `${open}<div class="tk-foot ${st.tone}">${taskSettledLineHtml(row, st)}</div>${taskNoteHtml(row)}</div>`;
@@ -12950,7 +13180,7 @@
     return (ae.overview?.runs || []).find((run) => run.id === runId)
       || (payload.relays || []).map((row) => row.autoExecute).find((run) => run && run.id === runId) || null;
   }
-  function aeRunBlockHtml(row, st) {
+  function aeRunBlockHtml(row, st, wide = null) {
     const run = aeRunFor(row);
     if (!run || taskIsMine(row)) return "";
     const id = taskIdOf(row);
@@ -12959,9 +13189,13 @@
     const doneHtml = st.over ? "" : `<button type="button" class="ae-btn line" data-task-verb="done" data-task-id="${esc(id)}"${busy ? " disabled" : ""}>Done</button>`;
     const verbsHtml = asking ? `<div class="ae-actions">${taskVerbsHtml(row, st)}</div>${taskAskRowHtml(row)}` : "";
     const error = ae.runErrors.get(run.id);
+    // The view shows the check only on a held run; on a wide card it goes
+    // under the words, like the check before Execute.
+    let riskHtml = run.state === "held_risk" || run.state === "held_folder" ? taskRiskHtml(row) : "";
+    if (wide && riskHtml) { wide.prep.push(`<div class="tk-prep">${riskHtml}</div>`); riskHtml = ""; }
     return AEView.runBlockHtml(run, {
       now:Date.now(), sender:taskOtherName(row) || run.senderName, host:aeHostName(),
-      riskHtml:taskRiskHtml(row), resultHtml:taskResultLinkHtml(row, st), doneHtml, asking:Boolean(asking) && !st.over, verbsHtml,
+      riskHtml, resultHtml:taskResultLinkHtml(row, st), doneHtml, asking:Boolean(asking) && !st.over, verbsHtml,
       busy:ae.runBusy.has(run.id),
       answerHtml:`<textarea class="ae-answer" rows="2" maxlength="4000" data-ae-answer-text="${esc(run.id)}" aria-label="Your answer" placeholder="Your answer"></textarea>`,
       errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "",
@@ -13010,6 +13244,205 @@
       errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "" });
   }
 
+  // ---------- AGENT CHAT (docs/AUTO_EXECUTE.md, "Chat") ----------
+  // The approved canvas "Chat to my agent" (2026-12-18) is the spec, frames 4b
+  // and 4c: the chats people you cover have with your agent, as rows in the
+  // Inbox, and reading along. agent-chat-view.cjs draws it; the same gate as
+  // Auto-execute, because a chat belongs to a permission.
+  const ACView = globalThis.RelayAgentChatView || null;
+  const ac = {
+    chats:[], listAt:0, listLoading:false, id:"", detail:null, earlier:[], hasEarlier:null, error:"", loading:false, loadedAt:0,
+    open:new Set(), openFiles:new Set(), drafts:new Map(), answers:new Map(), menu:false, busy:false, busyTurn:"", turnError:null, sending:false, sendError:"", returnTo:"relays",
+  };
+  async function acCall(method, ...args) {
+    try { return (await window.relay.agentChat?.(method, ...args)) || { ok:false, error:"Relay didn’t answer." }; }
+    catch (error) { return { ok:false, error:(error && error.message) || String(error) }; }
+  }
+  function acRows() { return aeOn() && ACView ? ac.chats.filter((chat) => chat.role === "owner" && chat.hasMessages) : []; }
+  // The chats join the Inbox by their newest word, like any conversation.
+  function acListHtml(visible) {
+    const rows = visible.map((row) => ({ at:Date.parse(row.latestAt) || 0, html:relayIdentityRowHtml(row) }));
+    const last = rows.length && hasMoreThreads ? rows[rows.length - 1].at : 0;
+    for (const chat of acRows()) {
+      const at = Date.parse(chat.updatedAt) || 0;
+      if (at < last) continue;
+      const before = rows.findIndex((row) => row.at < at);
+      rows.splice(before < 0 ? rows.length : before, 0, { at, html:ACView.rowHtml(chat, { time:AEView.sameDay(new Date(chat.updatedAt), new Date()) ? AEView.clockAmPm(chat.updatedAt) : timeAgo(chat.updatedAt) }) });
+    }
+    return rows.map((row) => row.html).join("");
+  }
+  async function acLoadList() {
+    if (!aeOn() || ac.listLoading) return;
+    ac.listLoading = true; ac.listAt = Date.now();
+    const result = await acCall("agentChats");
+    ac.listLoading = false;
+    if (!result.ok || !Array.isArray(result.result?.chats)) return;
+    const changed = JSON.stringify(result.result.chats) !== JSON.stringify(ac.chats);
+    ac.chats = result.result.chats;
+    if (changed && !peeking && (activeView === "relays" || (wideLayoutActive() && wideSideTab() === "relays"))) renderRelays();
+  }
+  async function acLoad() {
+    const id = ac.id;
+    if (!id || ac.loading) return;
+    ac.loading = true;
+    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+    const result = await acCall("agentChat", id, { dayStart:dayStart.toISOString() });
+    ac.loading = false; ac.loadedAt = Date.now();
+    if (ac.id !== id) return;
+    if (result.ok && result.result?.chat) {
+      ac.detail = result.result; ac.error = "";
+      if (result.result.chat.unreadCount > 0) void acCall("agentChatRead", id);
+    } else ac.error = result.error || "Couldn’t load the chat.";
+    acPaint();
+  }
+  function acTick() {
+    const shown = activeView === "agentchat" && ac.id;
+    const busy = shown && (ac.detail?.messages || []).some((message) => message.state === "queued" || ACView.ACTIVE.includes(message.state));
+    if (shown && (busy || Date.now() - ac.loadedAt > 15_000)) void acLoad();
+    if (Date.now() - ac.listAt > (ac.chats.some((chat) => chat.active) ? 6_000 : 20_000)) void acLoadList();
+  }
+  function acOpen(id) {
+    if (!id || !aeOn()) return;
+    if (ac.id !== id) Object.assign(ac, { detail:null, earlier:[], hasEarlier:null, error:"", turnError:null, sendError:"" });
+    if (activeView !== "agentchat") ac.returnTo = ["relays", "sessions"].includes(activeView) ? activeView : "relays";
+    ac.id = id; ac.menu = false; ac.follow = true;
+    activeView = "agentchat"; commitNavigation();
+    void acLoad();
+  }
+  function acBack() { activeView = ac.returnTo || "relays"; ac.id = ""; commitNavigation(); }
+  function acFullDetail() {
+    if (!ac.detail) return null;
+    const shown = new Set(ac.detail.messages.map((message) => message.id));
+    return { ...ac.detail, messages:[...ac.earlier.filter((message) => !shown.has(message.id)), ...ac.detail.messages], hasMore:ac.hasEarlier ?? ac.detail.hasMore };
+  }
+  function acRender() {
+    if (!ACView || !ac.id) return;
+    if (agentChatViewEl.dataset.chat !== ac.id || !agentChatViewEl.querySelector("#acText")) {
+      agentChatViewEl.dataset.chat = ac.id;
+      agentChatViewEl.innerHTML = `<div class="ae-head ac-head" id="acHead"></div><div class="ac-history" id="acHistory" aria-live="polite"></div><div class="ac-composer"><div class="ac-compose-row"><textarea id="acText" rows="1" maxlength="20000" placeholder="Message" aria-label="Message"></textarea><button type="button" class="ae-btn primary" data-ac-send="1">Send</button></div><span class="ac-note" id="acNote"></span></div>`;
+      agentChatViewEl.querySelector("#acText").value = ac.drafts.get(ac.id) || "";
+    }
+    acPaint();
+  }
+  // Repaint only what changed, and never the box being typed in.
+  function acPaint() {
+    if (activeView !== "agentchat" || !ac.id) return;
+    const head = document.getElementById("acHead"), history = document.getElementById("acHistory"), note = document.getElementById("acNote");
+    if (!head || !history) return;
+    const detail = acFullDetail();
+    const chat = detail?.chat || ac.chats.find((entry) => entry.id === ac.id) || null;
+    const put = (el, html) => { if (el.dataset.html === html) return false; el.dataset.html = html; el.innerHTML = html; return true; };
+    put(head, chat ? ACView.headHtml(chat, { busy:ac.busy, menu:ac.menu }) : `<button type="button" class="ae-back" aria-label="Back" data-ac-back="1">${AEView.ICON.back()}</button>`);
+    const atEnd = ac.follow || history.scrollHeight - history.scrollTop - history.clientHeight < 40;
+    const typing = document.activeElement?.hasAttribute?.("data-ac-answer-text") ? document.activeElement : null;
+    const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
+    const html = detail ? ACView.historyHtml(detail, { now:Date.now(), md:mdToHtml, open:ac.open, openFiles:ac.openFiles, busyTurn:ac.busyTurn, turnError:ac.turnError })
+      : `<p class="ae-quiet">${esc(ac.error || "Loading…")}</p>`;
+    if (put(history, html)) {
+      for (const field of history.querySelectorAll("[data-ac-answer-text]")) {
+        field.value = ac.answers.get(field.getAttribute("data-ac-answer-text")) || "";
+        if (caret) { field.focus({ preventScroll:true }); field.setSelectionRange(caret[0], caret[1]); }
+      }
+      if (atEnd) history.scrollTop = history.scrollHeight;
+    }
+    if (detail) ac.follow = false;
+    const words = ac.sendError || (chat ? ACView.composerNote(chat) : "");
+    if (note.textContent !== words) note.textContent = words;
+    note.classList.toggle("ae-error", Boolean(ac.sendError));
+    agentChatViewEl.querySelector("[data-ac-send]").disabled = ac.sending;
+    acSizeComposer();
+  }
+  function acSizeComposer() {
+    const box = document.getElementById("acText");
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(120, box.scrollHeight + 2)}px`;
+  }
+  async function acSend() {
+    const id = ac.id, text = String(ac.drafts.get(id) || "").trim();
+    if (!id || !text || ac.sending) return;
+    // One key per try at these words: a retry after a dropped reply never sends twice.
+    if (ac.sendKey?.id !== id || ac.sendKey?.text !== text) ac.sendKey = { id, text, key:`pill-${crypto.randomUUID()}` };
+    ac.sending = true; ac.sendError = ""; acPaint();
+    const result = await acCall("agentChatSend", id, { text, idempotencyKey:ac.sendKey.key });
+    ac.sending = false;
+    if (!result.ok) { ac.sendError = result.error || "That didn’t reach Relay. Try again."; acPaint(); return; }
+    ac.sendKey = null; ac.drafts.delete(id); ac.follow = true;
+    const box = document.getElementById("acText");
+    if (box && ac.id === id) box.value = "";
+    ac.loading = false;
+    await acLoad();
+    void acLoadList();
+  }
+  async function acTurn(messageId, call) {
+    ac.busyTurn = messageId; ac.turnError = null; acPaint();
+    const result = await call();
+    ac.busyTurn = "";
+    if (!result.ok) ac.turnError = { id:messageId, text:result.error || "That didn’t reach Relay. Try again." };
+    acPaint();
+    await acLoad();
+    void acLoadList();
+    return result;
+  }
+  async function acClick(target) {
+    const attr = (name) => target.getAttribute(name);
+    const toggle = (set, key) => { if (!set.delete(key)) set.add(key); acPaint(); };
+    const chat = ac.detail?.chat;
+    if (target.matches("a[href]")) { window.relay.openUrl?.(target.href); return; }
+    if (attr("data-ac-open") !== null) { acOpen(attr("data-ac-open")); return; }
+    if (attr("data-ac-back") !== null) { acBack(); return; }
+    if (attr("data-ac-menu") !== null) { ac.menu = !ac.menu; acPaint(); return; }
+    if (attr("data-ac-send") !== null) { void acSend(); return; }
+    if (attr("data-ac-fold") !== null) { toggle(ac.open, attr("data-ac-fold")); return; }
+    if (attr("data-ac-changes") !== null) { toggle(ac.openFiles, attr("data-ac-changes")); return; }
+    if (attr("data-ac-link") !== null) { if (/^https?:\/\//i.test(attr("data-ac-link"))) window.relay.openUrl?.(attr("data-ac-link")); return; }
+    if (attr("data-ac-file") !== null) {
+      const result = await acCall("agentChatAttachment", ac.id, attr("data-ac-file"));
+      if (result.ok && /^https?:\/\//i.test(result.result?.url || "")) window.relay.openUrl?.(result.result.url);
+      return;
+    }
+    if (attr("data-ac-pause") !== null && chat?.permissionId) {
+      ac.busy = true; acPaint();
+      await aePermissionPatch(chat.permissionId, { paused:attr("data-ac-pause") === "on" });
+      ac.busy = false; await acLoad(); return;
+    }
+    if (attr("data-ac-edit") !== null) {
+      await aeLoad({ force:true });
+      const permission = (ae.overview?.permissions || []).find((entry) => entry.id === attr("data-ac-edit"));
+      if (permission) void aeStartForm({ permission });
+      return;
+    }
+    if (attr("data-ac-usage") !== null) { aeOpenUsage(""); return; }
+    if (attr("data-ac-stop") !== null) { void acTurn(attr("data-ac-stop"), () => acCall("agentChatStop", ac.id, attr("data-ac-stop"))); return; }
+    if (attr("data-ac-session") !== null) {
+      const message = ac.detail?.messages.find((entry) => entry.id === attr("data-ac-session"));
+      const result = message ? await window.relay.autoExecuteOpenSession?.(message) : null;
+      if (message && !result?.ok) { ac.turnError = { id:message.id, text:result?.error || "Couldn’t open the session." }; acPaint(); }
+      return;
+    }
+    if (attr("data-ac-answer") !== null) {
+      const id = attr("data-ac-message"), kind = attr("data-ac-answer");
+      const answer = { kind };
+      if (kind === "answer") {
+        answer.text = String(ac.answers.get(id) || "").trim();
+        if (!answer.text) { ac.turnError = { id, text:"Write an answer first." }; acPaint(); return; }
+      } else if (attr("data-ac-option")) answer.optionId = attr("data-ac-option");
+      const result = await acTurn(id, () => aeCall("autoExecuteAnswer", id, answer));
+      if (result.ok) ac.answers.delete(id);
+      return;
+    }
+    if (attr("data-ac-earlier") !== null) {
+      const first = acFullDetail()?.messages[0];
+      const result = first ? await acCall("agentChat", ac.id, { before:first.id }) : null;
+      if (result?.ok) {
+        const history = document.getElementById("acHistory"), fromEnd = history.scrollHeight - history.scrollTop;
+        ac.earlier = [...result.result.messages, ...ac.earlier]; ac.hasEarlier = result.result.hasMore;
+        acPaint();
+        history.scrollTop = history.scrollHeight - fromEnd;
+      }
+    }
+  }
+
   // --- Settings (1e, 3b) and the form (2c, 2d) ---
   function aeSettingsRowHtml() {
     if (!aeOn()) return "";
@@ -13027,7 +13460,7 @@
     if (!ae.form || !ae.draft) {
       return `<div class="ae-page" data-stop="1"><div class="ae-head"><button type="button" class="ae-back" aria-label="Back" data-ae-form-cancel="1"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button><span class="ae-head-copy"><span class="ae-head-title">New Auto-execute permission</span></span></div><p class="ae-quiet">${esc(ae.formError || "Loading…")}</p></div>`;
     }
-    const ctx = { thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission(), editing:Boolean(ae.editing), adding:ae.adding, error:ae.formError, busy:ae.accepting, selfUserId:payload.account?.userId || "" };
+    const ctx = { thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission(), editing:Boolean(ae.editing), adding:ae.adding, error:ae.formError, busy:ae.accepting, selfUserId:payload.account?.userId || "", host:aeHostName() };
     return ae.page === "allow" ? AEView.formStepTwoHtml(ae.form, ae.draft, ctx) : AEView.formStepOneHtml(ae.form, ae.draft, ctx);
   }
   function aePaintPage(host) {
@@ -13243,9 +13676,13 @@
       // In progress), then your verbs. No ladder, no roster, no helper.
       const position = taskIsEveryone(row) ? taskEveryonePositionHtml(row) : "";
       const line = position || (st.tone === "started" ? `<span class="tk-state">${taskMarkHtml(st.tone)}<span class="tk-text">${esc(st.text)}</span></span>` : "");
+      const verbs = taskVerbsHtml(row, st, { surface: "reader" });
+      const note = taskNoteHtml(row);
+      // The verbs are in the bar's More menu and nothing else is left to say.
+      if (!line && !verbs && !note) return "";
       // Nothing to say beside the verbs (a direct Task, not started): the
       // verbs stand on their own under the letter, with no box around them.
-      return `<div class="tk-status lean ${line ? "" : "bare "}${st.tone}" ${card}><div class="tk-row">${line}${taskVerbsHtml(row, st, { surface: "reader" })}</div>${taskAskRowHtml(row)}${taskNoteHtml(row)}</div>`;
+      return `<div class="tk-status lean ${line ? "" : "bare "}${st.tone}" ${card}><div class="tk-row">${line}${verbs}</div>${taskAskRowHtml(row)}${note}</div>`;
     }
     // An Everyone Task: the roster grouped by state in place of the ladder,
     // with the viewer's own row as a strip above it.
@@ -13397,8 +13834,8 @@
         button.disabled = true;
         try {
           const result = await window.relay.taskExecuteStopWaiting(id);
-          if (!result?.ok) setRowNote(id, result?.error || "Could not stop waiting.", "err");
-        } catch (error) { setRowNote(id, error.message || "Could not stop waiting.", "err"); }
+          if (!result?.ok) setRowNote(id, result?.error || "Could not stop it.", "err");
+        } catch (error) { setRowNote(id, error.message || "Could not stop it.", "err"); }
         rerender();
       });
     }
@@ -13409,7 +13846,19 @@
         rerender();
       });
     }
-    // The Run block: an app's icon runs the Task, or opens that app's folder list.
+    // The Run block: an icon chooses the app; Execute runs the Task in it, or
+    // opens its folder list. The repaint keeps the keyboard where it was.
+    for (const button of scope.querySelectorAll("[data-task-run-app]")) {
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const id = String(button.getAttribute("data-task-run-app") || "");
+        const provider = String(button.getAttribute("data-provider") || "");
+        const focused = document.activeElement === button;
+        taskRunChoose(id, provider, rerender);
+        if (!focused || button.isConnected) return;
+        [...document.querySelectorAll("[data-task-run-app]")].find((next) => next.getAttribute("data-task-run-app") === id && next.getAttribute("data-provider") === provider && next.getClientRects().length)?.focus({ preventScroll: true });
+      });
+    }
     for (const button of scope.querySelectorAll("[data-task-run]")) {
       button.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -13429,7 +13878,7 @@
         event.stopPropagation();
         const id = String(button.getAttribute("data-tk-copy") || "");
         const row = taskRowById(id) || { id };
-        // The Run block's Copy is two lines; put back whatever it said.
+        // Put back whatever it said.
         const label = button.innerHTML;
         try {
           await navigator.clipboard.writeText(pullSentenceFor(row, row));
@@ -13444,6 +13893,7 @@
         taskVerb(String(button.getAttribute("data-task-verb") || ""), String(button.getAttribute("data-task-id") || ""), rerender);
       });
     }
+    wireTaskMore(scope, rerender);
     // "97 more" and "N results" are doors: they open the expanded Task at the roster.
     for (const button of scope.querySelectorAll("[data-task-roster-open]")) {
       button.addEventListener("click", (event) => {
@@ -13507,9 +13957,8 @@
   // run sat under "Running" forever. The row's own receipts answer it: a
   // completion stamp means done, a start stamp means running. Parking is the
   // one genuinely local choice, and only until the run actually starts.
-  // Each vendor's own modes, in plain words. "Ask me first" is the honest name
-  // for a mode that stops mid-run; "Do the work" is bypass, and it is the
-  // default because pressing Start already said yes (David's rule).
+  // Each vendor's own modes, in plain words, matching TASK_MODES in
+  // relay-settings.cjs, which says why Claude's Bypass is not offered.
   const PERM_VENDORS = [
     {
       key: "claude",
@@ -13521,7 +13970,6 @@
         { id: "auto", name: "Auto" },
         { id: "default", name: "Ask before each step" },
         { id: "acceptEdits", name: "Accept edits" },
-        { id: "bypassPermissions", name: "Bypass permissions" },
         // Plan is NOT offered: it stops the agent from executing at all, and a
         // request is a job someone sent to be DONE. A run that only plans has
         // not done it (David).
@@ -13541,9 +13989,14 @@
   ];
   const PERM_DEFAULTS = { claude: "auto", codex: "full" };
   function permMode(vendor) {
+    // A saved mode that is no longer offered reads as the default, as it does
+    // in relay-settings.cjs.
+    const modes = PERM_VENDORS.find((entry) => entry.key === vendor)?.modes || [];
+    const offered = (mode) => modes.some((entry) => entry.id === mode);
     const stored = storedSettings().taskPermissions?.[vendor];
-    if (stored) return stored;
-    return protoPref(`proto.perm.${vendor}`, PERM_DEFAULTS[vendor] || "");
+    if (offered(stored)) return stored;
+    const older = protoPref(`proto.perm.${vendor}`, "");
+    return offered(older) ? older : PERM_DEFAULTS[vendor] || "";
   }
   // THE RECEIPT is the state. main stamps agentHandoff on the row
   // (starting → running | failed) and the pill keeps a short-lived local copy
@@ -15542,6 +15995,7 @@
         </button>
         <span class="reader-name">${esc(barName)}</span>
         ${sentLinkMoreHtml(r)}
+        ${request && !r.outbound && taskMoreOffered(r, taskStateFor(r)) ? taskMoreHtml(r) : ""}
         ${request && taskIsOver(r) ? `<button class="reader-delete" type="button" data-reader-delete="${esc(r.id)}" aria-label="Move task to Recently Deleted" title="Move task to Recently Deleted"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg></button>` : ""}
       </div>
       ${documentList}
@@ -21143,8 +21597,13 @@
       // (Shane, 2026-10-03). A message still sending has no thread to open.
       const opensThread = Boolean(roomReplyThreads && !focusedReplyRoot && textLike && !m.ownedAgent
         && !m.request && !m.pending && !m.deletedAt && !attachmentOnly && !taskEvent && !groupPostingBlocked);
-      const taskWide = m.request && cardsWide ? { pickers:[] } : null;
+      const taskWide = m.request && cardsWide ? { pickers:[], prep:[] } : null;
       const taskFooter = m.request ? taskCardFooterHtml(m, taskWide) : "";
+      // The risk check and the instructions box read as text, so on a wide
+      // card they sit under the words, not in the 236px rail of buttons.
+      const taskWidePrep = taskWide && taskWide.prep.length
+        ? `<div class="tk-wide-prep" data-stop="1" data-task-card="${esc(taskIdOf(m))}">${taskWide.prep.join("")}</div>`
+        : "";
       const taskWidePickers = taskWide && taskWide.pickers.length
         ? `<div class="tk-wide-pick" data-stop="1" data-task-card="${esc(taskIdOf(m))}">${taskWide.pickers.join("")}</div>`
         : "";
@@ -21218,6 +21677,7 @@
         ${hasHostActions && !relayWide ? relayHostActionsHtml(m, { persistent:hostActionsPersistent }) : ""}
         ${relayWide ? cargoHtml : ""}
         ${!textLike && !editingMessage ? chatTimestampHtml(m.at) : ""}
+        ${taskWidePrep}
         ${m.request || relayWide ? "</div>" : ""}
         ${relayRail}
         ${hasHostActions ? `${holdsNews ? replyNewsTrayHtml(m, newsItems, messageById, { thread:replyThreadRepliesFor(m) }) : ""}${replyThreadSummaryHtml(m, replyThreadRepliesFor(m), { strip:true, quiet:holdsNews })}` : newsInBubble}
@@ -25552,6 +26012,7 @@
     if (wide && activeView === "reader" && readerId) {
       lit.push(`#relaysList .row[data-id=${q(readerId)}]`, `#relaysList .row[data-sent-id=${q(readerId)}]`);
     }
+    if (wide && activeView === "agentchat" && ac.id) lit.push(`#relaysList .relay-row[data-ac-open=${q(ac.id)}]`);
     if (wide && activeView === "sessions") lit.push(`#sessionsSide [data-sx-open=${q(SessionsView.treeLit(sessionsCtx()) || "-")}]`);
     wideLitSelector = lit.join(", ");
     const css = lit.length ? `.card.wide :is(${lit.join(", ")}) { background:var(--wash-2); }
@@ -25567,6 +26028,7 @@
       : activeView === "threads" ? threadsSource
       : activeView === "contacts" ? "contacts"
       : activeView === "reader" ? (readerSource || "relays")
+      : activeView === "agentchat" ? "relays"
       : activeView;
     for (const tab of tabEls) {
       const view = tab.getAttribute("data-view");
@@ -25615,6 +26077,8 @@
     chatViewEl.classList.toggle("hidden", wide || activeView !== "chat");
     threadsViewEl.classList.toggle("hidden", activeView !== "threads");
     sentViewEl.classList.toggle("hidden", wide || activeView !== "sent");
+    agentChatViewEl.classList.toggle("hidden", activeView !== "agentchat");
+    scrollEl.classList.toggle("agent-chat-active", activeView === "agentchat");
     syncWidePane();
     readerViewEl.classList.toggle("hidden", activeView !== "reader");
     if (activeView !== "reader") readerStatusMotion.clear();
@@ -25794,9 +26258,30 @@
   window.addEventListener("online", syncChatTypingContext);
   continuousMotionListeners.add(syncChatTypingContext);
 
+  // An agent chat’s buttons and fields (its state and helpers sit with Auto-execute’s).
+  document.addEventListener("click", (event) => {
+    const target = event.target?.closest?.("[data-ac-open],[data-ac-back],[data-ac-pause],[data-ac-menu],[data-ac-edit],[data-ac-usage],[data-ac-file],[data-ac-link],[data-ac-changes],[data-ac-fold],[data-ac-answer],[data-ac-stop],[data-ac-session],[data-ac-earlier],[data-ac-send],#agentChatView a[href]");
+    if (!aeOn()) return;
+    if (ac.menu && !target?.hasAttribute?.("data-ac-menu")) { ac.menu = false; acPaint(); }
+    if (!target) return;
+    event.stopPropagation(); event.preventDefault();
+    if (!target.disabled) void acClick(target);
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.target?.matches?.(".ac-row") && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); acOpen(event.target.getAttribute("data-ac-open")); return; }
+    if (event.target?.id === "acText" && event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void acSend(); return; }
+    if (event.key === "Escape" && activeView === "agentchat" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); acBack(); }
+  }, true);
+  document.addEventListener("input", (event) => {
+    if (event.target?.id === "acText") { ac.drafts.set(ac.id, event.target.value); acSizeComposer(); }
+    else if (event.target?.hasAttribute?.("data-ac-answer-text")) ac.answers.set(event.target.getAttribute("data-ac-answer-text"), event.target.value);
+  }, true);
+  // Steps arrive without waking the pill, so an open chat asks while the agent works.
+  setInterval(() => { if (aeOn() && rendererSurfaceActive()) acTick(); }, 3000);
+
   // Auto-execute’s buttons and fields (its state and helpers sit with the Task card).
   document.addEventListener("click", async (event) => {
-    const target = event.target?.closest?.("[data-ae-always],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-runs],[data-ae-edit],[data-ae-pause],[data-ae-resume],[data-ae-pause-all],[data-ae-new],[data-ae-open-task],[data-ae-open-agents],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-form-cancel],[data-ae-form-next],[data-ae-form-edit],[data-ae-form-accept],[data-ae-principal-adding],[data-ae-principal-add],[data-ae-principal-remove],[data-ae-folder],[data-ae-folder-browse],[data-ae-provider],[data-ae-mode],[data-ae-hold],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
+    const target = event.target?.closest?.("[data-ae-always],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-runs],[data-ae-edit],[data-ae-pause],[data-ae-resume],[data-ae-pause-all],[data-ae-new],[data-ae-open-task],[data-ae-open-agents],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-form-cancel],[data-ae-form-next],[data-ae-form-edit],[data-ae-form-accept],[data-ae-principal-adding],[data-ae-principal-add],[data-ae-principal-remove],[data-ae-folder],[data-ae-folder-browse],[data-ae-provider],[data-ae-mode],[data-ae-hold],[data-ae-chat],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
     if (!target || !aeOn()) return;
     event.stopPropagation();
     event.preventDefault();
@@ -25906,6 +26391,11 @@
       repaintForm(); return;
     }
     if (attr("data-ae-mode") !== null) { draft.mode = attr("data-ae-mode"); repaintForm(); return; }
+    if (attr("data-ae-chat") !== null) {
+      draft.chat = draft.chat !== true;
+      if (draft.chat && !String(draft.chatAbout || "").trim()) draft.chatAbout = AEView.suggestedAbout(ae.form, draft);
+      repaintForm(); return;
+    }
     if (attr("data-ae-hold") !== null) { draft.holdHighRisk = draft.holdHighRisk === false; repaintForm(); return; }
   }, true);
   document.addEventListener("input", (event) => {
@@ -26060,6 +26550,7 @@
       if (activeView === "relays") { /* painted above */ }
       else if (activeView === "threads") renderThreads();
       else if (activeView === "sent") renderSent();
+      else if (activeView === "agentchat") acRender();
       else if (activeView === "reader") renderReader();
       else if (activeView === "settings" && enteringView) renderSettings();
       surfacePaintCount += 1;
@@ -26113,6 +26604,8 @@
     return id || email;
   }
   function clearCanonicalAccountCaches() {
+    Object.assign(ac, { chats:[], listAt:0, id:"", detail:null, earlier:[], hasEarlier:null, error:"", turnError:null, sendError:"", sendKey:null });
+    ac.drafts.clear(); ac.answers.clear();
     nativeExecuteBusy.clear();
     nativeExecuteChoice.clear();
     taskCardNotes.clear();
@@ -26246,6 +26739,9 @@
     // The Agents badge is a live hosted count, not part of the state file: load
     // it once the account's entitlement is known so the tab is honest unopened.
     if (sessionsEnabled() && !sessionsState.loaded && !sessionsState.inFlight && !sessionsState.error) loadSessions({ quiet:true });
+    // A message in an agent chat wakes the pill like any other news.
+    if (aeOn()) { if (Date.now() - ac.listAt > 2000) void acLoadList(); if (activeView === "agentchat" && Date.now() - ac.loadedAt > 1000) void acLoad(); }
+    else if (activeView === "agentchat") { ac.id = ""; activeView = "relays"; }
     // Delivery can happen after navigation. If its room is the visible Chat
     // transcript, receipt of the full payload is itself a read event.
     if (paintSurface) readVisibleChatRoom();

@@ -518,6 +518,7 @@
       permissionMode: draft.mode,
       instructions: String(draft.instructions || "").slice(0, 4000),
       holdHighRisk: draft.holdHighRisk !== false,
+      ...(draft.chat === true || draft.hadChat ? { chat: { enabled: draft.chat === true, about: String(draft.chatAbout || "").trim().slice(0, 80) } } : {}),
       ...(draft.originRelayId ? { originRelayId: draft.originRelayId } : {}),
     };
   }
@@ -529,6 +530,30 @@
     if (!folders.some((folder) => list(draft.folders).includes(folder.path))) return "Tick at least one folder.";
     if (!modeOf(draft.provider, draft.mode)) return "Choose a permission mode.";
     return "";
+  }
+
+  // --- Chat (docs/AUTO_EXECUTE.md, "Chat"; the approved canvas "Chat to my agent", frame 4a) ---
+
+  /** Who gets the chat: "Andrew", "Andrew and Dana", "Everyone on plantpal". */
+  function chatWho(principals) {
+    const people = list(principals).filter((p) => p.kind === "person").map((p) => firstName(p.name) || "Someone");
+    const boards = list(principals).filter((p) => p.kind === "board").map((p) => `everyone on ${p.name || "a board"}`);
+    const words = listNames([...people, ...boards]) || "The person you choose";
+    return { words: words.charAt(0).toUpperCase() + words.slice(1), one: people.length === 1 && !boards.length, several: people.length + boards.length > 1 };
+  }
+  /** "Chess app", from ~/code/chess-app: what the chat is about until you say. */
+  function suggestedAbout(form, draft) {
+    const folder = list(draft?.folders)[0];
+    const name = String(folder || "").replace(/\\/g, "/").split("/").filter(Boolean).pop() || formBoard(form, draft)?.name || "";
+    const words = name.replace(/[-_]+/g, " ").trim();
+    return (words.charAt(0).toUpperCase() + words.slice(1)).slice(0, 80);
+  }
+  function chatBlockHtml(form, draft, ctx = {}) {
+    const on = draft.chat === true;
+    const who = chatWho(namedPrincipals(form, draft));
+    const agent = `${firstName(ctx.host) || "Your"}${firstName(ctx.host) ? "’s" : ""} agent`;
+    const says = `${who.words} ${who.several ? "each get" : "gets"} a chat called “${agent}” and can just type. It uses everything you set here.`;
+    return `<div class="ae-fsec ae-chat"><span class="ae-fsec-title">Let them chat to your agent</span><div class="ae-hold"><span class="ae-fsec-cap">${esc(says)}</span>${switchHtml(on, { "data-ae-chat": "1" }, "Let them chat to your agent")}</div>${on ? `<label class="ae-chat-about">${esc(`What the chat is about, as ${who.one ? who.words : "they"} ${who.one ? "sees" : "see"} it`)}<input class="ae-input" type="text" maxlength="80" data-ae-field="chatAbout"></label>` : ""}</div>`;
   }
 
   function formStepOneHtml(form, draft, ctx = {}) {
@@ -549,6 +574,7 @@
     ];
     const adder = ctx.adding ? `<div class="ae-add-menu">${addable.length ? addable.join("") : '<span class="ae-quiet">Nobody else to add. People on your boards show here.</span>'}</div>` : "";
     html += section("Whose Tasks", "A board covers everyone on it, people who join later too.", `<div class="ae-chips">${chips}<button type="button" class="ae-chip add" data-ae-principal-adding="1" aria-expanded="${ctx.adding ? "true" : "false"}">+ Add</button></div>${adder}`);
+    html += chatBlockHtml(form, draft, ctx);
     // Computer
     const computers = list(form?.computers);
     const nameOf = (entry) => `${entry.name || "A computer"}${entry.deviceId === ctx.thisDeviceId ? " · this one" : ""}`;
@@ -579,16 +605,16 @@
       const on = draft.mode === mode.id;
       const danger = on && neverAsks(provider, mode.id);
       const radio = `<span class="ae-radio${on ? " on" : ""}">${on ? "<span></span>" : ""}</span>`;
-      const warning = danger ? `<span class="ae-mode-warn"><span class="ae-red-icon">${ICON.warn()}</span><span>${esc(`Nothing checks the agent’s steps. A Task from ${who}${/, or /.test(who) ? "," : ""} can make it delete files, push to GitHub, publish the app, or use keys and passwords it finds in the folder. Only the risk check and your instructions stand in the way.`)}</span></span>` : "";
+      const warning = danger ? `<span class="ae-mode-warn"><span class="ae-red-icon">${ICON.warn()}</span><span>${esc(`Nothing checks the agent’s steps. A Task from ${who}${/, or /.test(who) ? "," : ""} can make it delete files, push to GitHub, publish the app, or use keys and passwords it finds in the folder. Only the risk check and your instructions stand in the way.${draft.chat === true ? " Chat messages skip the risk check." : ""}`)}</span></span>` : "";
       return `<button type="button" role="radio" aria-checked="${on ? "true" : "false"}" class="ae-mode${on ? " on" : ""}${danger ? " danger" : ""}" data-ae-mode="${esc(mode.id)}"><span class="ae-mode-row">${radio}<span class="ae-mode-copy"><span class="ae-mode-name">${esc(mode.label)}</span><span class="ae-mode-detail">${esc(mode.detail)}</span></span></span>${warning}</button>`;
     }).join("");
     html += section("Permission mode", esc(`For these runs only; your usual Task permission is ${TASK_PERMISSION_LABEL[usual] || usual || "unchanged"}.`), `<div class="ae-modes" role="radiogroup" aria-label="Permission mode">${modes}</div>`);
     // Instructions
     const length = String(draft.instructions || "").length;
-    html += section("Your instructions for every run", "After the Task in the agent’s prompt; they win where they differ. Skills are fine.",
+    html += section("Your instructions for every run", draft.chat === true ? "In a chat, this is also what the agent keeps to. It steers anything else back." : "After the Task in the agent’s prompt; they win where they differ. Skills are fine.",
       `<textarea class="ae-textarea" rows="5" maxlength="4000" data-ae-field="instructions" aria-label="Your instructions for every run" placeholder="What the agent should do with every Task, in your words"></textarea><span class="ae-count" data-ae-count="instructions">${esc(`${length.toLocaleString("en-US")} / 4,000`)}</span>`);
     // Hold
-    html += section("Hold high-risk Tasks for me", "", `<div class="ae-hold"><span class="ae-fsec-cap">A Task the risk check calls high waits for you. Low and medium start once checked.</span>${switchHtml(draft.holdHighRisk !== false, { "data-ae-hold": "1" }, "Hold high-risk Tasks for me")}</div>`);
+    html += section("Hold high-risk Tasks for me", "", `<div class="ae-hold"><span class="ae-fsec-cap">${draft.chat === true ? "For Tasks. Chat messages skip this check, so replies stay quick." : "A Task the risk check calls high waits for you. Low and medium start once checked."}</span>${switchHtml(draft.holdHighRisk !== false, { "data-ae-hold": "1" }, "Hold high-risk Tasks for me")}</div>`);
     html += `<div class="ae-form-foot"><span class="ae-fsec-cap">Next shows what you’re allowing. Nothing turns on until you accept it.</span>${ctx.error ? `<span class="ae-error">${esc(ctx.error)}</span>` : ""}<div class="ae-form-btns">${btn("Cancel", "line", { "data-ae-form-cancel": "1" })}${btn(`Next${ICON.next()}`, "primary", { "data-ae-form-next": "1" })}</div></div>`;
     return `<div class="ae-page ae-form" data-stop="1">${html}</div>`;
   }
@@ -621,6 +647,10 @@
     let html = backHeadHtml("What you’re allowing", "Step 2 of 2", { "data-ae-form-edit": "1" });
     html += `<div class="ae-allows">`;
     html += para("Who.", `Tasks from ${whoText} start without asking you.`);
+    if (draft.chat === true) {
+      const chat = chatWho(principals);
+      html += para("Chat.", `${b(chat.words)} can also type to your agent at any time, and it starts on each message without asking you or checking its risk. You can read every chat.`);
+    }
     html += para("Where.", `On ${b(computer?.name || "your computer")}, in ${listNames(ticked, "or")} only. Another folder waits for your yes.`);
     html += para("How.", `In ${b(appLabel(provider))} with ${b(mode?.label || draft.mode)}: ${esc(mode?.how || "")}. ${esc(hold)}`);
     html += para("Paid by.", `Your ${b(`${planLabel(provider)} subscription`)}. Runs count against your usage limits. Relay shows an estimate of what each person used.`);
@@ -644,7 +674,7 @@
     return {
       principals, deviceId: computer?.deviceId || "", folders, addedFolders: [], provider,
       mode: computer?.taskPermissions?.[provider] && modeOf(provider, computer.taskPermissions[provider]) ? computer.taskPermissions[provider] : modeOf(provider, usualPermission[provider]) ? usualPermission[provider] : modesOf(provider)[0].id,
-      instructions: "", holdHighRisk: true, boardId: shared?.boardId || boardId || "", ...(relayId ? { originRelayId: relayId } : {}),
+      instructions: "", holdHighRisk: true, chat: false, chatAbout: "", boardId: shared?.boardId || boardId || "", ...(relayId ? { originRelayId: relayId } : {}),
     };
   }
   /** A draft from a permission, to edit it. */
@@ -653,7 +683,7 @@
       principals: list(permission.principals).map((principal) => ({ ...principal })),
       deviceId: permission.deviceId, folders: list(permission.folders).map((folder) => folder.path), addedFolders: [],
       provider: providerOf(permission.provider), mode: permission.permissionMode, instructions: permission.instructions || "",
-      holdHighRisk: permission.holdHighRisk !== false, boardId: permission.boardId || "", name: permission.name,
+      holdHighRisk: permission.holdHighRisk !== false, chat: permission.chat?.enabled === true, hadChat: Boolean(permission.chat), chatAbout: permission.chat?.about || "", boardId: permission.boardId || "", name: permission.name,
     };
   }
 
@@ -693,7 +723,7 @@
       <span class="ae-notice-title">${esc(ctx.title || `${firstName(sender)}’s Task needs you`)}</span>
       <span class="ae-notice-text"><strong>${esc(notice.taskTitle || "The Task")}</strong>${esc(`, from ${sender},${where}${notice.folder ? ` in ${displayFolder(notice.folder)}` : ""}.`)}</span>
       ${notice.needs === "question" && notice.question ? `<span class="ae-notice-text">${esc(`“${notice.question}”`)}</span>` : notice.command ? `<span class="ae-command">${esc(notice.command)}</span>` : ""}
-      ${tail}<span>${btn("Open the Task", resolved ? "line" : "primary", { "data-ae-open-task": notice.taskRelayId })}</span></div>`;
+      ${tail}<span>${notice.agentChatId ? btn("Open the chat", resolved ? "line" : "primary", { "data-ac-open": notice.agentChatId }) : btn("Open the Task", resolved ? "line" : "primary", { "data-ae-open-task": notice.taskRelayId })}</span></div>`;
   }
 
   // --- 8c: usage -------------------------------------------------------------------------
@@ -720,14 +750,14 @@
       const live = run.state === "running";
       const cost = formatUsd(costOf(run.provider, run.usage));
       const minutes = formatDuration(run.usage?.activeMs || (live && run.startedAt ? now - (dateOf(run.startedAt)?.getTime() || now) : 0));
-      return `<button type="button" class="ae-urun" data-ae-open-task="${esc(run.relayId)}"><span class="ae-urun-copy"><span class="ae-urun-title">${esc(run.taskTitle)}</span>${live ? `<span class="ae-urun-sub ae-green">${esc(`● Running · ${minutes}`)}</span>` : `<span class="ae-urun-sub">${esc(`${dayMonth(run.startedAt || run.createdAt)} · ${minutes}`)}</span>`}</span><span class="${live ? "ae-muted" : ""}">${esc(live ? `so far ${cost}` : cost)}</span></button>`;
+      return `<button type="button" class="ae-urun" ${run.agentChatId ? `data-ac-open="${esc(run.agentChatId)}"` : `data-ae-open-task="${esc(run.relayId)}"`}><span class="ae-urun-copy"><span class="ae-urun-title">${esc(run.taskTitle)}</span>${live ? `<span class="ae-urun-sub ae-green">${esc(`● Running · ${minutes}`)}</span>` : `<span class="ae-urun-sub">${esc(`${dayMonth(run.startedAt || run.createdAt)} · ${minutes}`)}</span>`}</span><span class="${live ? "ae-muted" : ""}">${esc(live ? `so far ${cost}` : cost)}</span></button>`;
     }).join("") : '<p class="ae-quiet">No runs in this period.</p>'}`;
     html += `<div class="ae-usage-links">${runs.length > 3 && !ctx.all ? '<button type="button" class="ae-link" data-ae-usage-all="1">All runs</button>' : ""}<button type="button" class="ae-link" data-ae-usage-web="1">Details on the website${ICON.out()}</button></div>`;
     return `<div class="ae-page" data-stop="1">${html}</div>`;
   }
 
   return {
-    esc, firstName, displayFolder, formatTokens, formatUsd, formatDuration, totalTokens, costOf, clock, clockAmPm, dayMonth,
+    esc, firstName, displayFolder, ICON, svg, btn, stepRowHtml, dayKey: (value) => { const date = dateOf(value); return date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ""; }, sameDay, dateOf, suggestedAbout, formatTokens, formatUsd, formatDuration, totalTokens, costOf, clock, clockAmPm, dayMonth,
     MODES, modeLabel, modeShort, neverAsks, appLabel, whoWords, principalsWords,
     alwaysLineHtml, runBlockHtml, senderBlockHtml,
     permissionCardHtml, agentsSectionHtml, boardPanelHtml, agentsAsks, agentsWorking,

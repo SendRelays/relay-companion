@@ -35,7 +35,7 @@ export function subscribeAcpWorker(sessionId, listener) {
 export async function startAcpRun({ provider, sessionId, cwd = process.cwd(), title = "", prompt, displayPrompt = prompt, model, effort, mode,
   materializeSession = adoptClaudeSessionIntoDesktop, transcriptCwd = claudeTranscriptCwd,
   notifyCodex = notifyCodexDesktopThreads, announceToApp = true,
-  mcpServers = [], logPath, onUpdate, onPermission, onSession, timeoutMs, clientFactory = options => new AcpClient(options), ...transport } = {}) {
+  mcpServers = [], meta, logPath, onUpdate, onPermission, onSession, timeoutMs, clientFactory = options => new AcpClient(options), ...transport } = {}) {
   provider = acpProvider(provider);
   const key = sessionId ? `${provider}:${sessionId}` : randomUUID();
   if (opening.has(key) || (sessionId && !acpWorker(sessionId)?.closed && acpWorker(sessionId))) throw new Error("This native session already has a Relay ACP owner");
@@ -76,7 +76,7 @@ export async function startAcpRun({ provider, sessionId, cwd = process.cwd(), ti
   try {
     if (sessionId) ownership = claimAcpSession(provider, sessionId, worker.cwd);
     if (logPath) fs.mkdirSync(path.dirname(logPath), { recursive: true, mode: 0o700 });
-    const session = await client.session({ sessionId, mcpServers, model, effort, mode });
+    const session = await client.session({ sessionId, mcpServers, model, effort, mode, ...(meta ? { meta } : {}) });
     worker.sessionId = session.sessionId;
     if (!ownership) ownership = claimAcpSession(provider, worker.sessionId, worker.cwd);
     ownership.setAdapterPid(client.child?.pid);

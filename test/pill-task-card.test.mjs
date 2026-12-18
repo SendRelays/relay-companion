@@ -66,7 +66,7 @@ function boot({ relays = [], sent = [], apps = ["codex", "claude"], opens = () =
     setTimeout, clearTimeout, console, Map, Set, Date, String, Number, Boolean, Array, JSON, Math,
   };
   vm.createContext(context);
-  vm.runInContext(block + "\nthis.__t = { taskSettledText, taskSettledLineHtml, taskStateFor, taskLadder, taskVerbsHtml, taskCardFooterHtml, taskStatusModuleHtml, taskRowLineHtml, taskEventOf, taskResultFor, taskResultLinkHtml, taskIsOver, taskAsking, taskAskRowHtml, taskStateRowHtml, taskVerb, TASK_ASK_GUARD_MS, taskIsEveryone, taskRosterCardHtml, taskRosterGroupedHtml, taskRosterYouStripHtml, taskRosterSumText, taskRosterTone, taskRosterCountsOf, taskRosterHelperText, nativeExecuteHtml, nativeExecutePickerHtml, nativeExecuteChoice, taskRunBlockHtml, taskRunPlans, taskRunPicking, taskRunTap, taskEveryonePositionHtml, taskChipHtml };", context);
+  vm.runInContext(block + "\nthis.__t = { taskSettledText, taskSettledLineHtml, taskStateFor, taskLadder, taskVerbsHtml, taskCardFooterHtml, taskStatusModuleHtml, taskRowLineHtml, taskEventOf, taskResultFor, taskResultLinkHtml, taskIsOver, taskAsking, taskAskRowHtml, taskStateRowHtml, taskVerb, TASK_ASK_GUARD_MS, taskIsEveryone, taskRosterCardHtml, taskRosterGroupedHtml, taskRosterYouStripHtml, taskRosterSumText, taskRosterTone, taskRosterCountsOf, taskRosterHelperText, nativeExecuteHtml, nativeExecutePickerHtml, nativeExecuteChoice, taskRunBlockHtml, taskRunPlans, taskRunPicking, taskRunTap, taskRunChoose, taskEveryonePositionHtml, taskChipHtml };", context);
   context.__t.__context = context;
   return context.__t;
 }
@@ -89,6 +89,25 @@ test("the recipient's open Task: Yours to do, Reject and Done, the ring on Seen"
   assert.match(footer, /data-host-open="t1" data-host="codex"/);
   assert.match(footer, /data-host-open="t1" data-host="claude"/);
   assert.doesNotMatch(footer, /tk-ladder/, "the recipient has no ladder in the card; the reader has it");
+});
+
+test("where a Task can run from here, Done and Reject are in a More menu, as on the phone", async () => {
+  // Shane, 2026-12-18: the phone's frame 1b, on the card and the open Task.
+  const row = inboundTask();
+  const t = boot({ relays: [row], features: { taskExecution: true } });
+  const st = t.taskStateFor(row);
+  assert.match(t.taskVerbsHtml(row, st), /^<span class="tk-verbs"><button type="button" class="tk-more" data-task-more="t1"[^>]*aria-label="More options"/);
+  assert.doesNotMatch(t.taskCardFooterHtml(row), /data-task-verb/);
+  assert.equal(t.taskVerbsHtml(row, st, { surface: "reader" }), "", "the page has it in the top bar");
+  assert.equal(t.taskStatusModuleHtml(row), "", "nothing is left under the letter");
+  // Picking one asks as it always did, and the menu steps aside for the answer.
+  await t.taskVerb("reject", "t1", () => {});
+  assert.match(t.taskVerbsHtml(row, st), /data-task-verb="keep"[\s\S]*data-task-verb="reject"/);
+  assert.match(t.taskStatusModuleHtml(row), /data-task-verb="keep"[\s\S]*data-task-ask="t1"/);
+  // Started, an Anyone Task and an account without Execute keep their buttons.
+  const started = inboundTask({ id: "t2", taskStartedAt: ago(5) });
+  assert.match(t.taskVerbsHtml(started, t.taskStateFor(started)), /Cancel[\s\S]*Done/);
+  assert.match(inbox, /id="taskMoreMenu"[\s\S]{0,400}<span class="tk-more-name">Done<\/span><span class="tk-more-why">Mark it done without running<\/span><\/button>\s*<button[^>]*data-task-more-verb="reject">Reject…<\/button>/);
 });
 
 test("only the apps Settings › Your agent has on get a mark; Copy never leaves", () => {
@@ -648,10 +667,10 @@ test("Done on an Everyone card asks on the You row, and only the sender's rows a
 
 // ---------- RUN FROM THE CARD (Shane, 2026-10-08) ----------
 // Running a Task on this computer is a developer-tier action on the RECEIVED
-// copy. On the card it is the Run block: one icon per coding app main found
-// on this computer and Settings › Your agent has on, under a line naming the
-// folder when the Task names exactly one checkout here. The reader keeps
-// Execute and the full question. One gate: the feature on, the viewer holds
+// copy. It is the Run block: one icon per coding app main found on this
+// computer and Settings › Your agent has on, to choose from, then Execute
+// (Shane, 2026-12-18), under a line naming the folder when the Task names
+// exactly one checkout here. One gate: the feature on, the viewer holds
 // the received copy, the Task not yet started or over, no other claimant.
 const PLAN = (over = {}) => ({ ok: true, providers: [{ provider: "claude", app: "Claude Code" }, { provider: "codex", app: "Codex" }],
   folder: { cwd: "C:\\Users\\me\\Documents\\relay", name: "relay" }, remembered: null,
@@ -668,11 +687,13 @@ test("the Run block replaces Execute on the card, only with the feature on and o
   t.taskRunPlans.set("t1", PLAN());
   const footer = t.taskCardFooterHtml(inboundTask());
   assert.match(footer, /<div class="tk-run"><div class="tk-run-where">Run in<span class="tk-run-folder" title="C:\\Users\\me\\Documents\\relay">[\s\S]*?relay<\/span><span class="tk-run-path">Documents\\relay<\/span><\/div>/, "the folder on its own line, with enough path to tell it apart");
-  assert.match(footer, /data-task-run="t1" data-provider="claude" title="Run in Claude Code"[\s\S]*data-task-run="t1" data-provider="codex" title="Run in Codex"/, "one mark per app, named on hover");
-  assert.match(footer, /class="th-host-copy tk-run-copy" data-tk-copy="t1"><span>Copy prompt<\/span><span>for your agent<\/span>/);
+  assert.match(footer, /data-task-run-app="t1" data-provider="claude" title="Claude Code" aria-label="Claude Code" aria-pressed="true"[\s\S]*data-task-run-app="t1" data-provider="codex" title="Codex" aria-label="Codex" aria-pressed="false"/, "one icon per app, the first chosen");
+  assert.match(footer, /<button type="button" class="tk-run-exec" data-task-run="t1" data-provider="claude" title="Run in Claude Code" aria-label="Execute: Run in Claude Code">Execute<\/button>/, "one Execute, for the chosen app");
+  assert.doesNotMatch(footer, /Relay asks which folder first/, "the folder is known");
+  assert.match(footer, /class="tk-run-copy" data-tk-copy="t1">Copy prompt for your agent</);
   assert.doesNotMatch(footer, /tk-agents/, "the Run block is the agent area");
   assert.ok(footer.indexOf("tk-run") < footer.indexOf("tk-foot "), "above the state row");
-  assert.match(footer, /data-task-verb="reject"[^>]*>Reject<\/button><button[^>]*data-task-verb="done"/, "Reject and Done stay where they were");
+  assert.match(footer, /<div class="tk-foot open">[\s\S]*data-task-more="t1"/, "Reject and Done are in the state row's More menu");
   t.taskAsking.set("t1", { kind: "reject" });
   assert.doesNotMatch(t.taskCardFooterHtml(inboundTask()), /class="tk-btn execute"/, "asking why: only Keep and the seal");
   t.taskAsking.delete("t1");
@@ -692,7 +713,7 @@ test("only the apps on this computer that Settings › Your agent has on get a m
   t.taskRunPlans.set("t1", PLAN());
   const footer = t.taskCardFooterHtml(inboundTask());
   assert.match(footer, /data-provider="claude"/);
-  assert.doesNotMatch(footer, /data-task-run="t1" data-provider="codex"/, "Codex is installed but switched off");
+  assert.doesNotMatch(footer, /data-provider="codex"/, "Codex is installed but switched off");
   const conductorOff = boot({ features: { taskExecution: true } });
   conductorOff.taskRunPlans.set("t1", PLAN({ providers: [{ provider: "claude" }, { provider: "conductor" }] }));
   assert.doesNotMatch(conductorOff.taskCardFooterHtml(inboundTask()), /data-provider="conductor"/, "Conductor only with its own switch on");
@@ -715,29 +736,27 @@ test("the Run block keeps its apps where Relay cannot open a Relay in them (Wind
   t.taskRunPlans.set("t1", PLAN());
   const footer = t.taskCardFooterHtml(inboundTask());
   assert.match(footer, /data-task-run="t1" data-provider="claude"/);
-  assert.match(footer, /data-task-run="t1" data-provider="codex"/);
+  assert.match(footer, /data-task-run-app="t1" data-provider="codex"/);
   assert.doesNotMatch(footer, /tk-agents/, "the Run block, not the Copy-only agent row");
 });
 
-test("the app chosen before wears its colour and says why; an Everyone copy says yours", () => {
+test("the app used last comes first and is already chosen, and says why on hover; an Everyone copy says yours", () => {
   const t = boot({ features: { taskExecution: true } });
-  t.taskRunPlans.set("t1", PLAN({ remembered: { provider: "claude", reason: "sender", why: "Claude Code is where you ran Sven's last Task." } }));
+  t.taskRunPlans.set("t1", PLAN({ remembered: { provider: "codex", reason: "sender", why: "Codex is where you ran Sven's last Task." } }));
   const footer = t.taskCardFooterHtml(inboundTask());
-  assert.match(footer, /class="th-host-mark tk-run-mark last" data-host="claude"/);
-  assert.match(footer, /tk-run-caption remembered">Claude Code is where you ran Sven&#39;s last Task\.</);
-  assert.match(footer, /tk-run-mark last"[^>]*><img[^>]*><span class="tk-run-name" aria-hidden="true">Claude Code<\/span><span class="tk-run-last" aria-hidden="true">Last used<\/span><\/button>/,
-    "the full-screen rail names the app and says Last used on it");
+  assert.match(footer, /data-provider="codex" title="Codex is where you ran Sven&#39;s last Task\." aria-label="Codex" aria-pressed="true"[\s\S]*data-provider="claude" title="Claude Code" aria-label="Claude Code" aria-pressed="false"/);
+  assert.match(footer, /class="tk-run-exec" data-task-run="t1" data-provider="codex"/);
   const one = boot({ features: { taskExecution: true }, apps: ["claude"] });
   one.taskRunPlans.set("t1", PLAN({ remembered: { provider: "claude", reason: "last", why: "Claude Code is what you used last time." } }));
-  assert.doesNotMatch(one.taskCardFooterHtml(inboundTask()), /tk-run-mark last|tk-run-caption/, "with one app there is nothing to single out");
+  assert.doesNotMatch(one.taskCardFooterHtml(inboundTask()), /used last time|tk-run-caption/, "with one app there is nothing to single out");
   const everyone = inboundTask({ taskAssignment: "everyone", taskRoster: [{ relayId: "t1", self: true, state: "seen", name: "Me" }, { relayId: "x", state: "seen", name: "Sven" }], taskRosterCounts: { total: 2, done: 0, started: 0, rejected: 0, cancelled: 0, seen: 2, sent: 0 } });
   const card = t.taskCardFooterHtml(everyone);
   assert.match(card, /tk-run-where">Run yours in</);
-  assert.match(card, /title="Run yours in Claude Code"/);
+  assert.match(card, /title="Run yours in Codex"/);
   assert.ok(card.indexOf("tk-roster-row") < card.indexOf("tk-run") && card.indexOf("tk-run") < card.indexOf("tk-tally"), "your row, your Run block, then the tally");
 });
 
-test("with no folder known there is no folder line, and an app's tap opens its folder list", () => {
+test("with no folder known there is no folder line, and Execute opens the chosen app's folder list", () => {
   const t = boot({ features: { taskExecution: true } });
   const plan = PLAN({ folder: null, options: [
     { provider: "claude", cwd: "C:\\w\\relay", name: "relay", why: "Where Sven's last Task ran" },
@@ -745,23 +764,43 @@ test("with no folder known there is no folder line, and an app's tap opens its f
     { provider: "claude", cwd: "C:\\w\\MoonRot", name: "MoonRot", why: "Recent in Claude Code" }] });
   t.taskRunPlans.set("t1", plan);
   const closed = t.taskCardFooterHtml(inboundTask());
-  assert.doesNotMatch(closed, /tk-run-where/, "the tap asks, so the card does not");
+  assert.doesNotMatch(closed, /tk-run-where/, "Execute asks, so the card does not");
+  assert.match(closed, /tk-run-caption">Relay asks which folder first\.</);
   let rerendered = 0;
   t.taskRunTap("t1", "claude", () => { rerendered += 1; });
   assert.equal(rerendered, 1);
   const open = t.taskCardFooterHtml(inboundTask());
   assert.match(open, /class="tk-run picking"/);
-  assert.match(open, /tk-run-mark pressed" data-host="claude"[^>]*aria-expanded="true"/);
+  assert.match(open, /class="tk-run-exec" data-task-run="t1" data-provider="claude"[^>]*aria-expanded="true"/);
+  assert.doesNotMatch(open, /Relay asks which folder first/, "it is asking");
   assert.match(open, /tk-execute-title">Claude Code in which folder\?<\/span><span class="tk-execute-caption">It will read and change files there\.</);
   const picks = [...open.matchAll(/data-execute-pick="t1" data-provider="claude" data-cwd="([^"]*)"/g)].map((m) => m[1]);
   assert.deepEqual(picks, ["C:\\w\\relay", "C:\\w\\MoonRot"], "that app's folders, best first, and no other app's");
   assert.match(open, /data-execute-pick="t1" data-provider="claude" data-browse="1">Another folder…</, "then the OS dialog");
   assert.match(open, /data-task-run-cancel="t1"[^>]*>Cancel</);
   t.taskRunTap("t1", "claude", () => {});
-  assert.doesNotMatch(t.taskCardFooterHtml(inboundTask()), /picking/, "a second tap closes it");
+  assert.doesNotMatch(t.taskCardFooterHtml(inboundTask()), /picking/, "a second Execute closes it");
 });
 
-test("with the folder known a tap launches straight away, with exactly the pair main offered", async () => {
+test("an icon only chooses the app: nothing runs, and an open folder list follows the choice", () => {
+  const calls = [];
+  const t = boot({ features: { taskExecution: true } });
+  t.__context.window.relay.taskExecute = async (id, choice) => { calls.push([id, choice]); return { ok: true }; };
+  t.taskRunPlans.set("t1", PLAN());
+  t.taskRunChoose("t1", "codex", () => {});
+  const known = t.taskCardFooterHtml(inboundTask());
+  assert.match(known, /data-task-run="t1" data-provider="codex" title="Run in Codex"/, "Execute now means Codex");
+  assert.ok(known.indexOf('data-task-run-app="t1" data-provider="claude"') < known.indexOf('data-task-run-app="t1" data-provider="codex"'), "the icons do not change places under the pointer");
+  same(calls, []);
+  t.taskRunPlans.set("t1", PLAN({ folder: null, options: [{ provider: "claude", cwd: "C:\\w\\relay", name: "relay" }, { provider: "codex", cwd: "C:\\w\\game", name: "game" }] }));
+  t.taskRunTap("t1", "codex", () => {});
+  assert.match(t.taskCardFooterHtml(inboundTask()), /Codex in which folder\?/);
+  t.taskRunChoose("t1", "claude", () => {});
+  assert.match(t.taskCardFooterHtml(inboundTask()), /Claude Code in which folder\?/);
+  same(calls, []);
+});
+
+test("with the folder known Execute launches straight away, with exactly the pair main offered", async () => {
   const calls = [];
   const t = boot({ features: { taskExecution: true } });
   t.__context.window.relay.taskExecute = async (id, choice) => { calls.push([id, choice]); return { ok: true, message: "Opened." }; };
@@ -857,8 +896,10 @@ test("a full-screen card draws its folder list across the card, not inside the r
   t.taskRunPlans.set("t1", PLAN({ folder: null, options: [{ provider: "claude", cwd: "C:\w\relay", name: "relay", why: "Recent in Claude Code" }] }));
   t.taskRunTap("t1", "claude", () => {});
   assert.match(t.taskCardFooterHtml(inboundTask()), /tk-execute-title">Claude Code in which folder\?/, "the pill's own window keeps the list in the Run block");
-  const wide = { pickers: [] };
+  const wide = { pickers: [], prep: [] };
   const rail = t.taskCardFooterHtml(inboundTask(), wide);
+  assert.doesNotMatch(rail, /tk-prep/, "nor the risk check and the instructions box, which read under the words");
+  assert.match(wide.prep.join(""), /data-tk-instructions="t1"/);
   assert.match(rail, /class="tk-run picking"/, "the rail still shows which app is open");
   assert.doesNotMatch(rail, /tk-execute-pick/, "the rail does not hold the list");
   assert.equal(wide.pickers.length, 1);

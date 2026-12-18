@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld("relay", {
   // Auto-execute (docs/AUTO_EXECUTE.md): the account's permissions, runs and
   // usage; Run Tasks on this computer; a run's own session; usage on the web.
   autoExecute: (method, ...args) => ipcRenderer.invoke("relay:autoExecute", String(method || ""), ...args.slice(0, 2)),
+  // Agent chat (docs/AUTO_EXECUTE.md, "Chat"): the chats people you cover have with your agent.
+  agentChat: (method, ...args) => ipcRenderer.invoke("relay:agentChat", String(method || ""), ...args.slice(0, 2)),
   runTasksSet: (on) => ipcRenderer.invoke("relay:runTasksSet", on === true),
   autoExecuteOpenSession: (run) => ipcRenderer.invoke("relay:autoExecuteOpenSession", {
     provider: run && run.provider === "codex" ? "codex" : "claude",

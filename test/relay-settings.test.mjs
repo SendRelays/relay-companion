@@ -69,8 +69,19 @@ test("list names every setting with its value, where it lives and what an agent 
   assert.equal(developer.get("task_permissions_codex").value, "full");
   assert.equal(developer.get("task_permissions_claude_code").value, "auto");
   assert.equal(developer.get("task_permissions_claude_code").where, "You › Your AIs › Claude Code");
-  assert.deepEqual(developer.get("task_permissions_claude_code").options.map((option) => option.value), ["default", "acceptEdits", "auto", "bypassPermissions"]);
+  assert.deepEqual(developer.get("task_permissions_claude_code").options.map((option) => option.value), ["default", "acceptEdits", "auto"]);
   assert.equal(developer.has("device_execution"), false);
+});
+
+// The Claude app turns Bypass into Accept edits in a conversation it did not
+// open itself, so the option is gone and a saved one must not linger.
+test("a Bypass saved for Claude Code by an older version reads as Auto", async (t) => {
+  const ctx = context(t, { features: { requests: true, taskExecution: true } });
+  fs.mkdirSync(path.dirname(settings.settingsPath(ctx.options)), { recursive: true });
+  fs.writeFileSync(settings.settingsPath(ctx.options), JSON.stringify({ taskPermissions: { claude: "bypassPermissions", codex: "full" } }));
+  assert.equal(settings.taskPermission("claude", ctx.options), "auto");
+  assert.equal(settings.taskPermission("codex", ctx.options), "full");
+  await assert.rejects(settings.setSetting(ctx, "task_permissions_claude_code", "bypassPermissions"), /must be one of/);
 });
 
 test("an agent makes agents do less at once, and anything that gives them more freedom waits for the person", async (t) => {

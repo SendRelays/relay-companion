@@ -114,7 +114,7 @@ function repoFixture(t) {
       executionEnabled: () => optedIn,
       setExecutionPreferences: (_config, patch) => { if (patch.enabled !== undefined) optedIn = patch.enabled; },
       executionPreferences: () => ({}),
-      nativeProviders: () => [{ provider: "claude", label: "Claude Code" }, { provider: "conductor", label: "Conductor" }],
+      nativeProviders: () => [{ provider: "claude", label: "Claude Code" }, { provider: "codex", label: "Codex" }, { provider: "conductor", label: "Conductor" }],
       prepareNativeSession: async () => { calls.push("prepare"); throw new Error("Conductor never prepares a native conversation"); },
       nativeSessionReady: async () => { calls.push("ready"); return {}; },
       submitNativeTurn: async () => { calls.push("submit"); },
@@ -156,12 +156,12 @@ test("until the Task is started, Execute asks again and may go to another app", 
   assert.equal((await executeNativeTask({ ...args, choose: async () => null })).cancelled, true);
   assert.equal(executionRecord(config, args.id).phase, "conductor_opened");
   // Choosing a native app instead leaves nothing of Conductor behind.
-  const session = { provider: "claude", cwd: repo, nativeId: "0b6f4c0e-5a53-4f0e-9d0b-7a1c2f7f1a11", url: "claude://resume?session=0b6f4c0e-5a53-4f0e-9d0b-7a1c2f7f1a11" };
-  args.client.taskExecute = async (_id, input) => { calls.push(input ? "reserve" : "gate"); return { taskRunOwner: { provider: "claude", nativeSessionId: session.nativeId }, startedAt: new Date().toISOString() }; };
+  const session = { provider: "codex", cwd: repo, nativeId: "0b6f4c0e-5a53-4f0e-9d0b-7a1c2f7f1a11", url: "codex://threads/0b6f4c0e-5a53-4f0e-9d0b-7a1c2f7f1a11" };
+  args.client.taskExecute = async (_id, input) => { calls.push(input ? "reserve" : "gate"); return { taskRunOwner: { provider: "codex", nativeSessionId: session.nativeId }, startedAt: new Date().toISOString() }; };
   args.nativeApi.prepareNativeSession = async ({ persist }) => { calls.push("prepare"); persist(session); return session; };
-  await executeNativeTask({ ...args, choose: async () => ({ provider: "claude", cwd: repo }) });
+  await executeNativeTask({ ...args, choose: async () => ({ provider: "codex", cwd: repo }) });
   assert.equal(executionRecord(config, args.id).phase, "accepted");
-  assert.equal(executionRecord(config, args.id).session.provider, "claude");
+  assert.equal(executionRecord(config, args.id).session.provider, "codex");
   assert.equal(calls.filter((c) => c === "submit").length, 1);
 });
 

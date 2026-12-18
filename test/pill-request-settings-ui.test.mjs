@@ -90,6 +90,15 @@ test("one permission per agent: Claude Code can ask before each step", () => {
   const vendors = between(html, "const PERM_VENDORS = [", "const PERM_DEFAULTS");
   assert.match(vendors, /\{ id: "default", name: "Ask before each step" \}/);
   assert.match(vendors, /\{ id: "full", name: "Full access" \}/);
+  assert.doesNotMatch(vendors, /bypassPermissions/);
+  // A Bypass saved by an older version shows, and runs, as Auto.
+  const source = between(html, "const PERM_VENDORS = [", "// THE RECEIPT is the state.");
+  const permMode = (saved, older) => new Function("storedSettings", "protoPref", `${source}; return permMode("claude");`)(
+    () => ({ taskPermissions: saved ? { claude: saved } : undefined }), (_key, fallback) => older || fallback);
+  assert.equal(permMode("bypassPermissions", "bypassPermissions"), "auto");
+  assert.equal(permMode("acceptEdits"), "acceptEdits");
+  assert.equal(permMode("", "default"), "default");
+  assert.equal(permMode(""), "auto");
   const wiring = between(html, "function wireSetupPage()", "if (setupFocus) {");
   const permission = between(wiring, 'page.querySelectorAll("[data-agent-permission]")', 'page.querySelectorAll("[data-chat-agent-model],[data-chat-agent-effort]")');
   assert.match(permission, /savePillSetting\(\{ taskPermissions: \{ \[vendor\]: select\.value \} \}\);/);

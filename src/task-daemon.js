@@ -31,7 +31,9 @@ import { runTaskCheckInSweep, TASK_CHECK_IN_SWEEP_MS } from "./task-check-in.js"
 import { runTaskReviewSweep } from "./task-risk-review.js";
 import { executionEnabled } from "./native-task-launch.js";
 import { AUTO_EXECUTE_BUSY_MS, AUTO_EXECUTE_IDLE_MS, autoExecuteTick } from "./auto-execute.js";
+import { AGENT_CHAT_IDLE_MS, agentChatTick } from "./agent-chat.js";
 import { productFeatures } from "./product-features.js";
+import { startRunsHere } from "./task-run-here.js";
 import { migratePersistedContentFields } from "./content-field-migration.js";
 import { startReleaseTidy } from "./release-tidy.js";
 import { connectionHealth, enableOutageDiagnostics } from "./connection-health.js";
@@ -612,6 +614,21 @@ export async function taskAutoExecuteTick({ client, log, features, tick = autoEx
   return { ran: true };
 }
 
+// Agent chats (agent-chat.js) wait on the server for the next message, so a
+// pass runs beside the loop for about a minute and starts again at once while
+// this computer has a chat; without one it asks every AGENT_CHAT_IDLE_MS.
+let agentChatPass = { running: false, nextAt: 0 };
+export async function taskAgentChatTick({ makeClient, log, features, tick = agentChatTick, now = Date.now } = {}) {
+  if (!features || features.taskExecution !== true || agentChatPass.running || now() < agentChatPass.nextAt) return { ran: false };
+  agentChatPass.running = true;
+  void Promise.resolve()
+    .then(() => tick({ client: makeClient(), log, features }))
+    .then((result) => { agentChatPass.nextAt = result?.hasChats ? 0 : now() + AGENT_CHAT_IDLE_MS; })
+    .catch((error) => { agentChatPass.nextAt = now() + 15_000; log(`Agent chat unavailable: ${error?.message || error}`); })
+    .finally(() => { agentChatPass.running = false; });
+  return { ran: true };
+}
+
 export async function taskCheckInTick({ client, log, features, sweep = runTaskCheckInSweep } = {}) {
   if (!features || features.taskExecution !== true) return { ran: false };
   let config = {};
@@ -975,6 +992,8 @@ async function runTaskDaemonImpl({ intervalMs = 4000, health } = {}) {
     } catch (error) { log(`local agent connection unavailable: ${error.message}`); }
   }
   await bindLocalAgentConnection(me.user);
+  // Execute on this computer, in Claude: the pill asks, this service runs it.
+  startRunsHere({ makeClient: () => new RelayClient(), config: readConfig, log });
   // Codex project state belongs to the signed-in Relay account. Never inspect
   // or rewrite historical Codex tasks while this installation is still signed
   // out; doing so can resurrect tasks from a previous owner before consent.
@@ -999,6 +1018,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   followAccount = followAccountDrift, makeClient = () => new RelayClient(),
   sessionTick = sessionControllerTick, topicsPoll = pollTopicsOnce, checkInTick = taskCheckInTick, reviewTick = taskReviewTick,
   autoTick = taskAutoExecuteTick,
+  chatTick = taskAgentChatTick,
   attachments = processInboxAttachments, completionWakes = defaultProcessTaskCompletionWakes,
   wokeAt = () => lastWokeAt(), interrupted = (since) => wokeSince(since),
 } = {}) {
@@ -1065,6 +1085,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
       autoExecuteAt = Date.now();
       void components.run("auto-execute", () => autoTick({ client: makeClient(), log, features: featureSnapshot }));
     }
+    if (features.taskExecution === true && settled) void chatTick({ makeClient, log, features: featureSnapshot });
     // Topics was retired on 2026-12-07 (folded into session boards): nothing
     // polls it any more, and the snapshot an older build left is emptied once
     // so no session is shown a stale topic list.

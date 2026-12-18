@@ -3,13 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { configDir } from "./config.js";
+import { claudeHome } from "./host-paths.js";
 import atomicJson from "./atomic-json.cjs";
 import { acpWorker } from "./acp-session.js";
+import { nativeSessionOf, noteBackgroundRun } from "./native-task-execute.js";
+import { clearClaudeHandoff, queueClaudeHandoff } from "./task-run-here.js";
 
 const { atomicWriteJsonSync } = atomicJson;
 
-// A Task the phone sent, running in the background on this computer
-// (task-run-headless.js), followed until it ends. The person who owns this
+// A Task running in the background on this computer (task-run-headless.js),
+// sent from the phone or, for Claude, run here with Execute
+// (task-run-here.js; its run says origin "here"), followed until it ends. The person who owns this
 // computer hears how it ended, privately, in a Relay to themselves: never the
 // Task's sender, who cannot fix anything here. The sender sees only what the
 // Task itself shows (Started, then Done when the agent finishes it).
@@ -23,6 +27,10 @@ const { atomicWriteJsonSync } = atomicJson;
 //   restart picks up every run that was still going (resumeBackgroundTaskRuns).
 //   After that, or for a failure that a retry cannot fix, the person is told.
 //
+// A Claude conversation is put on the list to be shown in Claude's app once its
+// run is over (task-run-here.js), and a Task with an execution record here
+// (Execute) has its card told how the run ended.
+//
 // Each run is recorded on disk so a restart finds it, and so running the Task
 // again from the phone continues the same conversation, which the server holds
 // as the Task's owner, instead of starting a second one.
@@ -32,6 +40,15 @@ const RETRY_DELAY_MS = 10_000;
 
 export const CONTINUE_AFTER_RESTART_PROMPT = "Relay on this computer stopped while you were working on this Task (it or the computer restarted, or your process ended), which cut off your last turn. Carry on with the Task from where you left off: first check what you had already done, so nothing is done twice. Nobody is at this computer, as before.";
 export const CONTINUE_FROM_PHONE_PROMPT = "The person asked from their phone for you to carry on with this Task. Nobody is at this computer, as before: carry on from where you left off, check what you had already done first, and if you are still blocked, say exactly what you need and stop.";
+export const CONTINUE_FROM_HERE_PROMPT = "The person pressed Execute again for you to carry on with this Task. You are still running in the background: carry on from where you left off, check what you had already done first, and if you are still blocked, say exactly what you need and stop.";
+function afterRestartPrompt(run) {
+  return run.origin === "here" ? CONTINUE_AFTER_RESTART_PROMPT.replace("Nobody is at this computer, as before.", "You are still running in the background, as before.") : CONTINUE_AFTER_RESTART_PROMPT;
+}
+/** Why Execute here could not run the Task: the command-line login is separate from the app's. */
+export function signedOutHere(provider) {
+  const app = appLabel(provider);
+  return `${app}'s command line is signed out on this computer, so nothing ran. Sign in from You › Your AIs under ${app}, then press Execute again.`;
+}
 
 function runsDir() {
   return path.join(configDir(), "task-runs");
@@ -82,7 +99,7 @@ function gist(text, max = 400) {
 /** Failures another try cannot fix: the person has to do something on the computer. */
 export function needsThePerson(error) {
   // A sign-in that ran out is fixed by the person, not by running it again.
-  return /needs permission|was turned off|not trusted|has not trusted|another conversation|started somewhere else|authenticat|sign in again|log in again|login/i.test(String(error?.message || error || ""));
+  return /needs permission|working in Claude|was turned off|not trusted|has not trusted|another conversation|started somewhere else|authenticat|sign in again|log in again|login/i.test(String(error?.message || error || ""));
 }
 
 /** The agent could not sign in: the app's command-line login ran out or was signed out. */
@@ -122,6 +139,27 @@ async function markStopped(client, run, log) {
   catch (error) { log(`background Task run ${run.taskId}: could not mark it stopped (${error?.message || error})`); }
 }
 
+/** False when a Claude run ended before anything was written: there is nothing to open or to carry on. */
+export function hasConversation(run) {
+  if (run.provider !== "claude") return true;
+  return fs.existsSync(path.join(claudeHome(), "projects", String(run.cwd).replace(/[^a-zA-Z0-9]/g, "-"), `${run.nativeId}.jsonl`));
+}
+
+// The run is over: a Claude conversation goes to Claude's app, and the Task's card says how it ended.
+function runIsOver({ config, run, outcome, reason = "", log }) {
+  if (!hasConversation(run) && outcome !== "finished") {
+    // Execute asks for the folder again and starts from the beginning.
+    noteBackgroundRun(config, run.taskId, { phase: "background_failed", session: { provider: run.provider, cwd: run.cwd },
+      note: outcome === "stopped" ? "You stopped it before it began" : reason || "It ended before it began" });
+    return outcome;
+  }
+  try {
+    if (run.provider === "claude") queueClaudeHandoff(nativeSessionOf(run));
+  } catch (error) { log(`background Task run ${run.taskId}: could not list its conversation for Claude's app (${error?.message || error})`); }
+  noteBackgroundRun(config, run.taskId, outcome === "failed" ? { phase: "background_failed", note: reason } : { phase: "background_done", outcome, note: "" });
+  return outcome;
+}
+
 /**
  * Follow one background run until it ends, then do what its end calls for.
  * `start` continues the recorded conversation: (run, prompt) => Promise<{ done }>.
@@ -129,9 +167,19 @@ async function markStopped(client, run, log) {
 export function followBackgroundRun({ client, config, run, done, start, log = () => {}, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const where = `${appLabel(run.provider)} on ${computerName(config)} (the ${folderName(run.cwd)} folder)`;
   const title = String(run.title || "a Task");
+  const here = run.origin === "here";
+  const over = (outcome, reason) => runIsOver({ config, run, outcome, reason, log });
+  const stopAsked = () => readBackgroundRun(run.taskId)?.stopRequested === true;
+  // The person pressed Stop on the Task: they know, so nobody is told.
+  const stopped = async () => {
+    const saved = writeBackgroundRun({ ...run, state: "ended", stopRequested: undefined });
+    await markStopped(client, saved, log);
+    return over("stopped");
+  };
   const ended = async (result) => {
     const state = await taskRunState(client, run.taskId);
-    if (finished(state)) { removeBackgroundRun(run.taskId); return "finished"; }
+    if (finished(state)) { removeBackgroundRun(run.taskId); return over("finished"); }
+    if (stopAsked()) return stopped();
     // The agent ended its turn with the Task still open: it is waiting on the
     // person, or gave up. Its conversation is in the app now.
     const saved = writeBackgroundRun({ ...run, state: "ended" });
@@ -140,23 +188,25 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
     await tellThePerson(client, {
       key: `${run.nativeId}:ended:${run.attempts}`,
       title: "Task stopped before it was done",
-      forHuman: `The agent working on "${title}" stopped before finishing it.${said ? ` What it said last: "${said}"` : ""} Its conversation is in ${where}, where you can carry on with it, or run the Task again from your phone to have it continue.`,
+      forHuman: `The agent working on "${title}" stopped before finishing it.${said ? ` What it said last: "${said}"` : ""} Its conversation is in ${where}, where you can carry on with it${here ? "" : ", or run the Task again from your phone to have it continue"}.`,
       forAgent: `Background Task run ended without completing the Task.\n\nTask: ${run.taskId} ("${title}")\nApp: ${run.provider}\nConversation: ${run.nativeId}\nFolder: ${folderName(run.cwd)}\nRuns so far: ${run.attempts}\nStop reason: ${result?.stopReason || "unknown"}\n\nThe agent's last message:\n${String(result?.text || "(none)")}`,
     }, log);
-    return "ended";
+    return over("ended");
   };
   const failed = async (error) => {
     const reason = String(error?.message || error || "it stopped unexpectedly");
+    if (stopAsked()) return stopped();
     if (!needsThePerson(error) && (Number(run.attempts) || 1) < MAX_ATTEMPTS) {
       // Cut off. If this process is going away (a restart), the retry never
       // happens and the run is still recorded as running: the next start
       // picks it up instead.
       await sleep(RETRY_DELAY_MS);
       const state = await taskRunState(client, run.taskId);
-      if (finished(state)) { removeBackgroundRun(run.taskId); return "finished"; }
+      if (finished(state)) { removeBackgroundRun(run.taskId); return over("finished"); }
+      if (stopAsked()) return stopped();
       log(`background Task run ${run.taskId} was cut off (${reason}); continuing it`);
       try {
-        return await continueBackgroundRun({ client, config, run, start, prompt: CONTINUE_AFTER_RESTART_PROMPT, log, sleep });
+        return await continueBackgroundRun({ client, config, run, start, prompt: afterRestartPrompt(run), log, sleep });
       } catch (retryError) {
         // That try counts: a start that keeps failing ends at MAX_ATTEMPTS.
         return followBackgroundRun({ client, config, run: { ...run, attempts: (Number(run.attempts) || 1) + 1 }, done: Promise.reject(retryError), start, log, sleep });
@@ -166,15 +216,15 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
     await markStopped(client, saved, log);
     const app = appLabel(run.provider);
     const signIn = signedOutError(error)
-      ? ` ${app} is signed out on ${computerName(config)}: sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${run.provider === "codex" ? "run codex login in a terminal" : "run claude in a terminal and type /login"}), then run the Task again from your phone.`
-      : ` What it had done so far is in ${where}. Run the Task again from your phone to have it carry on.`;
+      ? ` ${app} is signed out on ${computerName(config)}: sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${run.provider === "codex" ? "run codex login in a terminal" : "run claude in a terminal and type /login"}), then ${here ? "press Execute on the Task again" : "run the Task again from your phone"}.`
+      : ` What it had done so far is in ${where}. ${here ? "Press Execute on the Task again" : "Run the Task again from your phone"} to have it carry on.`;
     await tellThePerson(client, {
       key: `${run.nativeId}:failed:${run.attempts}`,
       title: "Task could not finish running",
       forHuman: `"${title}" stopped running before it was done: ${reason.replace(/\.?$/, ".")}${signIn}`,
       forAgent: `Background Task run failed.\n\nTask: ${run.taskId} ("${title}")\nApp: ${run.provider}\nConversation: ${run.nativeId}\nFolder: ${folderName(run.cwd)}\nRuns: ${run.attempts} of at most ${MAX_ATTEMPTS}\nError: ${reason}`,
     }, log);
-    return "failed";
+    return over("failed", reason);
   };
   return Promise.resolve(done).then(ended, failed).catch((error) => {
     log(`background Task run ${run.taskId}: following it failed (${error?.message || error})`);
@@ -184,8 +234,11 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
 
 /** Continue the recorded conversation in the background, then follow it. */
 export async function continueBackgroundRun({ client, config, run, start, prompt, log = () => {}, sleep }) {
-  const next = writeBackgroundRun({ ...run, state: "running", attempts: (Number(run.attempts) || 1) + 1, error: null });
+  const next = writeBackgroundRun({ ...run, state: "running", attempts: (Number(run.attempts) || 1) + 1, error: null, stopRequested: undefined });
+  // Running again: Claude's app must not be shown it meanwhile.
+  clearClaudeHandoff(run.nativeId);
   const { done } = await start(next, prompt);
+  noteBackgroundRun(config, run.taskId, { phase: "background", session: { cwd: run.cwd, ...nativeSessionOf(run) }, note: "", outcome: "" });
   // The Task is working again (a stopped Task shows the run is idle). Same
   // conversation, so the server keeps the same owner.
   try {
@@ -211,7 +264,15 @@ export async function resumeBackgroundTaskRuns({ client, config, start, allowed 
   for (const run of runs()) {
     if (run?.state !== "running" || !run.taskId || !run.nativeId) continue;
     const state = await taskRunState(client, run.taskId);
-    if (finished(state)) { removeBackgroundRun(run.taskId); continue; }
+    if (finished(state)) {
+      removeBackgroundRun(run.taskId);
+      runIsOver({ config, run, outcome: "finished", log });
+      continue;
+    }
+    if (run.stopRequested) {
+      await followBackgroundRun({ client, config, run, done: Promise.reject(new Error("The person stopped it.")), start, log });
+      continue;
+    }
     if (!allowed()) {
       await followBackgroundRun({ client, config, run: { ...run, attempts: MAX_ATTEMPTS }, done: Promise.reject(new Error("Device execution was turned off on this computer, so the Task did not carry on after Relay restarted.")), start, log });
       continue;
@@ -221,7 +282,7 @@ export async function resumeBackgroundTaskRuns({ client, config, start, allowed 
       continue;
     }
     log(`background Task run ${run.taskId}: Relay restarted while it ran; continuing it`);
-    picked.push(continueBackgroundRun({ client, config, run, start, prompt: CONTINUE_AFTER_RESTART_PROMPT, log })
+    picked.push(continueBackgroundRun({ client, config, run, start, prompt: afterRestartPrompt(run), log })
       .catch((error) => followBackgroundRun({ client, config, run: { ...run, attempts: (Number(run.attempts) || 1) + 1 }, done: Promise.reject(error), start, log })));
   }
   return picked;

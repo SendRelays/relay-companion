@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { executeNativeTask, executionPrompt, executionRecord, executionRecordPath, pendingNativeDrafts, nativeExecutionStatus, stopWaitingForNativeApp } from "../src/native-task-execute.js";
-import { prepareClaudeDraft, prepareClaudeTaskLink } from "../src/claude-task-fallback.js";
+import { prepareClaudeDraft } from "../src/claude-task-fallback.js";
 import { CLAUDE_DELIVERED_NOT_STARTED, claudeTurnStartedAfter, claudeWorkspaceTrusted, EXECUTION_MODES, executionEnabled, executionMode, executionPreferences, setExecutionPreferences, nativeConversationUsed, nativeProgress, nativeSessionReady, prepareNativeSession, selectCodexModel, submitNativeTurn } from "../src/native-task-launch.js";
 
 function fixture(t) {
@@ -17,7 +17,8 @@ function fixture(t) {
   });
   const calls = [], config = { apiUrl: "https://dev-api.example.test", user: { id: "user-test", accountKind: "human", isDeveloper: true } };
   let optedIn = false;
-  const session = { provider: "claude", cwd: root, nativeId: "dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16", url: "claude://resume?session=dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16" };
+  // Codex still runs in its app; Claude runs in the background (task-run-here.test.mjs).
+  const session = { provider: "codex", cwd: root, nativeId: "dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16", url: "codex://threads/dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16" };
   const args = {
     id: "relay-test", config, env: { RELAY_ENV: "dev" },
     client: {
@@ -25,13 +26,13 @@ function fixture(t) {
       async fetchRelay() { calls.push("fetch"); return { packet: { title: "Test", forHuman: "Do the authorized task.", forAgent: "Context." } }; },
     },
     consent: async () => { calls.push("consent"); return true; },
-    choose: async () => ({ provider: "claude", cwd: root }),
+    choose: async () => ({ provider: session.provider, cwd: root }),
     open: async () => { calls.push("open"); },
     nativeApi: {
       executionEnabled: () => optedIn,
       setExecutionPreferences: (_config, patch) => { if (patch.enabled !== undefined) optedIn = patch.enabled; },
       executionPreferences: () => ({}),
-      nativeProviders: () => [{ provider: "claude" }],
+      nativeProviders: () => [{ provider: session.provider }],
       prepareNativeSession: async ({ persist }) => { calls.push("prepare"); persist(session); return session; },
       nativeSessionReady: async () => { calls.push("ready"); return {}; },
       submitNativeTurn: async () => { calls.push("submit"); },
@@ -44,9 +45,9 @@ function fixture(t) {
 function draftFixture(t) {
   const f = fixture(t);
   let bound = null;
+  Object.assign(f.session, { provider: "claude", url: "claude://resume?session=dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16" });
   Object.assign(f.args.nativeApi, {
-    // The capacity estimate never gates; an untrusted folder is what opens a draft.
-    claudeLaunchPreflight: async () => ({ manual: true, reason: "capacity" }),
+    // An untrusted folder is what opens a draft.
     claudeWorkspaceTrusted: () => false,
     prepareClaudeDraft,
     findClaudeDraftSession: () => bound,
@@ -127,60 +128,9 @@ test("draft waits through slow inbox startup; disabling during startup prevents 
 
 test("a chosen untrusted folder goes through native folder confirmation instead of an import error", async (t) => {
   const { args, calls } = draftFixture(t);
-  args.nativeApi.claudeLaunchPreflight = async () => ({ manual: false, reason: "headroom" });
-  args.nativeApi.claudeWorkspaceTrusted = () => false;
   assert.equal((await executeNativeTask(args)).awaitingSend, true);
   assert.equal(calls.includes("prepare"), false);
   assert.equal(calls.includes("reserve"), false);
-});
-
-test("automatic launch is tried on any version or capacity estimate, and succeeds without a draft", async (t) => {
-  const { args, calls, config } = draftFixture(t);
-  args.nativeApi.claudeWorkspaceTrusted = () => true;
-  args.nativeApi.claudeLaunchPreflight = async () => ({ manual: true, reason: "unknown_version" });
-  const result = await executeNativeTask(args);
-  assert.equal(result.awaitingSend, undefined);
-  assert.deepEqual(calls, ["gate", "consent", "fetch", "prepare", "open", "ready", "reserve", "fetch", "submit"]);
-  assert.equal(executionRecord(config, args.id).phase, "accepted");
-});
-
-test("any failure before reservation falls back to one draft in the same folder; nothing is reserved or sent", async (t) => {
-  const { args, calls, config, root } = draftFixture(t);
-  args.nativeApi.claudeWorkspaceTrusted = () => true;
-  args.nativeApi.nativeSessionReady = async () => { calls.push("ready"); throw new Error("unexpected Mac failure"); };
-  const result = await executeNativeTask(args);
-  assert.equal(result.awaitingSend, true);
-  assert.match(result.message, new RegExp(`choose the ${path.basename(root)} folder`));
-  assert.deepEqual(calls, ["gate", "consent", "fetch", "prepare", "open", "ready", "open"]);
-  const session = executionRecord(config, args.id).session;
-  assert.equal(session.cwd, root);
-  assert.equal(session.preflight.reason, "launch_failed");
-  assert.match(session.preflight.error, /unexpected Mac failure/);
-  assert.equal(session.unusedPreparedNativeId, "dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16");
-});
-
-test("a failure preparing the Claude conversation also falls back; a Codex failure does not", async (t) => {
-  const f = draftFixture(t);
-  f.args.nativeApi.claudeWorkspaceTrusted = () => true;
-  f.args.nativeApi.prepareNativeSession = async () => { f.calls.push("prepare"); throw new Error("could not write"); };
-  assert.equal((await executeNativeTask(f.args)).awaitingSend, true);
-  assert.equal(f.calls.includes("reserve"), false);
-  const g = fixture(t);
-  g.args.choose = async () => ({ provider: "codex", cwd: g.root });
-  g.args.nativeApi.nativeProviders = () => [{ provider: "codex" }];
-  g.args.nativeApi.prepareClaudeDraft = prepareClaudeDraft;
-  g.args.nativeApi.prepareNativeSession = async ({ cwd, persist }) => { persist({ provider: "codex", cwd, nativeId: "codex-thread", url: "codex://threads/codex-thread" }); };
-  g.args.nativeApi.nativeSessionReady = async () => { throw new Error("codex not ready"); };
-  await assert.rejects(executeNativeTask({ ...g.args, id: "relay-codex" }), /codex not ready/);
-});
-
-test("readiness timeout offers a draft, but submission ambiguity never does", async (t) => {
-  const { args, calls, config } = draftFixture(t);
-  args.nativeApi.claudeWorkspaceTrusted = () => true;
-  args.nativeApi.nativeSessionReady = async () => { throw Object.assign(new Error("not ready"), { code: "CLAUDE_NOT_READY" }); };
-  assert.equal((await executeNativeTask(args)).awaitingSend, true);
-  assert.equal(calls.includes("reserve"), false);
-  assert.equal(executionRecord(config, args.id).session.unusedPreparedNativeId, "dfed5caa-b1dc-4e87-8e19-2ea0bd49bb16");
 });
 
 test("draft observer stops on changed account, revoked consent, different owner and ambiguous delivery", async (t) => {
@@ -333,8 +283,9 @@ test("a Claude seed is never reported as actual model completion", (t) => {
 test("Tasks start in Claude Code's one permission from Your AIs; the mode reaches the conversation Relay prepares", async (t) => {
   const { args } = fixture(t);
   // Every Claude mode the person can choose reaches Execute: the list is the
-  // settings' own, least freedom first.
-  assert.deepEqual(EXECUTION_MODES, ["default", "acceptEdits", "auto", "bypassPermissions"]);
+  // settings' own, least freedom first. Bypass is not among them: the Claude
+  // app would open the conversation in Accept edits instead.
+  assert.deepEqual(EXECUTION_MODES, ["default", "acceptEdits", "auto"]);
   assert.ok(EXECUTION_MODES.includes(executionMode()));
   let prepared;
   args.nativeApi.executionMode = () => "default";
@@ -400,6 +351,10 @@ test("Codex task_complete with an error is a failed turn, not success", (t) => {
 
 test("delivered is not launched: a Task Claude is holding is reported as not started, never as working", async (t) => {
   const { args, config, session, root } = fixture(t);
+  // A draft the person sent in an untrusted folder: its conversation is in Claude's app.
+  Object.assign(session, { provider: "claude", fromDraft: true });
+  const recordFile = executionRecordPath(config, args.id);
+  fs.mkdirSync(path.dirname(recordFile), { recursive: true });
   const transcript = path.join(root, "held.jsonl");
   session.transcript = transcript;
   // Claude wrote the pushed message to the conversation and did nothing else.
@@ -407,6 +362,7 @@ test("delivered is not launched: a Task Claude is holding is reported as not sta
     fs.writeFileSync(transcript, JSON.stringify({ type: "user", uuid: messageId, message: { role: "user", content: "the Task" } }) + "\n");
     return false;
   };
+  fs.writeFileSync(recordFile, JSON.stringify({ relayId: args.id, phase: "prepared", messageId: "8f0d6e0e-7f3f-4f0e-9d0b-7a1c2f7f1a11", session }));
   const result = await executeNativeTask(args);
   assert.equal(result.deliveredIdle, true);
   assert.match(result.message, /not started yet/);
@@ -426,44 +382,6 @@ test("delivered is not launched: a Task Claude is holding is reported as not sta
   const g = fixture(t);
   await executeNativeTask({ ...g.args, id: "relay-started" });
   assert.ok(executionRecord(g.config, "relay-started").turnStartedAt);
-});
-
-test("Remote Control on for all sessions opens one conversation with the Task in the box; nothing is pushed or reserved", async (t) => {
-  const { args, calls, config, root } = draftFixture(t);
-  args.nativeApi.claudeWorkspaceTrusted = () => true;
-  args.nativeApi.claudeLaunchPreflight = async () => ({ manual: false, reason: "headroom", remoteControlDefault: true });
-  args.nativeApi.prepareClaudeTaskLink = prepareClaudeTaskLink;
-  args.client.fetchRelay = async () => { calls.push("fetch"); return { packet: { title: "Fix the login bug", forHuman: "Please fix the login bug today.", forAgent: "Long context.", source: { workspace: { label: "relay" } } } }; };
-  const result = await executeNativeTask(args);
-  assert.equal(result.awaitingSend, true);
-  assert.match(result.message, /press Enter/);
-  assert.deepEqual(calls, ["gate", "consent", "fetch", "open"]);
-  const record = executionRecord(config, args.id);
-  assert.equal(record.phase, "task_link_opened");
-  assert.equal(record.session.taskLink, true);
-  assert.equal(record.session.preflight.reason, "remote_control");
-  const url = new URL(record.session.url);
-  assert.equal(url.searchParams.get("folder"), root);
-  const q = url.searchParams.get("q");
-  assert.match(q, /Relay Task relay-test \(“Fix the login bug”\)/);
-  assert.match(q, /relay_task_start/);
-  assert.ok(q.includes(`carry it out in ${root}, their checkout of the relay project`));
-  assert.match(q, /For the person:\nPlease fix the login bug today\./);
-  assert.doesNotMatch(q, /Long context/);
-  assert.match(nativeExecutionStatus(record), /press Enter there to start/);
-  assert.deepEqual(pendingNativeDrafts(config), [], "nothing to observe: the agent there stamps the Task itself");
-  // Execute again asks again and reopens the link; Relay never pushes into a
-  // conversation it cannot see.
-  calls.length = 0;
-  await executeNativeTask(args);
-  assert.deepEqual(calls, ["gate", "fetch", "open"]);
-  assert.equal(executionRecord(config, args.id).phase, "task_link_opened");
-  // With the setting off, the automatic launch runs exactly as before.
-  args.nativeApi.claudeLaunchPreflight = async () => ({ manual: false, reason: "headroom", remoteControlDefault: false });
-  calls.length = 0;
-  await executeNativeTask({ ...args, id: "relay-test-2" });
-  assert.deepEqual(calls, ["gate", "fetch", "prepare", "open", "ready", "reserve", "fetch", "submit"]);
-  assert.equal(executionRecord(config, "relay-test-2").phase, "accepted");
 });
 
 test("Execute has no switch or mode of its own: Claude Code's permission in Your AIs decides", () => {

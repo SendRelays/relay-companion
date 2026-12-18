@@ -1108,6 +1108,50 @@ export class RelayClient {
     return this.#req("GET", "/v1/auto-execute/device");
   }
 
+  // --- Agent chat (agent-chat.js, docs/AUTO_EXECUTE.md "Chat") ---
+  /** What this computer has to do in its chats. With a cursor the server holds the request until something changes. */
+  agentChatDeviceWork(since) {
+    const query = since === undefined ? "" : `?since=${encodeURIComponent(since)}`;
+    return this.#req("GET", `/v1/agent-chats/device${query}`, undefined, { timeoutMs: 40_000, retry: false });
+  }
+
+  agentChatReport(messageId, report) {
+    return this.#req("PATCH", `/v1/agent-chats/device/messages/${encodeURIComponent(messageId)}`, report);
+  }
+
+  agentChats() {
+    return this.#req("GET", "/v1/agent-chats");
+  }
+
+  agentChat(id, { dayStart, before } = {}) {
+    const params = new URLSearchParams({ ...(dayStart ? { dayStart } : {}), ...(before ? { before } : {}) });
+    return this.#req("GET", `/v1/agent-chats/${encodeURIComponent(id)}${params.size ? `?${params}` : ""}`);
+  }
+
+  agentChatRead(id) {
+    return this.#req("POST", `/v1/agent-chats/${encodeURIComponent(id)}/read`, {});
+  }
+
+  agentChatSend(id, payload) {
+    return this.#req("POST", `/v1/agent-chats/${encodeURIComponent(id)}/messages`, payload);
+  }
+
+  agentChatRemove(id, messageId) {
+    return this.#req("DELETE", `/v1/agent-chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`);
+  }
+
+  agentChatSendNow(id, messageId) {
+    return this.#req("POST", `/v1/agent-chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/now`, {});
+  }
+
+  agentChatStop(id, messageId) {
+    return this.#req("POST", `/v1/agent-chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/stop`, {});
+  }
+
+  agentChatAttachment(id, attachmentId) {
+    return this.#req("GET", `/v1/agent-chats/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`);
+  }
+
   autoExecuteReportFolders(payload) {
     return this.#req("PUT", "/v1/auto-execute/device/folders", payload);
   }

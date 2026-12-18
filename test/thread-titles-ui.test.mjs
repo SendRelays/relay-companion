@@ -136,7 +136,9 @@ test("the Relays tab is one latest-message row per exact identity", () => {
     "Relays must not rebuild room identity from agent-authored messages");
   assert.match(render, /const identityRows = relayIdentityRows\(\)/);
   assert.match(render, /unread\.map\(\(row\) => relayIdentityRowHtml\(row\)\)/);
-  assert.match(render, /visible\.map\(\(row\) => relayIdentityRowHtml\(row\)\)\.join\(""\)/);
+  // One row per room; agent chats join them by their newest word (docs/AUTO_EXECUTE.md, "Chat").
+  assert.match(render, /acListHtml\(visible\)/);
+  assert.match(html, /function acListHtml\(visible\) \{\s*const rows = visible\.map\(\(row\) => \(\{[^}]*relayIdentityRowHtml\(row\)/);
   assert.doesNotMatch(render, /receiptRowHtml|data-receipt/);
   assert.doesNotMatch(render, /entry\.html|receiptRowHtml/);
   assert.doesNotMatch(render, /\(payload\.relays \|\| \[\]\)/);

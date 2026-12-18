@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { CLAUDE_TAKEN_BACK_PROMPT, claudeConversationState, claudeTakenOverPrompt, claudeTurnStartedAfter, nativeProgress, nativeTranscriptRows, retireUnstartedClaudeConversation, stopClaudeConversation } from "../src/native-task-launch.js";
-import { BACKGROUND_STATUS, executeNativeTask, executionRecordPath, markMovedToBackground, nativeExecutionStatus } from "../src/native-task-execute.js";
+import { BACKGROUND_STATUS, executeNativeTask, executionRecordPath, nativeExecutionStatus, noteBackgroundRun } from "../src/native-task-execute.js";
 
 function claudeFixture(t, rows) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-take-back-"));
@@ -76,13 +76,13 @@ test("Claude's own session record says when a conversation waits on the person",
   assert.equal(claudeConversationState(session), null, "once stopped, nothing holds it");
 });
 
-test("Execute on this computer only reports a Task moved to the background, and never sends it anywhere", async (t) => {
+test("Execute on this computer only reports a Task running in the background, and never sends it anywhere", async (t) => {
   claudeFixture(t, [seed]);
   const config = { apiUrl: "https://dev-api.example.test", user: { id: "user-test" } };
   const file = executionRecordPath(config, "relay-test");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ relayId: "relay-test", phase: "accepted", session: { provider: "claude", nativeId: "x", url: "claude://resume?session=x" } }));
-  markMovedToBackground(config, "relay-test");
+  fs.writeFileSync(file, JSON.stringify({ relayId: "relay-test", phase: "background_requested", updatedAt: new Date().toISOString(), session: { provider: "claude", nativeId: "x", url: "claude://resume?session=x" } }));
+  noteBackgroundRun(config, "relay-test", { phase: "background" });
   const record = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.equal(record.phase, "background");
   assert.equal(nativeExecutionStatus(record), BACKGROUND_STATUS);

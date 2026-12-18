@@ -209,12 +209,12 @@ export class AcpClient {
       }
     }
   }
-  async openSession({ sessionId, mcpServers = [], model = "", effort = "", mode = "" } = {}) {
+  async openSession({ sessionId, mcpServers = [], model = "", effort = "", mode = "", meta } = {}) {
     await this.start();
     if (sessionId && !this.initialized.agentCapabilities?.loadSession) throw new Error("ACP adapter cannot load native sessions");
     let result;
     try {
-      result = await this.request(sessionId ? "session/load" : "session/new", { cwd: this.cwd, mcpServers, ...(sessionId ? { sessionId } : {}) });
+      result = await this.request(sessionId ? "session/load" : "session/new", { cwd: this.cwd, mcpServers, ...(sessionId ? { sessionId } : {}), ...(meta ? { _meta: meta } : {}) });
       const actual = result?.sessionId || sessionId;
       if (!actual || (sessionId && actual !== sessionId)) throw new Error("ACP returned a different or missing native session id");
       this.sessions.add(actual);

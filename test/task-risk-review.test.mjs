@@ -28,6 +28,8 @@ test("an answer is held to the card's shape", () => {
   assert.equal(review.normaliseReview({ level: "low", summary: "  ", risks: [] }), null);
   const parsed = review.normaliseReview('noise {"level":"high","summary":"Bad.","risks":[{"title":"Leaks a secret","detail":"d"},{"title":""}]}');
   assert.deepEqual(parsed, { level: "high", summary: "Bad.", risks: [{ title: "Leaks a secret", detail: "d" }] });
+  const many = review.normaliseReview({ level: "high", summary: "Bad.", risks: ["a", "b", "c", "d", "e"].map((title) => ({ title, detail: "" })) });
+  assert.deepEqual(many.risks.map((risk) => risk.title), ["a", "b", "c"], "the worst few, never a wall of text");
 });
 
 test("Claude Code answers first, with no tools and no saved conversation", async () => {
@@ -123,6 +125,7 @@ test("the person's instructions go into every Execute prompt, after the Task's r
   for (const prompt of [
     execute.executionPrompt(packet, "rel_1", { cwd: "C:/w" }, own),
     execute.remoteExecutionPrompt(packet, "rel_1", { cwd: "C:/w" }, own),
+    execute.backgroundExecutionPrompt(packet, "rel_1", { cwd: "C:/w" }, own),
     conductor.conductorTaskPrompt({ id: "rel_1", title: "T", instructions: own }),
   ]) {
     assert.match(prompt, /Instructions from the user, added before running this Task/);
@@ -130,11 +133,4 @@ test("the person's instructions go into every Execute prompt, after the Task's r
   }
   assert.doesNotMatch(execute.executionPrompt(packet, "rel_1", { cwd: "C:/w" }), /Instructions from the user/);
   assert.equal(execute.ownerInstructions(`  ${"a".repeat(5000)} `).length, execute.MAX_OWNER_INSTRUCTIONS);
-});
-
-test("Claude's task link carries the instructions whole and refuses ones too long to fit", () => {
-  const base = { id: "rel_1", cwd: os.tmpdir(), title: "T", packet: { forHuman: "Do it", forAgent: "x" }, preflight: () => ({ ok: true }), persist: () => {} };
-  const link = fallback.prepareClaudeTaskLink({ ...base, instructions: "Use staging." });
-  assert.match(link.taskPrompt, /Use staging\./);
-  assert.throws(() => fallback.prepareClaudeTaskLink({ ...base, instructions: "y".repeat(3000) }), /instructions are too long/);
 });

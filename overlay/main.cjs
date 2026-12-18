@@ -1130,7 +1130,8 @@ async function relayClient(options) {
 let nativeTaskModules = null;
 const nativeTaskModulesPromise = Promise.all([
   import("../src/native-task-launch.js"), import("../src/native-task-execute.js"), import("../src/native-task-workspace.js"),
-]).then(([launch, execute, workspace]) => (nativeTaskModules = { launch, execute, workspace }));
+  import("../src/task-run-here.js"),
+]).then(([launch, execute, workspace, here]) => (nativeTaskModules = { launch, execute, workspace, here }));
 // The app-and-workspace pairs main offered the renderer for each Task, so a
 // pick is only ever one of them; a folder chosen on disk goes through the OS
 // dialog here and never arrives from the page.
@@ -1149,9 +1150,32 @@ function nativeExecutionSummary(rows) {
     // Conductor row never sees it named.
     const linkOnly = record.session.provider === "conductor" || record.session.taskLink === true;
     if (linkOnly && ((record.session.provider === "conductor" && !conductorOn) || row.taskStartedAt || row.taskCompletedAt || row.taskRejectedAt || row.taskCancelledAt)) return [];
-    const status = nativeTaskModules.execute.nativeExecutionStatus(record);
-    return [[row.id, { phase: record.phase, provider: record.session.provider, status }]];
+    // Finished since its background run ended: by the person in Claude, or anywhere else.
+    if (record.phase === "background_failed" && (row.taskCompletedAt || row.taskRejectedAt || row.taskCancelledAt)) return [];
+    const status = nativeTaskModules.execute.nativeExecutionStatus(record.phase === "background_done" && row.taskCompletedAt ? { ...record, outcome: "finished" } : record);
+    return [[row.id, { phase: record.phase, provider: record.session.provider, status, ...(record.stopping ? { stopping: true } : {}) }]];
   }));
+}
+
+// Tasks running in the background here (Claude): the background service moves
+// them on, so the cards are drawn again when it has. A conversation whose run
+// is over goes into Claude's app, through the one link that brings it in. That
+// link also shows it there, so it waits until nobody has touched the computer
+// for three minutes; Continue on the Task opens it at once.
+let backgroundRunsMark = null;
+async function checkBackgroundRuns() {
+  if (!currentProductFeatures().taskExecution) return;
+  const modules = await nativeTaskModulesPromise;
+  const mark = modules.execute.backgroundRunsMark(featureAccountSnapshot().config);
+  if (backgroundRunsMark !== null && mark !== backgroundRunsMark) void pushInbox(true).catch(() => {});
+  backgroundRunsMark = mark;
+  const handoff = modules.here.takeClaudeHandoff({ idleSeconds: powerMonitor.getSystemIdleTime() });
+  if (!handoff) return;
+  // A closed Claude app is not started for this: it lists the conversation by itself when it next opens.
+  readHostProcesses((error, stdout) => {
+    if (error || !runningHostsFromProcessList(stdout, process.platform).claudeRunning) return;
+    shell.openExternal(handoff.url, { activate: false }).catch((failure) => console.error("[overlay] could not show a finished Task in Claude:", failure && failure.message));
+  });
 }
 
 let checkingNativeDrafts = false;
@@ -1191,7 +1215,7 @@ async function askDeviceExecutionConsent(conductorOffered = false) {
 function deviceExecutionConsentOptions(conductorOffered = false) {
   return {
     type: "question", title: "Enable device execution?", message: "Let Relay start work on this computer?",
-    detail: `Tasks start here when you press Execute, when you send one from your phone, and when one matches an Auto-execute permission you set up.\n\nThey run in your Claude Code or Codex app, with its permissions and your subscription.${conductorOffered ? " In Conductor, Relay opens a new workspace with the Task named in its prompt; you click Create there." : ""} Turn this off any time in Settings.`,
+    detail: `Tasks start here when you press Execute, when you send one from your phone, and when one matches an Auto-execute permission you set up.\n\nClaude Code Tasks run in the background, then open in the Claude app when they finish. Codex Tasks open in the Codex app. Both use that app's permissions and your subscription.${conductorOffered ? " In Conductor, Relay opens a new workspace with the Task named in its prompt; you click Create there." : ""} Turn this off any time in Settings.`,
     buttons: ["Cancel", "Allow"], defaultId: 0, cancelId: 0,
   };
 }
@@ -1282,8 +1306,9 @@ async function executeTaskInNativeApp(event, id, choice) {
   } catch (error) { return { ok: false, error: error.message || "Execute could not launch the native app." }; }
 }
 
-// Stop waiting for Codex to finish opening a Task's conversation. The Task
-// stays unsent; Execute later sends it to the same conversation.
+// Stop waiting for Codex to finish opening a Task's conversation (the Task
+// stays unsent; Execute later sends it to the same conversation), or stop a
+// Task running in the background here.
 async function stopWaitingForNativeApp(event, id) {
   if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false, error: "Not the Relay window." };
   try {
@@ -10039,6 +10064,14 @@ ipcMain.handle("relay:autoExecute", async (event, method, ...args) => {
   if (result.ok && AUTO_EXECUTE_WRITES.has(name)) void pushInbox(true).catch(() => {});
   return result;
 });
+// Agent chat (docs/AUTO_EXECUTE.md, "Chat"): the owner reads along, joins in, stops and answers.
+const AGENT_CHAT_CALLS = new Set(["agentChats", "agentChat", "agentChatRead", "agentChatSend", "agentChatStop", "agentChatAttachment"]);
+ipcMain.handle("relay:agentChat", async (event, method, ...args) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  const name = String(method || "");
+  if (!AGENT_CHAT_CALLS.has(name)) return { ok: false, error: "Unknown chat call." };
+  return autoExecuteCall(name, args.slice(0, 2));
+});
 // The runs on this computer that a Turn off would leave going.
 async function autoExecuteRunsHere() {
   const overview = await autoExecuteCall("autoExecuteOverview");
@@ -11881,7 +11914,10 @@ if (!gotSingleInstanceLock) {
     // role immediately afterward, then keep it fresh so an operator can opt a
     // developer in or out without re-pairing this device.
     refreshAccountProductFeatures().catch(() => {});
-    setInterval(() => { void checkNativeDrafts().catch(() => {}); }, 2000).unref?.();
+    setInterval(() => {
+      void checkNativeDrafts().catch(() => {});
+      void checkBackgroundRuns().catch((error) => console.error("[overlay] background Task runs:", error && error.message));
+    }, 2000).unref?.();
     setInterval(() => {
       void networkOnboarding.refresh().then(() => presentNetworkOnboarding()).catch(() => {});
     }, 30_000).unref?.();

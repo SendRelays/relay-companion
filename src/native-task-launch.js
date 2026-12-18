@@ -13,7 +13,7 @@ import { claudeHome, codexHome } from "./host-paths.js";
 import { configDir } from "./config.js";
 import atomicJson from "./atomic-json.cjs";
 import relaySettings from "./relay-settings.cjs";
-export { claudeLaunchPreflight, prepareClaudeDraft, findClaudeDraftSession, prepareClaudeTaskLink } from "./claude-task-fallback.js";
+export { prepareClaudeDraft, findClaudeDraftSession } from "./claude-task-fallback.js";
 
 const { atomicWriteJsonSync } = atomicJson;
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };

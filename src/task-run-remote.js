@@ -29,8 +29,8 @@ import { readConfig } from "./config.js";
 // which tells this computer's owner (never the Task's sender) how it ended,
 // and picks up a run a restart cut off. Running the Task again from the phone
 // continues that same conversation.
-// Execute on this computer never runs a Task in the background (Shane,
-// 2026-10-26): only this phone path does.
+// Execute on this computer runs a Claude Task the same way (Shane, 2026-12-18:
+// task-run-here.js); a Codex one still runs in Codex's app.
 
 export const TASK_RUN_OFF_MESSAGE = "Device execution is off on this computer. Turn it on in Relay there (run Execute on a Task once), then try again.";
 // A run asked for while this computer was offline starts when it is back,

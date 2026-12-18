@@ -6,12 +6,14 @@ import { startAcpRun, acpPermissionMode } from "./acp-session.js";
 import { relayMcpLaunchSpec } from "./runtime.js";
 import { relayClaudePermissionMode } from "./claude-session-runtime.js";
 import relaySettings from "./relay-settings.cjs";
+import { claudeConversationState, stopClaudeConversation } from "./native-task-launch.js";
 
-// A Task the person started from their phone, run in the background on this
-// computer. With nobody here, the desktop apps cannot be relied on to start
-// it, so every phone run comes straight here, and the runner hands the
-// conversation to the app when the run ends. Only the phone's "Run on
-// computer" reaches this; Execute on this computer always uses the app.
+// A Task run in the background on this computer: one the person started from
+// their phone (task-run-remote.js), one they ran here with Execute in Claude
+// (task-run-here.js), or an Auto-execute one (auto-execute.js). The desktop
+// apps cannot be relied on to start a Task nobody types into, so the run comes
+// here and the runner hands the conversation to the app when it ends. Execute
+// here in Codex still uses Codex's app, which takes a Task reliably.
 
 // The permission the person chose for Tasks in Your AIs, as ACP modes.
 export const CODEX_ACP_PERMISSION = {
@@ -43,6 +45,16 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
   // Auto-execute: the permission's own mode, and its own handlers for prompts and updates.
   mode, onPermission, onUpdate, requireUnstarted = true }) {
   const title = String(packet?.title || "Relay Task").slice(0, 200);
+  // A conversation that has been moved to Claude's app may be open there. Two
+  // writers would break it: an idle one gives way, a working one keeps it.
+  if (sessionId && provider === "claude") {
+    const held = { provider, nativeId: sessionId };
+    const state = claudeConversationState(held);
+    if (state && (state.status === "busy" || !await stopClaudeConversation(held))) {
+      throw new Error("This conversation is working in Claude Code right now, so Relay left it there. Carry on with it in Claude Code.");
+    }
+  }
+  let reserved = null;
   const worker = await start({
     // With a sessionId the run continues that conversation (taken over from
     // the app) instead of starting a new one.
@@ -57,7 +69,6 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
       // Taken back from this computer's own Claude conversation: the Task is
       // already reserved for it, and the server keeps one owner per Task.
       if (!reserve) return;
-      let reserved;
       try {
         reserved = await client.taskExecute(taskId, { sourceProvider: provider, sourceNativeId: nativeId, idempotencyKey: `remote-background:${nativeId}`, requireUnstarted });
       } catch (error) {
@@ -72,5 +83,6 @@ export async function startHeadlessTaskRun({ client, taskId, operationId, provid
   const nativeId = worker.sessionId;
   worker.done.catch((error) => log(`background Task run ${taskId} ended: ${error?.message || error}`));
   // done settles when the run ends: the caller follows it (task-run-background.js).
-  return { nativeId, done: worker.done, worker };
+  // reserved: the server's record of the start, when this call made it.
+  return { nativeId, done: worker.done, worker, reserved };
 }

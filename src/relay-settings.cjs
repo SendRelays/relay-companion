@@ -184,12 +184,16 @@ const CHAT_APPS = ["Claude", "ChatGPT"];
 // direction a change goes. One permission per agent for the runs Relay starts
 // on this computer: Execute's Claude conversations, the composer under a
 // Relay, and an @-mention in a chat (Shane, 2026-10-13).
+// Claude's Bypass permissions is not offered: the Claude app opens every
+// conversation it did not create itself in Accept edits when asked for Bypass,
+// so a Task stopped at its first command. It keeps Auto, the default, and a
+// Bypass saved by an older version reads as Auto (Shane, 2026-12-18).
+// Auto-execute's own permissions still offer it: they run in the background.
 const TASK_MODES = {
   claude: [
     { value: "default", label: "Ask before each step" },
     { value: "acceptEdits", label: "Accept edits" },
     { value: "auto", label: "Auto" },
-    { value: "bypassPermissions", label: "Bypass permissions" },
   ],
   codex: [
     { value: "ask", label: "Ask for approval" },

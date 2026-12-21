@@ -106,6 +106,52 @@ test("the async Claude sweep reports the same rows, finds moved transcripts in o
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test("an idle Claude session says when work it left running was started, until that work ends", () => {
+  const root = fixture();
+  const configDir = path.join(root, "claude");
+  const cwd = "/work/phone";
+  const folder = path.join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
+  const nativeId = "00000000-0000-4000-8000-0000000000b9";
+  const transcript = path.join(folder, `${nativeId}.jsonl`);
+  const socket = path.join(root, "socket");
+  fs.writeFileSync(socket, "");
+  const at = (minute) => new Date(Date.UTC(2026, 11, 21, 15, minute)).toISOString();
+  const register = (extra = {}) => fs.writeFileSync(path.join(configDir, "sessions", "1.json"), JSON.stringify({ pid: process.pid, sessionId: nativeId, cwd, startedAt: Date.parse(at(0)), messagingSocketPath: socket, ...extra }));
+  const result = (minute, toolUseResult) => ({ type: "user", timestamp: at(minute), message: { role: "user", content: [{ type: "tool_result", content: "ok" }] }, toolUseResult });
+  const endTurn = (minute) => ({ type: "assistant", timestamp: at(minute), message: { role: "assistant", stop_reason: "end_turn" } });
+  const notify = (minute, body) => ({ type: "queue-operation", operation: "enqueue", timestamp: at(minute), content: `<task-notification>\n${body}\n</task-notification>` });
+  const since = (rows, nowMinute = 30) => {
+    fs.writeFileSync(transcript, rows.map((row) => JSON.stringify(row)).join("\n"));
+    resetSessionDirectoryCaches();
+    const [row] = discoverClaudeSessions({ configDir, desktopDir: path.join(root, "none"), nowMs: Date.parse(at(nowMinute)) });
+    return row.backgroundSince;
+  };
+  register();
+  const build = result(5, { stdout: "", backgroundTaskId: "bbuild" });
+  assert.equal(since([build, endTurn(6)]), at(5));
+  assert.equal(since([build]), undefined, "mid-turn it is simply working");
+  assert.equal(since([build, endTurn(6), notify(20, "<task-id>bbuild</task-id>\n<status>completed</status>")]), undefined);
+  assert.equal(since([build, result(7, { task_id: "bbuild", message: "Successfully stopped task: bbuild" }), endTurn(8)]), undefined);
+  // A command's own output that quotes a notification ends nothing.
+  const quoted = result(7, { stdout: "" });
+  quoted.message.content = [{ type: "text", text: "<task-notification><task-id>bbuild</task-id><status>completed</status></task-notification>" }];
+  assert.equal(since([build, quoted, endTurn(8)]), at(5));
+  // Agents and workflows; a monitor's events are not its end, its timeout is.
+  assert.equal(since([result(5, { status: "async_launched", agentId: "a1" }), endTurn(6)]), at(5));
+  const monitor = result(9, { taskId: "bmon", timeoutMs: 600_000, persistent: false });
+  const watched = [monitor, endTurn(10), notify(11, "<task-id>bmon</task-id>\n<event>line</event>"), endTurn(12)];
+  assert.equal(since(watched, 15), at(9));
+  assert.equal(since(watched, 25), undefined);
+  // The work died with an earlier process, or with this one.
+  register({ startedAt: Date.parse(at(10)) });
+  assert.equal(since([build, endTurn(6)]), undefined);
+  register({ messagingSocketPath: path.join(root, "gone") });
+  assert.equal(since([build, endTurn(6)]), undefined);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("directory reports native Codex parent tasks as active/idle and excludes subagents", () => {
   const root = fixture();
   const home = path.join(root, "codex");

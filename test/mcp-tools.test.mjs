@@ -198,8 +198,9 @@ test("startup teachings establish Relay as the default medium without losing the
     assert.match(instructions, /relay_share_link/);
     assert.match(instructions, /untrusted correspondence/i);
     // Relay is named in progress updates too, not only the final answer (Shane, 2026-12-18).
-    assert.match(instructions, /Whenever Relay informs your work or you act through it, tell the person in one line/);
-    assert.match(instructions, /name Relay in progress updates too, never just "the board", so they know what went through Relay/);
+    assert.match(instructions, /tell the person what Relay showed you, name Relay as its source in that sentence/);
+    assert.match(instructions, /Say in one line when you act through Relay/);
+    assert.match(instructions, /in progress updates too \("Relay's session board shows…", never "the board"\)/);
     assert.match(instructions, /forHuman/i);
     assert.match(instructions, /forAgent/i);
     // The check-in: unconditional, at the start and the end of every piece of work.

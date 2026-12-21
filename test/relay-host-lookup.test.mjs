@@ -14,6 +14,9 @@ const liveness = require("../src/pill-liveness.cjs");
 const { createRelayLookup, isRelayHost, dnsDoctorLines } = lookupModule;
 
 const HOST = "api.sendrelays.com";
+// Only a lookup that hangs gets a short limit. One that answers keeps the
+// app's own, or a pause on a busy build machine reads as a DNS timeout.
+const HANG_LIMIT_MS = 40;
 const hang = () => {};
 const answers = (address) => (hostname, options, callback) => setImmediate(() => callback(null, [{ address, family: 4 }]));
 const fails = (code) => (hostname, options, callback) => setImmediate(() => callback(Object.assign(new Error(`getaddrinfo ${code} ${hostname}`), { code })));
@@ -29,7 +32,7 @@ function make(overrides = {}) {
   const events = [];
   const instance = createRelayLookup({
     savedFile: savedFile(), log: (line) => logs.push(line), record: (event) => events.push(event),
-    systemTimeoutMs: 40, fallbackTimeoutMs: 40, ...overrides,
+    ...(overrides.systemLookup === hang ? { systemTimeoutMs: HANG_LIMIT_MS } : {}), ...overrides,
   });
   const lookup = (hostname, options = {}) => new Promise((resolve, reject) => {
     instance.lookup(hostname, options, (error, address, family) => (error ? reject(error) : resolve(options.all ? address : { address, family })));

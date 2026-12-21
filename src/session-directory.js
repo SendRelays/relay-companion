@@ -296,18 +296,85 @@ export function claudeState(registration) {
 // writes `status` or `updatedAt`. The transcript is the authoritative turn
 // lifecycle in that build: a user/tool-result or unfinished assistant row is
 // active; an assistant end_turn is idle. Ignore metadata rows after the turn.
-const UNKNOWN_ACTIVITY = Object.freeze({ state: "unknown", lastEventAt: null, lastMessageAt: null });
+const UNKNOWN_ACTIVITY = Object.freeze({ state: "unknown", lastEventAt: null, lastMessageAt: null, background: Object.freeze([]) });
 const CLAUDE_TAIL_BYTES = 1024 * 1024;
+
+// Work a session leaves running when its turn ends: background commands,
+// agents, workflows and monitors. Each launch is a tool result naming the
+// task, and each end is a <task-notification> with a status (or a stop the
+// agent asked for). A monitor's events carry no status and are not an end; one
+// that reaches its own timeout may leave no record at all, so it expires here.
+const TASK_NOTIFICATION = /<task-notification>[\s\S]*?<\/task-notification>/g;
+
+function backgroundLaunch(result) {
+  if (!result || typeof result !== "object") return null;
+  if (result.backgroundTaskId) return { id: String(result.backgroundTaskId) };
+  if (result.status === "async_launched") {
+    const id = result.agentId || result.taskId;
+    return id ? { id: String(id) } : null;
+  }
+  if (result.taskId && ("persistent" in result || "timeoutMs" in result)) {
+    return { id: String(result.taskId), ...(!result.persistent && Number(result.timeoutMs) > 0 ? { timeoutMs: Number(result.timeoutMs) } : {}) };
+  }
+  return null;
+}
+
+function rowText(row) {
+  const content = row?.type === "queue-operation" ? row.content : row?.message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n");
+}
+
+function trackBackgroundWork(running, row) {
+  if (row?.type !== "user" && row?.type !== "queue-operation") return;
+  const result = row.toolUseResult;
+  const launch = backgroundLaunch(result);
+  if (launch) {
+    const at = Date.parse(row.timestamp || 0);
+    if (Number.isFinite(at) && at > 0) running.set(launch.id, { startedAt: at, expiresAt: launch.timeoutMs ? at + launch.timeoutMs : null });
+    return;
+  }
+  // TaskStop answers with the task it stopped.
+  if (result?.task_id && /stopped/i.test(String(result.message || ""))) running.delete(String(result.task_id));
+  // Only a notification the host wrote ends a task, never a tool result that quotes one.
+  if (result !== undefined) return;
+  const text = rowText(row);
+  if (!text.includes("<task-notification>")) return;
+  for (const [notification] of text.matchAll(TASK_NOTIFICATION)) {
+    const status = /<status>([^<]*)<\/status>/.exec(notification)?.[1]?.trim().toLowerCase();
+    if (!status || status === "running") continue;
+    for (const [, id] of notification.matchAll(/<task-id>([^<]+)<\/task-id>/g)) running.delete(id.trim());
+  }
+}
+
+/**
+ * When the newest work this session left running was started, or null. The
+ * tasks die with the process, so only one that is alive counts, and only what
+ * it launched itself: a resumed transcript still shows the last process's.
+ */
+function backgroundSince(registration, activity, state, nowMs) {
+  if (state !== "idle" || !registration?.socketLive) return null;
+  const bornAt = new Date(registration.startedAt || 0).getTime() || 0;
+  let newest = 0;
+  for (const task of activity.background || []) {
+    if (task.startedAt < bornAt || (task.expiresAt && task.expiresAt <= nowMs)) continue;
+    newest = Math.max(newest, task.startedAt);
+  }
+  return newest ? new Date(newest).toISOString() : null;
+}
 
 function parseClaudeTranscriptTail(buffer, position) {
   const lines = buffer.toString("utf8").split("\n");
   if (position > 0) lines.shift();
   let state = "unknown";
   let lastEventAt = null;
+  const running = new Map();
   for (const line of lines) {
     if (!line.trim()) continue;
     let row;
     try { row = JSON.parse(line); } catch { continue; }
+    trackBackgroundWork(running, row);
     const role = String(row?.message?.role || "");
     if (row?.type === "user" || role === "user") {
       state = "active";
@@ -320,7 +387,7 @@ function parseClaudeTranscriptTail(buffer, position) {
     const at = Date.parse(row.timestamp || row.createdAt || 0);
     if (Number.isFinite(at)) lastEventAt = Math.max(lastEventAt || 0, at);
   }
-  return { state, lastEventAt, lastMessageAt: lastEventAt };
+  return { state, lastEventAt, lastMessageAt: lastEventAt, background: [...running.values()] };
 }
 
 // Parsed transcript tails keyed by size+mtime, for the same reason the Codex
@@ -514,6 +581,12 @@ function* claudeCandidates({ configDir, desktopDir, nowMs }) {
 }
 
 function claudeSessionRow(candidate, transcriptActivity, nowMs) {
+  const row = claudeSessionBase(candidate, transcriptActivity, nowMs);
+  const since = backgroundSince(candidate.registration, transcriptActivity, row.state, nowMs);
+  return since ? { ...row, backgroundSince: since } : row;
+}
+
+function claudeSessionBase(candidate, transcriptActivity, nowMs) {
   const { nativeId, registration, transcriptPath } = candidate;
   if (candidate.kind === "desktop") {
     const { row, filePath, cwd, lastActiveAt } = candidate;

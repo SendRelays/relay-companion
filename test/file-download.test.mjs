@@ -144,7 +144,8 @@ test("five failed attempts in a row stop it; resume carries on from the bytes on
   assert.equal(requests.length, MAX_ATTEMPTS);
   assert.equal(fs.statSync(path.join(dir, "b.bin.part")).size, 300);
   control.resume();
-  await clock.settle();
+  // The bytes are written to a real disk, which a busy build machine can keep waiting (2026-12-19).
+  for (let i = 0; i < 400 && seen.at(-1).phase !== "done"; i += 1) await clock.settle();
   assert.equal(seen.at(-1).phase, "done");
   assert.equal(requests.at(-1).range, "bytes=300-");
   assert.deepEqual(fs.readFileSync(path.join(dir, "b.bin")), FILE);

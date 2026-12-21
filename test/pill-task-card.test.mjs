@@ -62,7 +62,10 @@ function boot({ relays = [], sent = [], apps = ["codex", "claude"], opens = () =
     thHistoryEl: null,
     REDUCED: true,
     CSS: { escape: (s) => s },
-    window: { relay: {} },
+    // The About panel beside a chat sits in this block too: no page to draw on here.
+    window: { relay: {}, addEventListener: () => {} },
+    document: { getElementById: () => ({ addEventListener: () => {} }), addEventListener: () => {} },
+    localStorage: { getItem: () => null, setItem: () => {} },
     setTimeout, clearTimeout, console, Map, Set, Date, String, Number, Boolean, Array, JSON, Math,
   };
   vm.createContext(context);

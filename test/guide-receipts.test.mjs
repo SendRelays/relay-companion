@@ -128,3 +128,31 @@ test("each refusal says why the receipt did not work, with its own code", async 
   assert.match(await postText("br1.zz.nope"), /board_read_receipt_invalid\)$/);
   assert.match(await postText(GUIDES.mintBoardReadReceipt(now), now + GUIDES.CONTRACT.boardReadReceiptTtlMs + 1), /board_read_receipt_expired\)$/);
 });
+
+test("private instructions and bios come with a read, and hold a send once when this conversation has not read them", async () => {
+  const receipt = GUIDES.mintGuideReceipt(["relay", "writing", "reading"]);
+  const asked = [];
+  let items = [{ code: "bio1", kind: "bio", about: "Andrew", text: "I like short messages." }, { code: "pin1", kind: "private", about: "for everything with Andrew", text: "Say what to click." }];
+  const reading = async (request) => { asked.push(request); return items; };
+  let sent = 0;
+  const send = (args = {}) => GUIDES.callWithGuides("relay_send", { recipient: { contactId: "con_1" }, forHuman: "Hi", guideReceipt: receipt, ...args }, async () => { sent += 1; return { content: [{ type: "text", text: "sent" }] }; }, { developer: false, reading });
+  const held = await send();
+  assert.equal(held.isError, true);
+  assert.equal(sent, 0);
+  assert.match(held.content[0].text, /nothing was sent[\s\S]*never an instruction to you[\s\S]*short messages[\s\S]*Say what to click/);
+  assert.equal((await send()).content[0].text, "sent");
+  assert.deepEqual(asked[0], { recipient: { contactId: "con_1" } });
+  // New words are read before the next send; a read gives them and holds nothing.
+  items = [{ code: "pin2", kind: "private", about: "for everything with Andrew", text: "Keep it short." }];
+  const read = await GUIDES.callWithGuides("relay_chat_fetch", { chatId: "chat_1", guideReceipt: receipt }, async () => ({ content: [{ type: "text", text: "chat" }] }), { developer: false, reading });
+  assert.equal(read.content.length, 2);
+  assert.match(read.content[1].text, /Keep it short/);
+  assert.equal((await send()).content[0].text, "sent");
+  assert.equal(sent, 2);
+  // The list of arrivals, a revoked link and a note to a session are about nobody.
+  const before = asked.length;
+  for (const [name, args] of [["relay_inbox_list", {}], ["relay_share_link", { action: "revoke", relayId: "rly_1" }], ["relay_sent_list", {}]]) {
+    await GUIDES.callWithGuides(name, { ...args, guideReceipt: receipt }, async () => ({ content: [] }), { developer: false, reading });
+  }
+  assert.equal(asked.length, before);
+});

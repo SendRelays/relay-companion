@@ -3031,7 +3031,14 @@ export async function createRelayMcpSession({
         signal: extra?.signal,
         features,
         sessionContext,
-      }), { developer: features.topics !== false });
+      }), {
+        developer: features.topics !== false,
+        reading: (request) => client.agentReading(request).catch((error) => {
+          // A server without it has none to give, and no call fails for want of it.
+          if (error?.status !== 404) console.error(`[relay] private instructions could not be read: ${error?.message || error}`);
+          return [];
+        }),
+      });
       return withSessionNotice(result, req.params.name, sessionContext);
     } catch (err) {
       return relayCallErrorResult(err);

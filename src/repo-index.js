@@ -354,3 +354,68 @@ function* checkoutsFor(repoContext, { index } = {}) {
     return a.dir.localeCompare(b.dir);
   });
 }
+
+// The folders Claude Code's own transcripts name for a project: sessions another
+// program started (claude -p, the SDK) are in no registry. A transcript folder's
+// name ends in the project's, and the transcript holds the path itself.
+async function fromClaudeTranscripts(want) {
+  const root = claudeProjectsDir();
+  const ending = `-${want.replace(/[^a-z0-9]/g, "-")}`;
+  const rows = [];
+  for (const name of await fs.promises.readdir(root).catch(() => [])) {
+    if (!name.toLowerCase().endsWith(ending)) continue;
+    const folder = path.join(root, name);
+    for (const file of (await fs.promises.readdir(folder).catch(() => [])).filter((entry) => entry.endsWith(".jsonl"))) {
+      const dir = await transcriptCwd(path.join(folder, file));
+      if (!dir) continue;
+      rows.push({ dir, source: "transcript", lastUsedAt: (await fs.promises.stat(folder).catch(() => null))?.mtimeMs || 0 });
+      break;
+    }
+  }
+  return rows;
+}
+
+// The folder a transcript's session ran in, from its first 64 KB; "" when not there.
+async function transcriptCwd(file) {
+  let handle;
+  try {
+    handle = await fs.promises.open(file, "r");
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(65_536), 0, 65_536, 0);
+    for (const line of buffer.toString("utf8", 0, bytesRead).split("\n")) {
+      try { const cwd = JSON.parse(line)?.cwd; if (cwd && typeof cwd === "string") return cwd; } catch { /* a cut or damaged line */ }
+    }
+  } catch { /* unreadable: another transcript may do */ } finally {
+    await handle?.close().catch(() => {});
+  }
+  return "";
+}
+
+// Where a project folder is on this computer, from its name alone: what a
+// session board for a folder is keyed on ("folder:slow-post"), since no path is
+// kept there. The folder, or the project above one, that Claude Code or Codex
+// worked in most recently and that still exists, else a checkout of that name
+// in the usual places; "" when there is none. A copy only stands in when there
+// is no other: a folder only another program's sessions ran in, then a tool's
+// own (a hidden folder such as ~/.codex/worktrees, a temp folder).
+export async function findProjectFolderAsync(name) {
+  const want = String(name || "").trim().toLowerCase();
+  if (!want) return "";
+  const run = (steps) => runStepsAsync(steps, performAsync());
+  const temp = `${path.resolve(os.tmpdir())}${path.sep}`.toLowerCase();
+  const named = (dir) => path.basename(dir).toLowerCase() === want;
+  const toolsOwn = (dir) => dir.toLowerCase().startsWith(temp) || dir.split(/[\\/]/).some((part) => /^\.[^.]/.test(part));
+  const best = async (rows) => {
+    const found = [];
+    for (const row of rows) {
+      let dir = path.resolve(row.dir), above = 0;
+      while (!named(dir) && path.dirname(dir) !== dir) { dir = path.dirname(dir); above = 1; }
+      if (named(dir) && (await run(isDir(dir)))) found.push({ dir, above, copy: toolsOwn(dir) * 2 + (row.source === "transcript"), lastUsedAt: row.lastUsedAt });
+    }
+    found.sort((a, b) => a.copy - b.copy || a.above - b.above || b.lastUsedAt - a.lastUsedAt);
+    return found[0];
+  };
+  const opened = [...(await run(fromCodexThreads())), ...(await run(fromClaudeRegistry()))];
+  let choice = await best(opened);
+  if (!choice || choice.copy) choice = await best([...opened, ...(await run(fromDiskScan())), ...(await fromClaudeTranscripts(want))]);
+  return choice?.dir || "";
+}

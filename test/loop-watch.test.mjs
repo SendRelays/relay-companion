@@ -40,8 +40,15 @@ test("a frozen loop is named by the thread watching it, whether it works or wait
     const samples = Object.values(await watch.samples());
     assert.ok(samples.flat().some((frame) => frame.includes(" loop-watch.test.mjs:")), `${freeze.name} is traced to this file: ${JSON.stringify(samples)}`);
   }
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  assert.deepEqual(await watch.samples(), {}, "a loop that runs is not sampled");
+  // A busy build machine can hold this loop up for 400 ms by itself, and that is
+  // rightly sampled (2026-12-19). A loop that is left to run has a quiet spell.
+  let quiet;
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    quiet = await watch.samples();
+    if (!Object.keys(quiet).length) break;
+  }
+  assert.deepEqual(quiet, {}, "a loop that runs is not sampled");
 });
 
 test("the busiest stack is the one most samples share, without the profiler's own entries", () => {

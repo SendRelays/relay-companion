@@ -1,8 +1,7 @@
 // Instructions for Tasks in the pill (docs/TASK_INSTRUCTIONS.md; the approved
 // canvas "Instructions for Tasks: the whole flow", 2026-12-18): the tick that
-// keeps what was typed, the saved ones on a card and leaving one out, the list
-// and its page in Settings, an agent's draft, the Auto-execute form, and an
-// ordinary account's Settings. Real renderer in headless Chromium with
+// keeps what was typed for the next Task. Saved ones, the list and the editor:
+// test/custom-instructions-pill.browser.mjs. Real renderer in headless Chromium with
 // in-memory IPC; never touches an installed app or account. Run with
 // RELAY_PLAYWRIGHT_MODULE pointing at an installed Playwright module;
 // RELAY_SHOTS=<folder> also keeps a picture of each screen.
@@ -67,11 +66,7 @@ function pageSetup(options = {}) {
     const applied = () => ({ instructions:window.ti.saved.filter((row) => row.on).sort((a, b) => Number(b.subject.kind === "board") - Number(a.subject.kind === "board")).map((row) => ({ ...row, leftOut:window.ti.leftOut.has(row.id) })), choices:[subjects.andrew, subjects.relay] });
     if (window.ti.fail && method === window.ti.fail) return { ok:false, error:"Relay didn’t answer." };
     if (method === "taskInstructions") return { ok:true, result:applied() };
-    if (method === "leaveOutTaskInstructions") { window.ti.leftOut[args[1].leftOut ? "add" : "delete"](args[1].instructionId); return { ok:true, result:applied() }; }
-    if (method === "taskInstructionSubjects") return { ok:true, result:{ instructions:structuredClone(window.ti.saved), people:[{ userId:"usr_andrew", name:"Andrew" }, { userId:"usr_dana", name:"Dana Reyes" }], boards:[{ boardId:"brd_relay", name:"relay" }] } };
     if (method === "saveTaskInstructions") return { ok:true, result:{ instruction:window.tiSaved(args[0].subject.kind === "board" ? "relay" : "andrew", args[0].text) } };
-    if (method === "updateTaskInstructions") { const row = window.ti.saved.find((entry) => entry.id === args[0]); Object.assign(row, args[1], { subject:row.subject }); return { ok:true, result:{ instruction:row } }; }
-    if (method === "deleteTaskInstructions") { window.ti.saved = window.ti.saved.filter((entry) => entry.id !== args[0]); return { ok:true, result:{ ok:true } }; }
     return { ok:false, error:"unknown" };
   };
   window.relay = new Proxy(api, { get:(t, k) => k in t ? t[k] : String(k).startsWith("on") ? (cb) => { window.events[k] = cb; return () => {}; } : async (...args) => { window.calls.push([String(k), ...args]); return { ok:true }; } });
@@ -141,130 +136,6 @@ const BOX = "[data-tk-instructions]";
   await settle(page);
   assert.deepEqual((await calls(page, "saveTaskInstructions")).at(-1), [{ subject:{ kind:"person", userId:"usr_andrew" }, text:"Commit and push when it works, then complete the Task. Don’t ask me first." }]);
   assert.equal((await calls(page, "taskExecute"))[0][1].instructions, "", "saved, so not sent twice");
-  await page.close();
-}
-
-// 1c, 1d: the saved ones on a card; one left out of this Task and put back.
-{
-  const page = await openPage({}, 780);
-  await page.evaluate(() => { tiSaved("andrew", "Commit and push when it works, then complete the Task. Don’t ask me first."); });
-  await openTask(page, "Show the board name in the Task email", "The email only says “New Task”. Can you put the board’s name in the subject too?");
-  assert.match(await page.locator(".tk-prep").innerText(), /Always for Andrew[\s\S]*Not this time[\s\S]*Just for this Task/);
-  assert.equal(await page.locator("[data-ti-keep]").count(), 0);
-  await shot(page, "Applied");
-  await page.evaluate(() => { tiSaved("relay", "Run the tests that touch the change before you push."); tiForget(); return tiLoadTask("task-a"); });
-  await settle(page);
-  await page.fill(BOX, "Open a pull request for this one.");
-  await page.click('[data-ti-leave-out="tin_andrew"]');
-  await settle(page);
-  assert.match(await page.locator(".tk-prep").innerText(), /Always for anyone on relay[\s\S]*Always for Andrew\s+Left out of this Task only\.\s+Put back/);
-  assert.equal(await page.inputValue(BOX), "Open a pull request for this one.", "a repaint keeps what was typed");
-  await shot(page, "Both");
-  await page.click('[data-ti-put-back="tin_andrew"]');
-  await settle(page);
-  assert.deepEqual((await calls(page, "leaveOutTaskInstructions")).map((call) => call[1].leftOut), [true, false]);
-  // Edit opens its page and comes back to the Task.
-  await page.click('[data-ti-edit="tin_andrew"]');
-  await settle(page);
-  assert.match(await page.inputValue("[data-ti-text]"), /^Commit and push/);
-  await page.click(".ti-page .ae-back");
-  await settle(page);
-  assert.equal(await page.locator(".tk-prep").isVisible(), true, "back on the Task");
-  await page.close();
-}
-
-// 2a, 2b, 2c: Settings, one text's page, and a draft an agent wrote.
-{
-  const page = await openPage({}, 504);
-  await page.evaluate(() => { tiSaved("andrew", "Commit and push when it works, then complete the Task. Don’t ask me first."); tiSaved("relay", "Run the tests that touch the change before you push."); activeView = "settings"; commitNavigation(); });
-  await settle(page);
-  await page.click("[data-ae-open-settings]");
-  await settle(page);
-  assert.equal(await page.locator(".ti-row").count(), 2);
-  await page.evaluate(() => { scrollEl.scrollTop = document.querySelector(".ti-sec").offsetTop - 130; });
-  await shot(page, "List");
-  await page.locator(".ti-row").first().click();
-  await settle(page);
-  await shot(page, "Edit");
-  await page.fill("[data-ti-text]", "Push when it works.");
-  assert.equal(await page.locator("[data-ti-count]").innerText(), "19 / 4,000");
-  await page.click("[data-ti-save]");
-  await settle(page);
-  assert.deepEqual((await calls(page, "updateTaskInstructions"))[0], ["tin_andrew", { subject:{ kind:"person", userId:"usr_andrew" }, text:"Push when it works." }]);
-  assert.match(await page.locator(".ti-row").first().innerText(), /Push when it works\./);
-  // Delete asks once more.
-  await page.locator(".ti-row").nth(1).click();
-  await settle(page);
-  await page.click("[data-ti-delete]");
-  assert.equal((await calls(page, "deleteTaskInstructions")).length, 0);
-  await page.click("[data-ti-delete]");
-  await settle(page);
-  assert.equal(await page.locator(".ti-row").count(), 1);
-  // An agent's draft does nothing until the person turns it on.
-  await page.evaluate(() => { tiSaved("relay", "Run the tests that touch the change before you push.", { on:false, writtenBy:"claude" }); return tiLoadList({ force:true }); });
-  await settle(page);
-  assert.match(await page.locator(".ti-draft").innerText(), /Claude Code wrote this for you\s+Anyone on relay[\s\S]*It does nothing until you turn it on\./);
-  await page.evaluate(() => { scrollEl.scrollTop = document.querySelector(".ti-sec").offsetTop - 130; });
-  await shot(page, "Agent");
-  await page.click("[data-ti-turn-on]");
-  await settle(page);
-  assert.deepEqual((await calls(page, "updateTaskInstructions")).at(-1), ["tin_relay", { on:true }]);
-  assert.equal(await page.locator(".ti-draft").count(), 0);
-  // New: whose, what, Save.
-  await page.click("[data-ti-new]");
-  await settle(page);
-  await page.click("[data-ti-save]");
-  assert.match(await page.locator(".ti-page").innerText(), /Choose whose Tasks these are for\./);
-  await page.evaluate(() => { if (!ti.choosing) { ti.choosing = true; renderSettings(); } });
-  await shot(page, "New");
-  await page.click('[data-ti-subject="person:usr_dana"]');
-  await page.fill("[data-ti-text]", "Keep it short.");
-  await page.click("[data-ti-save]");
-  await settle(page);
-  assert.deepEqual((await calls(page, "saveTaskInstructions")).at(-1), [{ subject:{ kind:"person", userId:"usr_dana" }, text:"Keep it short." }]);
-  await page.close();
-}
-
-// 3b: the saved ones stand in an Auto-execute permission for the same people, and Edit keeps the draft.
-{
-  const page = await openPage({}, 900);
-  await page.evaluate(() => {
-    tiSaved("andrew", "Commit and push when it works, then complete the Task. Don’t ask me first.");
-    window.aeFixture.form = { people:[{ userId:"usr_andrew", name:"Andrew" }], boards:[], computers:[fx.computer], suggested:{ principals:[{ kind:"person", userId:"usr_andrew", name:"Andrew" }] }, origin:{ relayId:"task-a", senderUserId:"usr_andrew", senderName:"Andrew" } };
-  });
-  await page.evaluate(() => aeStartForm({}));
-  await settle(page);
-  await page.evaluate(() => { ae.draft.principals = [{ kind:"person", userId:"usr_andrew", name:"Andrew" }]; renderSettings(); });
-  await page.fill('[data-ae-field="instructions"]', "Post an update to Andrew when you start and when the tests pass.");
-  assert.match(await page.locator(".ae-instructions").innerText(), /Your instructions\s+Always for Andrew\s+Edit[\s\S]*Only when it runs by itself · optional/);
-  await page.evaluate(() => { scrollEl.scrollTop = document.querySelector(".ae-instructions").offsetTop - 300; });
-  await shot(page, "Auto");
-  await page.click(".ae-instructions [data-ti-edit]");
-  await settle(page);
-  await page.click(".ti-foot [data-ti-cancel]");
-  await settle(page);
-  assert.match(await page.inputValue('[data-ae-field="instructions"]'), /^Post an update/);
-  await page.close();
-}
-
-// An account that can't run Tasks here still has its instructions, and only those.
-{
-  const page = await openPage({ taskExecution:false }, 504);
-  await page.evaluate(() => { tiSaved("andrew", "Push when it works."); activeView = "settings"; commitNavigation(); });
-  await settle(page);
-  await page.click("[data-ae-open-settings]");
-  await settle(page);
-  const text = await page.locator(".ae-page").innerText();
-  assert.match(text, /Instructions for Tasks/i);
-  assert.doesNotMatch(text, /Auto-execute|Run Tasks/i);
-  await page.locator(".ti-row").click();
-  await settle(page);
-  assert.doesNotMatch(await page.locator(".ti-page").innerText(), /Auto-execute|your phone/);
-  await shot(page, "Ordinary");
-  await page.click(".ti-page .ae-back");
-  await settle(page);
-  await page.click("[data-ae-back]");
-  assert.equal(await page.locator("[data-ae-open-settings]").isVisible(), true);
   await page.close();
 }
 

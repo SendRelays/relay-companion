@@ -84,12 +84,14 @@ contextBridge.exposeInMainWorld("relay", {
   sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || "")),
   sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {}),
   sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {}),
+  sessionsNoteDismiss: (noteId) => ipcRenderer.invoke("relay:sessionsNoteDismiss", String(noteId || "")),
   // Shared boards: a new board defined by a mandate, invitations, and the
   // person's acts on a board (invites, answer, leave, mandate, accept-terms,
   // note, sources).
   sessionsBoardCreate: (input = {}) => ipcRenderer.invoke("relay:sessionsBoardCreate", input || {}),
   sessionsBoardInvites: () => ipcRenderer.invoke("relay:sessionsBoardInvites"),
   sessionsLocalRepos: () => ipcRenderer.invoke("relay:sessionsLocalRepos"),
+  sessionsOpenFolder: (name) => ipcRenderer.invoke("relay:sessionsOpenFolder", String(name || "")),
   sessionsBoardAction: (boardId, action, input = {}) => ipcRenderer.invoke("relay:sessionsBoardAction", String(boardId || ""), String(action || ""), input || {}),
   requestReviewSafety: (id) => ipcRenderer.invoke("relay:requestReviewSafety", String(id || "")),
   requestCompletionSend: (id) => ipcRenderer.invoke("relay:requestCompletionSend", String(id || "")),

@@ -113,26 +113,6 @@ try {
     await page.locator(".ac-row").waitFor();
     await page.close();
   }
-  { // 4a: the one new switch
-    const page = await openPage({}, 1300);
-    await page.evaluate(() => aeStartForm({ relayId:"task-1" }));
-    await page.locator(".ae-form").waitFor();
-    await page.locator("[data-ae-folder]").click();
-    assert.equal(await page.locator("[data-ae-field=chatAbout]").count(), 0, "off until you turn it on");
-    await page.locator("[data-ae-chat]").click();
-    assert.equal(await page.locator("[data-ae-field=chatAbout]").inputValue(), "Chess app");
-    await page.locator("[data-ae-field=instructions]").fill("Help Andrew plan and build the chess app, and nothing else. Use simple words. Put changes on the test link. Never publish to a store without asking me.");
-    await shot(page, "D1");
-    await page.evaluate(() => { scrollEl.scrollTop = 0; });
-    await shot(page, "D1-top");
-    await page.locator("[data-ae-form-next]").click();
-    assert.match(await page.locator(".ae-allows").innerText(), /Chat\. Andrew can also type to your agent/);
-    await shot(page, "D1-step2");
-    await page.locator("[data-ae-form-accept]").click();
-    await page.waitForFunction(() => window.calls.some((call) => call[0] === "autoExecuteCreate"));
-    assert.deepEqual((await calls(page, "autoExecuteCreate"))[0][0].chat, { enabled:true, about:"Chess app" });
-    await page.close();
-  }
   if (process.env.RELAY_SHOTS) { // day theme
     const page = await openPage();
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });

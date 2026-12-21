@@ -116,6 +116,7 @@ test("main proxies the six calls behind the sessionBoards row, with the server's
   for (const [channel, method] of [
     ["relay:sessionsOverview", "sessionOverview"], ["relay:sessionsBoard", "sessionBoard"], ["relay:sessionsMemberEdits", "sessionMemberEdits"], ["relay:sessionsBoardUpdate", "updateSessionBoard"],
     ["relay:sessionsIntentOverride", "overrideSessionIntent"], ["relay:sessionsMemberUpdate", "updateSessionMember"], ["relay:sessionsPersonNote", "personSessionNote"],
+    ["relay:sessionsNoteDismiss", "dismissSessionNote"],
   ]) {
     assert.match(main, new RegExp(`ipcMain\\.handle\\("${channel}",[^\\n]*sessionBoardCall\\(\\(c\\) => c\\.${method}\\(`), channel);
   }
@@ -155,6 +156,7 @@ test("preload bridges every Sessions call", () => {
     'sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || ""))',
     'sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {})',
     'sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {})',
+    'sessionsNoteDismiss: (noteId) => ipcRenderer.invoke("relay:sessionsNoteDismiss", String(noteId || ""))',
     'sessionsBoardCreate: (input = {}) => ipcRenderer.invoke("relay:sessionsBoardCreate", input || {})',
     'sessionsBoardInvites: () => ipcRenderer.invoke("relay:sessionsBoardInvites")',
     'sessionsLocalRepos: () => ipcRenderer.invoke("relay:sessionsLocalRepos")',
@@ -275,6 +277,10 @@ test("a board says what it covers, plainly", () => {
   const page = (board, detail = { board, sessions: [], threads: [], posts: [] }) => text(view.agentsHtml({ boards: [board], invites: [], now: {} }, { now: Date.now(), selected: board.boardId, detail, drafts: {} }).main);
   assert.match(page({ boardId: "b", name: "relay", key: "repo:github.com/SendRelays/relay", kind: "repo", sources: [{ key: "repo:github.com/SendRelays/relay", kind: "repo", name: "github.com/SendRelays/relay" }], people: [me], alone: true }), /Covers SendRelays\/relay/, "named from the key, without the host");
   assert.match(page({ boardId: "m", name: "Product thinking", key: "mandate:m", kind: "mandate", sources: [], mandate: "Product thinking, at length.", people: [me], alone: true }), /Covers any project/);
+  const folder = { boardId: "f", name: "Snail game", key: "folder:slow-post", kind: "folder", sources: [{ key: "folder:slow-post", kind: "folder", name: "slow-post" }], people: [me], alone: true };
+  const html = view.agentsHtml({ boards: [folder], invites: [], now: {} }, { now: Date.now(), selected: "f", detail: { board: folder, sessions: [], threads: [], posts: [] }, drafts: {}, errors: { "open-folder": "Relay couldn’t find slow-post on this computer." } }).main;
+  assert.match(html, /<button[^>]*data-sx-open-folder="slow-post"[^>]*>.*?slow-post<\/span><\/button>/, "a folder's tag opens it, by the folder's name and not the board's");
+  assert.match(html, /role="alert">Relay couldn’t find slow-post/);
 });
 
 test("observed facts and declared lines stay apart, and the first run is the board picker", () => {

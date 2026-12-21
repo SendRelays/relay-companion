@@ -3014,6 +3014,8 @@
   .agc-ask-top { display:flex; align-items:center; gap:8px; min-width:0; }
   .agc-ask-title { flex:1; min-width:0; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .agc-ask-detail { color:var(--warn); font-size:12px; padding-left:15px; }
+  .agc-ask.note .agc-ask-top { align-items:flex-start; } .agc-ask.note .agc-dot { margin-top:6px; }
+  .agc-ask.note .agc-ask-title { line-height:1.35; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .agc-dot { width:7px; height:7px; flex:none; border-radius:50%; }
   .agc-dot.amber { background:var(--warn); } .agc-dot.green { background:var(--ok); } .agc-dot.done { background:var(--muted-3); }
   .agc-group { padding:6px 16px 2px; color:var(--muted); font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; }
@@ -3135,6 +3137,10 @@
   .ag-avs { display:inline-flex; flex:none; align-items:center; }
   .ag-chip { display:inline-flex; min-width:0; align-items:center; gap:6px; padding:3px 8px; border:1px solid var(--ag-border); border-radius:6px; color:var(--ag-text); font:12px/normal var(--ag-mono); }
   .ag-chip-icon { display:inline-flex; color:var(--ag-muted); }
+  .ag-chip-open { background:none; cursor:pointer; }
+  .ag-chip-open:disabled { opacity:.6; cursor:progress; }
+  .ag-chip-open svg { flex:none; color:var(--ag-muted); }
+  .ag-chip-open:hover { background:var(--ag-card); border-color:var(--ag-check); }
   .ag-chip-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .ag-inline-chip { display:inline-flex; vertical-align:middle; margin:0 2px; }
   .ag-btn { flex:none; padding:8px 14px; border:1px solid transparent !important; border-radius:8px; font-size:13px !important; line-height:1.25 !important; transition:opacity .13s; }
@@ -3316,6 +3322,10 @@
   .ag-ask-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--ag-amber); }
   .ag-ask-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
   .ag-ask-line { padding-left:15px; font-size:12px; color:var(--ag-amber); }
+  .ag-note .ag-ask-head { align-items:flex-start; } .ag-note .ag-ask-dot { margin-top:6px; }
+  .ag-note .ag-ask-title { font-size:13px; line-height:1.35; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .ag-note-text { padding-left:15px; font-size:12px; line-height:1.45; color:var(--ag-soft); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+  .ag-note-acts { display:flex; gap:14px; padding:3px 0 0 15px; font-size:12px; }
   .ag-rail-group { display:flex; flex-direction:column; gap:2px; }
   .ag-rail-label { margin:10px 10px 2px !important; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px !important; letter-spacing:.06em; text-transform:uppercase; color:var(--ag-muted); }
   .ag-rail-row { display:flex; min-width:0; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; color:var(--ag-text); }
@@ -4928,7 +4938,7 @@
   .ae-own-label { font-size:11px; font-weight:600; color:var(--muted); }
   .ae-own-label span { font-weight:400; }
   .ae-own textarea, .ae-answer { box-sizing:border-box; width:100%; padding:7px 9px; border:1px solid var(--edge); border-radius:8px; background:var(--bg); color:var(--ink); font:12px/1.4 var(--sans); resize:none; }
-  .ae-own textarea:focus, .ae-answer:focus, .ae-textarea:focus { outline:none; border-color:var(--accent); }
+  .ae-own textarea:focus,.ae-answer:focus { outline:none; border-color:var(--accent); }
   .ae-folder-box, .ae-ask-box { display:flex; flex-direction:column; gap:3px; padding:7px 9px; border:1px solid var(--ae-amber-edge); border-radius:8px; background:var(--ae-amber-box); }
   .ae-ask-box { gap:5px; padding:8px 9px; }
   .ae-folder-path { display:flex; align-items:center; gap:5px; font:12px/1.35 var(--mono); color:var(--ink); }
@@ -4947,10 +4957,6 @@
   .tk-ladder.ae-waiting .tk-step.now .tk-node::after { display:none; }
   .tk-ladder.ae-waiting .tk-line.on:has(+ .tk-step.now) { background:var(--warn); }
   /* 1a: the line on a received Task */
-  .ae-always { display:flex; align-items:center; gap:7px; width:100%; box-sizing:border-box; margin-top:8px; padding:8px 10px; border-radius:8px; border:1px dashed var(--ae-amber-edge); background:transparent; color:var(--ae-always-ink); font:600 12px/1.3 var(--sans); text-align:left; cursor:pointer; }
-  .ae-always:hover { background:var(--ae-amber-box); }
-  .ae-always-bolt { display:inline-flex; color:var(--warn); }
-  .ae-always-text { flex:1; min-width:0; }
   /* the expanded Task */
   .tk-status.ae-status-module { padding:14px 16px; }
   /* 5c, 7a: notices in your chat with yourself */
@@ -4990,106 +4996,16 @@
   .ae-switch:disabled { opacity:.55; cursor:default; }
   .ae-switch-knob { position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:var(--bg); transition:left var(--dur-1, .12s) ease; }
   .ae-switch[aria-checked="true"] .ae-switch-knob { left:16px; background:var(--on-accent); }
-  .ae-empty { margin:0 12px; padding:12px; border-radius:10px; border:1px dashed var(--ae-line); display:flex; flex-direction:column; gap:8px; }
-  .ae-empty-title { color:var(--ink); line-height:1.45; }
-  .ae-empty-text { color:var(--muted); font-size:12px; line-height:1.45; }
-  .ae-new-row { padding:10px 16px 0; }
-  .ae-new-row.settings { padding-top:10px; }
-  .ae-foot-note { margin:8px 16px 0; color:var(--muted); font-size:11.5px; line-height:1.45; }
   .ae-green { color:var(--ae-green-ink); } .ae-amber { color:var(--warn); } .ae-red { color:var(--ae-red-ink); } .ae-muted { color:var(--muted); }
-  .ae-section-head { flex:none; display:flex; align-items:center; padding:14px 16px 0; }
-  .ae-section-head .ae-h { margin:0; padding:0; flex:1; }
-  .ae-perm { flex:none; margin:6px 12px 0; padding:9px 11px; border-radius:10px; background:var(--ae-card); border:1px solid var(--ae-line); display:flex; flex-direction:column; gap:4px; font-family:var(--sans); }
-  .ae-perm.off { border-color:var(--ae-rule); }
-  .ae-perm-top { display:flex; align-items:center; gap:7px; }
-  .ae-perm-name { flex:1; min-width:0; font-weight:600; color:var(--ink); font-size:13px; }
-  .ae-perm.off .ae-perm-name { color:var(--muted); }
-  .ae-perm-line { font-size:11.5px; line-height:1.45; }
-  .ae-perm-links { display:flex; gap:12px; font-size:11.5px; justify-content:flex-end; }
-  .ae-board-perms { padding-top:8px; }
-  .ae-panel { flex:none; margin:4px 12px 0; padding:12px; border-radius:10px; background:var(--ae-card); border:1px solid var(--ae-line); display:flex; flex-direction:column; gap:6px; font-family:var(--sans); }
-  .ae-panel-title { display:flex; align-items:center; gap:7px; font-weight:600; color:var(--ink); font-size:13px; }
-  .ae-panel-text { color:var(--muted); font-size:12px; line-height:1.45; }
   .agc-ask-detail.ae-ask-detail, .agc-row-meta.ae-row-meta { display:inline-flex; align-items:center; gap:3px; }
   .agc-row-meta.ae-row-meta { color:var(--accent); }
   /* the form */
-  .ae-fsec { display:flex; flex-direction:column; gap:7px; padding:12px 16px; border-bottom:1px solid var(--ae-rule); }
-  .ae-fsec-title { font-size:12px; font-weight:600; color:var(--ink); }
-  .ae-fsec-cap { font-size:11.5px; line-height:1.45; color:var(--muted); }
-  .ae-chips { display:flex; flex-wrap:wrap; gap:6px; }
-  .ae-chip { display:inline-flex; align-items:center; gap:6px; background:var(--ae-chip); border:1px solid var(--ae-line); border-radius:999px; padding:3px 7px 3px 4px; font:12px/1.35 var(--sans); color:var(--ink); }
-  .ae-chip.add { border-style:dashed; background:transparent; padding:3px 9px; color:var(--muted); cursor:pointer; }
-  .ae-chip-icon { color:var(--ink-2); display:inline-flex; padding-left:3px; }
-  .ae-chip-x { appearance:none; border:0; background:none; padding:0; color:var(--muted); display:inline-flex; cursor:pointer; }
-  .ae-chip-x:hover { color:var(--ink); }
-  .ae-add-menu { display:flex; flex-direction:column; gap:2px; padding:4px; border:1px solid var(--ae-line); border-radius:8px; }
-  .ae-add-item { appearance:none; border:0; background:none; display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:6px; font:12px/1.3 var(--sans); color:var(--ink); cursor:pointer; text-align:left; }
-  .ae-add-item:hover { background:var(--wash-2); }
-  .ae-picker { position:relative; display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--ae-line); border-radius:8px; color:var(--ink); cursor:pointer; }
-  .ae-picker > svg { flex:none; color:var(--ink-2); }
-  .ae-picker select { position:absolute; inset:0; opacity:0; cursor:pointer; font:inherit; }
-  .ae-picker-text { flex:1; min-width:0; }
-  .ae-folders { display:flex; flex-direction:column; gap:6px; }
-  .ae-folder { appearance:none; display:flex; gap:8px; padding:8px 9px; border:1px solid var(--ae-line); border-radius:8px; background:none; text-align:left; font:inherit; color:var(--ink); cursor:pointer; }
-  .ae-check { width:14px; height:14px; flex:none; border-radius:4px; border:1.5px solid var(--muted-3); box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; color:var(--bg); margin-top:1px; }
-  .ae-folder.on .ae-check { border-color:var(--ink); background:var(--ink); }
-  .ae-folder-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
   .ae-mono { font:12px/1.35 var(--mono); overflow-wrap:anywhere; }
-  .ae-folder-sub { color:var(--muted); font-size:11px; }
-  .ae-ok-line { color:var(--ae-green-ink); font-size:11px; display:inline-flex; align-items:center; gap:3px; }
-  .ae-warn-line { color:var(--warn); font-size:11px; display:inline-flex; align-items:center; gap:3px; }
-  .ae-trust-box { margin-top:6px; padding:7px 9px; border-radius:8px; background:var(--ae-amber-box); border:1px solid var(--ae-amber-edge); color:var(--ink-2); font-size:11px; line-height:1.5; }
-  .ae-trust-box .ae-mono-inline { color:var(--ink); }
-  .ae-apps { display:flex; gap:6px; }
-  .ae-app { flex:1; appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:7px; border-radius:8px; border:1px solid var(--ae-line); background:none; color:var(--muted); font:13px/1.35 var(--sans); cursor:pointer; }
-  .ae-app.on { border:1.5px solid var(--ink); background:var(--ae-chip); color:var(--ink); font-weight:600; }
-  .ae-app:disabled { opacity:.45; cursor:default; }
-  .ae-app-claude { width:10px; height:10px; border-radius:3px; background:var(--brand-anthropic); }
-  .ae-app-codex { width:10px; height:10px; border-radius:50%; border:2px solid var(--brand-codex); box-sizing:border-box; }
-  .ae-modes { display:flex; flex-direction:column; gap:3px; }
-  .ae-mode { appearance:none; display:flex; flex-direction:column; gap:6px; padding:5px 9px; border:1px solid transparent; border-radius:8px; background:none; text-align:left; font:13px/1.35 var(--sans); color:var(--ink); cursor:pointer; }
-  .ae-mode.on { border:1.5px solid var(--ink); background:var(--ae-chip); padding:8px 9px; }
-  .ae-mode.on.danger { border-color:var(--danger); background:var(--ae-danger-box); }
-  .ae-mode-row { display:flex; gap:8px; }
-  .ae-radio { width:14px; height:14px; flex:none; border-radius:50%; border:1.5px solid var(--muted-3); box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; margin-top:1px; }
-  .ae-radio.on { border-color:var(--ink); }
-  .ae-radio.on span { width:6px; height:6px; border-radius:50%; background:var(--ink); }
-  .ae-mode-copy { display:flex; flex-direction:column; gap:1px; }
-  .ae-mode.on .ae-mode-name { font-weight:600; }
-  .ae-mode-detail { color:var(--muted); font-size:11.5px; line-height:1.4; }
-  .ae-mode.on .ae-mode-detail { color:var(--ink-2); }
-  .ae-mode-warn { display:flex; gap:6px; color:var(--ae-danger-ink); font-size:11.5px; line-height:1.45; }
-  .ae-red-icon { flex:none; color:var(--ae-red-ink); display:inline-flex; }
-  .ae-textarea { box-sizing:border-box; width:100%; padding:7px 9px; border:1px solid var(--edge); border-radius:8px; background:var(--ae-field); color:var(--ink); font:12px/1.45 var(--sans); resize:none; }
-  .ae-count { align-self:flex-end; color:var(--muted); font-size:11px; }
-  .ae-hold { display:flex; gap:10px; align-items:center; }
-  .ae-hold .ae-fsec-cap { flex:1; }
-  .ae-form-foot { display:flex; flex-direction:column; gap:10px; padding:12px 12px 0; }
-  .ae-form-btns { display:flex; gap:8px; justify-content:flex-end; }
-  .ae-allows { flex:none; display:flex; flex-direction:column; gap:10px; padding:14px 16px; }
-  .ae-allow { margin:0; font-size:12.5px; line-height:1.5; color:var(--ink); }
-  .ae-allow strong { font-weight:600; }
-  .ae-allow-lead { color:var(--warn); font-weight:600; }
-  .ae-allow-note { margin:0; font-size:11.5px; color:var(--muted); line-height:1.45; padding-top:10px; border-top:1px solid var(--ae-rule); }
-  .ae-allow-btns { flex:none; display:flex; gap:8px; align-items:center; padding:4px 12px 0; }
   /* ---- INSTRUCTIONS FOR TASKS (docs/TASK_INSTRUCTIONS.md; the approved canvas, 2026-12-18) ----
      task-instructions-view.cjs draws it, on the Auto-execute page parts above. */
   :root { --ti-blue:color-mix(in srgb, var(--accent) 8%, transparent); --ti-blue-edge:color-mix(in srgb, var(--accent) 42%, transparent); --ti-blue-ink:color-mix(in srgb, var(--accent) 78%, var(--ink)); }
   :root[data-theme="dark"] { --ti-blue:rgba(143,176,192,.08); --ti-blue-edge:rgba(143,176,192,.42); --ti-blue-ink:#B5CDD8; }
-  .ti-box { display:flex; flex-direction:column; gap:4px; min-width:0; box-sizing:border-box; padding:8px 9px 9px; border:1px solid var(--ti-blue-edge); border-radius:8px; background:var(--ti-blue); font-family:var(--sans); }
-  .ti-box.off { border-color:var(--ae-line); background:transparent; }
-  .ti-box-name { font-size:11.5px; line-height:1.35; font-weight:650; color:var(--ti-blue-ink); }
-  .ti-box-text { font-size:12px; line-height:1.45; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
-  .ti-box.off .ti-box-name, .ti-box.off .ti-box-text { color:var(--muted); }
-  .ti-box-top { display:flex; align-items:baseline; gap:8px; }
-  .ti-box-top .ti-box-name { flex:1; min-width:0; }
-  .ti-acts { display:flex; gap:14px; margin-top:2px; }
-  .ti-act { appearance:none; border:0; background:none; padding:0; border-radius:4px; font:600 11.5px/1.35 var(--sans); color:var(--accent); cursor:pointer; }
-  .ti-act.quiet { color:var(--muted); }
-  .ti-act:hover:not(:disabled) { text-decoration:underline; text-underline-offset:2px; }
-  .ti-act:disabled { opacity:.55; cursor:default; }
-  .ti-act:focus-visible, .ti-tick:focus-visible, .ti-who:focus-visible, .ti-opt:focus-visible, .ti-row:focus-visible, .ti-picker:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-  .ti-error { font-size:11.5px; line-height:1.45; color:var(--ae-red-ink); }
+  .ti-tick:focus-visible,.ti-who:focus-visible,.ti-opt:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   /* 1a, 1b: what was typed, kept for every time */
   .tk-own-text.filled { border-color:var(--accent); }
   .ti-keep { display:flex; flex-direction:column; gap:8px; min-width:0; font-family:var(--sans); }
@@ -5112,44 +5028,10 @@
   .ti-opt-sub { font-size:11px; color:var(--ink-2); }
   .ti-opt-mark { color:var(--accent); display:inline-flex; }
   /* 2a, 2c: the list */
-  .ae-sec.ti-sec { padding:16px 16px 4px; }
-  .ti-lead { margin:0; padding:0 16px 8px; font-size:11.5px; line-height:1.45; color:var(--muted); }
-  .ti-row { appearance:none; width:100%; box-sizing:border-box; display:flex; align-items:flex-start; gap:10px; padding:11px 14px 11px 16px; border:0; border-bottom:1px solid var(--ae-rule); background:none; color:var(--ink); font:13px/1.35 var(--sans); text-align:left; cursor:pointer; }
-  .ti-row:hover { background:var(--wash-2); }
-  .ti-row-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
-  .ti-row-name { font-weight:500; color:var(--ink); }
-  .ti-row-text { font-size:12px; line-height:1.45; color:var(--muted); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; overflow-wrap:anywhere; }
-  .ti-row-chev { flex:none; margin-top:3px; color:var(--muted); display:inline-flex; }
-  .ti-board { width:24px; height:24px; flex:none; border-radius:7px; background:var(--ae-chip); color:var(--ink-2); display:inline-flex; align-items:center; justify-content:center; }
-  .ti-new { padding:12px 16px 16px; }
-  .ti-new .ae-link { font-weight:600; text-decoration:none; }
-  .ti-draft { margin:4px 12px 10px; padding:12px; border:1px solid var(--ae-amber-edge); border-radius:10px; background:var(--ae-amber-box); display:flex; flex-direction:column; gap:9px; }
-  .ti-draft-head { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--ae-always-ink); }
-  .ti-draft-head img { width:18px; height:18px; border-radius:4px; }
-  .ti-draft-body { display:flex; align-items:flex-start; gap:10px; }
-  .ti-draft-text { font-size:12px; line-height:1.45; color:var(--ink-2); white-space:pre-wrap; overflow-wrap:anywhere; }
-  .ti-draft-note { font-size:11.5px; color:var(--ink-2); }
-  .ti-draft-btns { display:flex; gap:8px; }
   .ae-btn.text-danger { border-color:transparent; color:var(--ae-red-ink); }
   /* 2b: one text */
-  .ti-fsec { display:flex; flex-direction:column; gap:7px; padding:14px 16px; border-bottom:1px solid var(--ae-rule); }
-  .ti-picker { appearance:none; display:flex; align-items:center; gap:9px; width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--ae-line); border-radius:8px; background:var(--ae-chip); color:var(--ink); font:13px/1.35 var(--sans); text-align:left; cursor:pointer; }
-  .ti-picker-name { flex:1; min-width:0; font-weight:500; }
-  .ti-picker-name.none { font-weight:400; color:var(--muted); }
-  .ti-field { display:flex; flex-direction:column; gap:7px; }
-  .ti-textarea { box-sizing:border-box; width:100%; padding:8px 10px; border:1px solid var(--edge); border-radius:8px; background:var(--ae-field); color:var(--ink); font:12.5px/1.5 var(--sans); resize:vertical; }
-  .ti-textarea:focus { outline:none; border-color:var(--accent); }
-  .ti-notes { font-size:11.5px; line-height:1.5; color:var(--muted); }
-  .ti-foot { display:flex; align-items:center; gap:8px; padding:12px 14px 14px 6px; }
-  .ti-grow { flex:1; }
   /* 3b: in the Auto-execute form */
-  .ae-fsec.ae-instructions { gap:10px; }
-  .ae-fsec .ti-box + .ti-box { margin-top:-2px; }
   /* the chat switch in the form (canvas "Chat to my agent", 4a) */
-  .ae-fsec.ae-chat { background:var(--ae-chat-tint); }
-  .ae-chat-about { display:flex; flex-direction:column; gap:5px; margin-top:3px; font-size:11.5px; color:var(--muted); }
-  .ae-input { box-sizing:border-box; width:100%; height:30px; padding:0 9px; border:1px solid var(--edge); border-radius:8px; background:var(--ae-field); color:var(--ink); font:12px/1.3 var(--sans); }
-  .ae-input:focus { outline:none; border-color:var(--accent); }
   :root { --ae-chat-tint:color-mix(in srgb, var(--warn) 5%, var(--bg)); --ac-mark-bg:color-mix(in srgb, var(--warn) 10%, var(--bg)); --ac-mark-edge:color-mix(in srgb, var(--warn) 45%, var(--bg)); --ac-mark-ink:var(--warn); --ac-who:#2F6B64; --ac-mine:var(--ink); --ac-on-mine:var(--bg); }
   :root[data-theme="dark"] { --ae-chat-tint:#312B26; --ac-mark-bg:#2A2620; --ac-mark-edge:#5C4A30; --ac-mark-ink:#D9A86C; --ac-who:#8CC3BC; }
   /* 4b: the inbox row */
@@ -5234,6 +5116,7 @@
 <link rel="stylesheet" href="./relay-anyone-tip.css" />
 <link rel="stylesheet" href="./first-relay-tutorial.css" />
 <link rel="stylesheet" href="./link-chats.css" />
+<link rel="stylesheet" href="./custom-instructions.css" />
 </head>
 <body>
   <svg width="0" height="0" viewBox="0 0 0 0" aria-hidden="true" focusable="false">
@@ -5318,6 +5201,8 @@
     </div>
     <!-- Agents dialogs (New board, Invite, Edit, …) over the dimmed page, below the top row. -->
     <div id="agentsLayer" hidden></div>
+    <!-- Custom instructions (custom-instructions.js): the editor, over whichever page it was opened from. -->
+    <div id="customLayer" hidden></div>
     <!-- The expanded app's sidebar: the list you know from the small card,
          beside whatever you open. Empty in the small card; its pieces are
          moved here, not copied, so there is only ever one of each. -->
@@ -5328,6 +5213,8 @@
         <div class="sessions-side" id="sessionsSide" hidden></div>
       </div>
     </div>
+    <!-- Beside a person’s chat in Contacts: their bio and your instructions for them. -->
+    <aside class="cu-about" id="cuAbout" aria-label="About this person"></aside>
     <div class="scroll" id="scroll">
       <!-- An agent's request for a setting that gives agents more freedom
            (relay_settings). The person answers it here. -->
@@ -5388,12 +5275,15 @@
             <button class="th-back" type="button" id="thBack" aria-label="Back">
               <svg width="8" height="13" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1L1 7l6 6"/></svg>
             </button>
+            <span class="th-about-face" id="thAboutFace" aria-hidden="true"></span>
             <span class="th-detail-heading">
               <span class="th-detail-name" id="thDetailName"></span>
+              <span class="th-about-on" id="thAboutOn"></span>
               <span class="th-typing" id="thTyping" role="status" aria-live="polite" aria-atomic="true"><span id="thTypingLabel"></span><span class="th-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
             </span>
             <span class="th-detail-meta" id="thDetailMeta"></span>
             <button class="th-info hidden" type="button" id="thGroupInfo">See info</button>
+            <button class="cu-btn line th-about-toggle" type="button" id="thAboutToggle" aria-controls="cuAbout">Hide details</button>
           </div>
           <!-- Selection takes the header over rather than adding a second bar:
                while you are picking files, the room name is not the question. -->
@@ -5549,6 +5439,9 @@
 <script src="./session-boards-view.cjs"></script>
 <script src="./auto-execute-view.cjs"></script>
 <script src="./agent-chat-view.cjs"></script>
+<script src="./instruction-words.cjs"></script>
+<script src="./custom-instructions-view.cjs"></script>
+<script src="./custom-instructions.js"></script>
 <script src="./task-instructions-view.cjs"></script>
 <script>
   // Theme, two layers (Sven, round 5): the pill FOLLOWS the OS appearance by
@@ -11266,7 +11159,7 @@
     board:null, boardId:null, boardError:"", boardGeneration:0,
     // Inline errors by action key, writes in flight, a two-tap confirm ("decline:<id>").
     errors:{}, pending:new Set(), armed:null,
-    // The open dialog: "new", "sub:<orgId>", "invite:<boardId>", "edit", "history", "leave".
+    // The open dialog: "new", "sub:<orgId>", "invite:<boardId>", "edit", "history", "leave", "remove".
     modal:null,
     // Each form's draft (picker, sub, invite, edit), kept across repaints.
     drafts:{},
@@ -11466,7 +11359,7 @@
       localRepos:s.localRepos, contacts:s.contacts, history:s.history, filter:s.feedFilters.get(s.selected) || "results", who:s.feedWho.get(s.selected) || "everyone", showFinished:s.showFinished, openPost:s.openPost,
       proposal:s.proposal, review:s.review, answer:s.answer, sent:s.sent, chooseDrafts:s.chooseDrafts, dismissed:sessionsDismissed, collapsed:sessionsCollapsed,
       errors:s.errors, pending:s.pending, armed:s.armed, fetchedAt:s.fetchedAt, staleError:s.loaded ? s.error : "",
-      compact:s.compact, youName:String(payload.account?.name || "You"), autoExecute:aeAgentsCtx() };
+      compact:s.compact, youName:String(payload.account?.name || "You"), autoExecute:aeAgentsCtx(), custom:cuOn() ? cu : null };
   }
   // CLOUD SESSIONS NEED THE CONNECTOR (Shane, 2026-11-30). A Claude Code
   // session in the cloud has no Relay app: it reaches Relay only through the
@@ -11653,14 +11546,14 @@
     const next = target ? String(target) : null;
     const changed = next !== sessionsState.selected;
     Object.assign(sessionsState, { selected:next, session, armed:null, modal:null, drafts:{}, proposal:null, review:null, answer:null, history:null, openPost:null });
-    if (changed) Object.assign(sessionsState, { board:null, boardId:null, boardError:"" });
+    if (changed) { Object.assign(sessionsState, { board:null, boardId:null, boardError:"" }); delete sessionsState.errors["open-folder"]; }
     renderSessions({ force:true });
     sessionsScrollTop();
     if (sessionsSelectedBoard()) loadSessionBoard().then(() => renderSessions());
   }
   function openSessionsModal(modal) {
     Object.assign(sessionsState, { modal, drafts:{}, armed:null, focusNext:true });
-    for (const key of ["create", "invite", "edit", "leave"]) delete sessionsState.errors[key];
+    for (const key of ["create", "invite", "edit", "leave", "remove"]) delete sessionsState.errors[key];
     if (modal === "new" || modal.startsWith("sub:")) void loadLocalRepos();
     if (modal.startsWith("invite:")) { sessionsState.contacts = null; void loadSessionsContacts(); }
     renderSessions({ force:true });
@@ -11694,7 +11587,7 @@
   function sessionsInvite(boardId) {
     return (sessionsState.overview?.invites || []).find((invite) => invite.boardId === boardId) || null;
   }
-  // A form field's draft: "picker.name", "sub.mandate", "invite.email", "edit.note",
+  // A form field's draft: "picker.name", "sub.mandate", "invite.email", "edit.name",
   // "proposal.text", "review.text", "answer.<memberId>", "choose.<boardId>.note".
   function sessionsSetDraft(bind, value) {
     const [form, ...rest] = String(bind || "").split(".");
@@ -11803,8 +11696,6 @@
     const key = "edit";
     const name = String(draft.name ?? board.name ?? "").trim();
     if (name && name !== board.name && !(await sessionsWrite(key, window.relay.sessionsBoardUpdate, boardId, { name }))) return;
-    const note = String(draft.note ?? "").trim();
-    if (note !== String(board.yourNote || "").trim() && !(await sessionsBoardAct(key, boardId, "note", { note }))) return;
     // The description and every source added or removed go as one change:
     // on a shared board, one proposal.
     const plan = SessionsView.editPlan(board, draft);
@@ -11901,6 +11792,18 @@
       if (await sessionsBoardAct(`change:${changeId}`, el.getAttribute("data-sx-cvote-board"), "vote", { changeId, vote })) { s.compact.screen = null; await sessionsAfterWrite(); sessionsScrollTop(); }
       return;
     }
+    if ((el = hit("data-sx-note-dismiss"))) {
+      const noteId = el.getAttribute("data-sx-note-dismiss");
+      if (await sessionsWrite(`note:${noteId}`, window.relay.sessionsNoteDismiss, noteId)) {
+        // Gone at once, here and from the tab's count; the next overview agrees.
+        if (s.overview?.now?.alerts) s.overview.now.alerts = s.overview.now.alerts.filter((note) => note.noteId !== noteId);
+        if (s.compact.screen === `note:${noteId}`) s.compact.screen = null;
+        syncSessionsBadge();
+        await sessionsAfterWrite();
+      }
+      renderSessions({ force:true });
+      return;
+    }
     if ((el = hit("data-sx-open-session"))) {
       const boardId = el.getAttribute("data-sx-session-board") || sessionsSelectedBoard();
       const memberId = el.getAttribute("data-sx-open-session");
@@ -11916,6 +11819,7 @@
     }
     if ((el = hit("data-sx-edits-all"))) { s.editsAll = el.getAttribute("data-sx-edits-all"); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-collapse"))) { sessionsCollapsed.toggle(el.getAttribute("data-sx-collapse")); renderSessions({ force:true }); return; }
+    if ((el = hit("data-sx-open-folder"))) { await sessionsWrite("open-folder", window.relay.sessionsOpenFolder, el.getAttribute("data-sx-open-folder")); renderSessions({ force:true }); return; }
     if ((el = hit("data-sx-open"))) { selectSessions(el.getAttribute("data-sx-open")); return; }
     if ((el = hit("data-sx-link"))) {
       const url = el.getAttribute("data-sx-link") || "";
@@ -12066,6 +11970,16 @@
         ? await sessionsBoardAct("leave", target, "sync", { sync:false })
         : await sessionsBoardAct("leave", target, "leave", {});
       if (done) { closeSessionsModal(); await sessionsAfterWrite(); }
+      return;
+    }
+    if ((el = hit("data-sx-remove"))) {
+      const target = el.getAttribute("data-sx-remove");
+      if (!(await sessionsBoardAct("remove", target, "remove", {}))) return;
+      if (s.compact.board === target) s.compact.board = null;
+      closeSessionsModal();
+      // Off the list, so loadSessions opens the latest board instead.
+      await loadSessions();
+      renderSessions({ force:true });
     }
   }
   sessionsViewEl.addEventListener("click", (event) => { onSessionsClick(event); });
@@ -12286,11 +12200,11 @@
     if (!st || st.busy || st.label !== "Execute") return "";
     const received = taskExecutableRow(row);
     const id = taskIdOf(received);
-    // The saved ones that apply stand above the box, which is then for this
-    // Task alone; with none, what is typed can be kept ("Instructions for Tasks").
+    // Why it waits, then the custom instructions it follows, above the box,
+    // which is then for this Task alone; with none, what is typed can be kept.
     const saved = tiCard(id);
     const box = `<label class="tk-own" data-stop="1"><span class="tk-own-label">${saved.applies ? "Just for this Task" : "Your instructions"} <span>· optional, only your agent sees them</span></span><textarea class="tk-own-text" rows="2" maxlength="4000" data-tk-instructions="${esc(id)}" placeholder="Anything your agent should know, or do differently from the Task"></textarea></label>`;
-    return `<div class="tk-prep" data-stop="1">${taskRiskHtml(received)}${saved.above}${box}${saved.below}</div>`;
+    return `<div class="tk-prep" data-stop="1">${cuTaskWhyHtml(received)}${saved.above}${taskRiskHtml(received)}${box}${saved.below}</div>`;
   }
   // After a paint: put each box's text back, and the caret where the person left it.
   function hydrateTaskInstructions(scope) {
@@ -12428,7 +12342,11 @@
   // CARDS_WIDE_MIN) the block sits in the card's rail, and an open
   // folder list goes to wide.pickers so the card can draw it across its
   // whole width.
-  function taskRunBlockHtml(row, wide = null) {
+  function taskRunExecuteHtml(row) {
+    const html = nativeExecuteState(row) ? taskRunBlockHtml(row, null, { only:true }) : "";
+    return html.startsWith("<button") ? html : "";
+  }
+  function taskRunBlockHtml(row, wide = null, { only = false } = {}) {
     const st = nativeExecuteState(row);
     if (!st) return "";
     const current = payload.nativeExecutions && payload.nativeExecutions[st.id];
@@ -12459,11 +12377,14 @@
       claim && (claim.state === "unclaimed" || !claim.claimant) ? "Running it claims it for you, so nobody else starts it too." : "",
       !open && !taskRunDirect(plan, chosen) ? "Relay asks which folder first." : "",
     ].filter(Boolean);
+    const execute = `<button type="button" class="tk-run-exec" data-task-run="${esc(st.id)}" data-provider="${chosen}" title="${esc(verb)}" aria-label="Execute: ${esc(verb)}"${open ? ' aria-expanded="true"' : ""}>Execute</button>`;
+    if (only) return execute;
+    const last = Boolean(cuTaskActionsHtml(row, taskStateFor(row))); // Execute is on the card's last row
     const folders = open ? taskRunFoldersHtml(st.id, plan, chosen) : "";
     if (folders && wide) wide.pickers.push(folders);
     return `<div class="tk-run${open ? " picking" : ""}">${where}`
       + `<div class="tk-run-go"><span class="tk-run-marks" role="group" aria-label="Which app runs it">${marks}</span>`
-      + `<button type="button" class="tk-run-exec" data-task-run="${esc(st.id)}" data-provider="${chosen}" title="${esc(verb)}" aria-label="Execute: ${esc(verb)}"${open ? ' aria-expanded="true"' : ""}>Execute</button>`
+      + (last ? "" : execute)
       + `<button type="button" class="tk-run-copy" data-tk-copy="${esc(taskIdOf(row))}">Copy prompt for your agent</button>`
       + `${captions.map((text) => `<div class="tk-run-caption">${esc(text)}</div>`).join("")}</div>${wide ? "" : folders}</div>`;
   }
@@ -13184,7 +13105,7 @@
       const people = Number(claim.memberCount || 0);
       return `${open}${taskStateRowHtml(row, st)}${live && st.claim !== "other" ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${people ? `<div class="tk-tally quiet"><span class="tk-state">${taskMarkHtml("open")}<span class="tk-text">Sent to ${esc(taskRosterPeopleText(people))}</span></span></div>` : ""}${taskNoteHtml(row)}</div>`;
     }
-    return `${open}${mine ? taskLadderRowHtml(row) : ""}${aeOwnUpdatesHtml(row, st)}${live ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${taskStateRowHtml(row, st)}${taskNoteHtml(row)}${aeAlwaysLineHtml(row, st)}</div>`;
+    return `${open}${mine ? taskLadderRowHtml(row) : ""}${aeOwnUpdatesHtml(row, st)}${live ? taskAgentAreaHtml(row, wide) : ""}${live ? taskFooterPickerHtml(row, wide) : ""}${cuTaskActionsHtml(row, st) || taskStateRowHtml(row, st)}${taskNoteHtml(row)}</div>`;
   }
   // ---------- AUTO-EXECUTE (docs/AUTO_EXECUTE.md) ----------
   // The approved canvas "Auto-execute: the whole flow" (2026-12-14) is the
@@ -13198,8 +13119,8 @@
     pending:new Set(), errors:{},
     runBusy:new Set(), runErrors:new Map(), runInstructions:new Map(), answerText:new Map(),
     noticeBusy:new Set(), noticeErrors:new Map(),
-    // Settings › the page, the form's two steps
-    page:null, returnTo:null, form:null, formLoading:false, draft:null, editing:"", formError:"", adding:false, accepting:false,
+    // Settings › the page
+    page:null, returnTo:null,
     runTasksBusy:false, runTasksError:"",
     // Agents › Usage of your computer
     usage:null, usageBoard:"", usagePeriod:"30d", usageAll:false, usagePerson:"", usageError:"", usageLoading:false,
@@ -13248,13 +13169,7 @@
         if (field.value !== String(store.get(key) || "")) field.value = String(store.get(key) || "");
       }
     }
-    for (const field of scope.querySelectorAll("[data-ae-field]")) {
-      const key = String(field.getAttribute("data-ae-field") || "");
-      const value = String(ae.draft?.[key] || "");
-      if (field.value !== value) field.value = value;
-    }
-    const words = scope.querySelector("[data-ti-text]");
-    if (words && ti.edit && words.value !== ti.edit.text) words.value = ti.edit.text;
+    cu?.hydrate(settingsViewEl); cu?.hydrate(setupPaneEl);
     const focus = ae.focus;
     if (focus) {
       const field = scope.querySelector(`[${focus.attr}="${CSS.escape(focus.key)}"]`);
@@ -13264,15 +13179,13 @@
       }
     }
   }
-  // --- Instructions for Tasks (docs/TASK_INSTRUCTIONS.md; the approved canvas,
-  // 2026-12-18). task-instructions-view.cjs draws them; every account has them.
+  // --- What an agent is told about a Task (docs/TASK_INSTRUCTIONS.md): the
+  // custom instructions it will follow, and the tick that keeps what was typed
+  // (task-instructions-view.cjs). Every account has them.
   const TIView = globalThis.RelayTaskInstructionsView || null;
   const ti = {
     tasks:new Map(),  // Task id -> { data:{ instructions, choices }, at, loading, busy, error }
     keep:new Map(),   // Task id -> { on, key, open }: the tick under its box
-    list:null, at:0, loading:null, error:"", busy:"",
-    people:[], boards:[],
-    edit:null, choosing:false, confirming:false, saving:false, editError:"", back:null,
   };
   function tiOn() { return Boolean(TIView && window.relay && typeof window.relay.taskInstructions === "function"); }
   async function tiCall(method, ...args) {
@@ -13298,13 +13211,14 @@
     })();
     return entry.loading;
   }
-  // Any saved text changed: every card and the list read theirs again.
-  function tiForget() { for (const entry of ti.tasks.values()) entry.at = 0; ti.at = 0; }
+  // Any saved text changed: every card reads its own again.
+  function tiForget() { for (const [id, entry] of ti.tasks) { entry.at = 0; if (entry.data) void tiLoadTask(id); } }
   function tiCard(id) {
     const entry = tiOn() ? ti.tasks.get(id) : null;
-    const saved = entry?.data?.instructions || [];
     if (!entry?.data) return { applies:false, above:"", below:"" };
-    if (saved.length) return { applies:true, above:TIView.cardSavedHtml(id, saved, { busy:entry.busy, error:entry.error }), below:"" };
+    // Custom instructions for this sender or board: the line that names them.
+    // With none, what is typed can be kept.
+    if (entry.data.follows?.length) return { applies:!entry.data.skipped, above:cu ? cu.followsHtml(id, entry.data) : "", below:"" };
     return { applies:false, above:"", below:TIView.cardTickHtml(id, entry.data.choices, { ...ti.keep.get(id), hidden:!taskInstructionText(id).trim() }) };
   }
   // The box as it is typed in: its edge, and whether there is anything to keep.
@@ -13319,7 +13233,7 @@
     const keep = ti.keep.get(id);
     const text = taskInstructionText(id).trim();
     const entry = ti.tasks.get(id);
-    if (!tiOn() || !keep?.on || !text || entry?.data?.instructions?.length) return { ok:true };
+    if (!tiOn() || !keep?.on || !text || entry?.data?.follows?.length) return { ok:true };
     const choices = entry?.data?.choices || [];
     const chosen = choices.find((choice) => TIView.keyOf(choice) === keep.key) || choices[0];
     if (!chosen) return { ok:true };
@@ -13331,99 +13245,8 @@
     taskInstructionsFocus = null;
     ti.keep.delete(id);
     tiForget();
+    void cu?.refresh();
     return { ok:true };
-  }
-  async function tiLeaveOut(taskId, instructionId, leftOut) {
-    const entry = tiTask(taskId);
-    if (entry.busy) return;
-    entry.busy = instructionId; entry.error = ""; aeRepaint();
-    const result = await tiCall("leaveOutTaskInstructions", taskId, { instructionId, leftOut });
-    entry.busy = "";
-    if (result.ok && Array.isArray(result.result?.instructions)) { entry.data = result.result; entry.at = Date.now(); }
-    else entry.error = result.error || "That didn’t reach Relay.";
-    aeRepaint();
-  }
-  function tiLoadList({ force = false } = {}) {
-    if (!tiOn()) return Promise.resolve();
-    if (ti.loading) return ti.loading;
-    if (!force && ti.at && Date.now() - ti.at < AE_REFRESH_MS) return Promise.resolve();
-    ti.loading = (async () => {
-      const result = await tiCall("taskInstructionSubjects");
-      const before = JSON.stringify([ti.list, ti.people, ti.boards, ti.error]);
-      if (result.ok && Array.isArray(result.result?.instructions)) {
-        ti.list = result.result.instructions; ti.people = result.result.people || []; ti.boards = result.result.boards || []; ti.error = "";
-      } else ti.error = result.error || "Couldn’t load your instructions.";
-      ti.at = Date.now();
-      ti.loading = null;
-      if (JSON.stringify([ti.list, ti.people, ti.boards, ti.error]) !== before) aeRepaint();
-    })();
-    return ti.loading;
-  }
-  function tiListHtml() {
-    if (!tiOn()) return "";
-    void tiLoadList();
-    return TIView.listSectionHtml({ instructions:ti.list, error:ti.error, busy:ti.busy });
-  }
-  // One text's page. Back, Cancel, Save and Delete all return to where it was opened.
-  async function tiOpenEdit(id = "") {
-    const known = (ti.list || []).find((entry) => entry.id === id)
-      || [...ti.tasks.values()].flatMap((entry) => entry.data?.instructions || []).find((entry) => entry.id === id);
-    ti.back = { view:activeView, page:activeView === "settings" ? ae.page : null, returnTo:ae.returnTo };
-    ti.edit = { id, subject:known?.subject || null, text:known?.text || "", on:known ? known.on !== false : true };
-    ti.choosing = false; ti.confirming = false; ti.saving = false; ti.editError = "";
-    aeOpenPage("instructions", ae.returnTo || { view:activeView });
-    if (!id) ti.choosing = true;
-    else { ae.focus = { attr:"data-ti-text", key:"1", start:ti.edit.text.length, end:ti.edit.text.length }; aeHydrate(document); }
-    await tiLoadList({ force:!ti.people.length && !ti.boards.length });
-    renderSettings();
-  }
-  function tiLeave() {
-    const back = ti.back || { view:"settings", page:"settings" };
-    ti.edit = null; ti.back = null; ti.choosing = false; ti.confirming = false; ti.editError = "";
-    settingsViewEl.dataset.aeHtml = "";
-    ae.page = back.page || null; ae.returnTo = back.page ? back.returnTo : null;
-    if (back.view !== "settings") { activeView = back.view; commitNavigation(); }
-    else renderSettings();
-  }
-  function tiEditHtml() {
-    return TIView.editPageHtml(ti.edit, { people:ti.people, boards:ti.boards, executes:aeOn(), choosing:ti.choosing, confirming:ti.confirming, busy:ti.saving, error:ti.editError });
-  }
-  async function tiWrite(call) {
-    const result = await call();
-    tiForget();
-    await tiLoadList({ force:true });
-    return result;
-  }
-  async function tiSave() {
-    const edit = ti.edit;
-    if (!edit || ti.saving) return;
-    const text = edit.text.trim();
-    if (!edit.subject) { ti.editError = "Choose whose Tasks these are for."; renderSettings(); return; }
-    if (!text) { ti.editError = "Write what your agent should always do."; renderSettings(); return; }
-    ti.saving = true; ti.editError = ""; renderSettings();
-    const { name, ...subject } = edit.subject;
-    const result = await tiWrite(() => edit.id ? tiCall("updateTaskInstructions", edit.id, { subject, text }) : tiCall("saveTaskInstructions", { subject, text }));
-    ti.saving = false;
-    if (ti.edit !== edit) return;
-    if (!result.ok) { ti.editError = result.error || "Couldn’t save them."; renderSettings(); return; }
-    tiLeave();
-  }
-  async function tiDelete(id) {
-    // On its page a second press confirms; an agent's unread draft goes at once.
-    if (ti.edit && !ti.confirming) { ti.confirming = true; renderSettings(); return; }
-    if (ti.edit) ti.saving = true; else ti.busy = id;
-    renderSettings();
-    const result = await tiWrite(() => tiCall("deleteTaskInstructions", id));
-    ti.saving = false; ti.busy = "";
-    if (!result.ok) { if (ti.edit) { ti.editError = result.error || "Couldn’t delete them."; ti.confirming = false; } else ti.error = result.error || "Couldn’t delete them."; renderSettings(); return; }
-    if (ti.edit) tiLeave(); else renderSettings();
-  }
-  async function tiTurnOn(id) {
-    ti.busy = id; renderSettings();
-    const result = await tiWrite(() => tiCall("updateTaskInstructions", id, { on:true }));
-    ti.busy = "";
-    if (!result.ok) ti.error = result.error || "Couldn’t turn them on.";
-    renderSettings();
   }
   function aeHostName() { return String(payload.account?.name || payload.account?.email || "you"); }
   // The run on a received Task: the overview's copy when it is newer.
@@ -13455,7 +13278,7 @@
     return AEView.runBlockHtml(run, {
       now:Date.now(), sender:taskOtherName(row) || run.senderName, host:aeHostName(),
       riskHtml, resultHtml:taskResultLinkHtml(row, st), doneHtml, asking:Boolean(asking) && !st.over, verbsHtml,
-      busy:ae.runBusy.has(run.id),
+      busy:ae.runBusy.has(run.id), ...aeWhyFor(row, run),
       answerHtml:`<textarea class="ae-answer" rows="2" maxlength="4000" data-ae-answer-text="${esc(run.id)}" aria-label="Your answer" placeholder="Your answer"></textarea>`,
       errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "",
     });
@@ -13479,26 +13302,30 @@
     if (!aeOn() || taskIsMine(row) || st.tone !== "started" || taskIsEveryone(row) || taskChannelClaim(row)) return "";
     return AEView.ownUpdatesHtml(row.taskUpdates || [], { timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, stopped:Boolean(row.taskStoppedAt), now:Date.now() });
   }
-  // 1a: offered on a received Task whose sender no permission covers yet.
-  function aeAlwaysLineHtml(row, st) {
-    if (!aeOn() || !ae.overview || taskIsMine(row) || st.over || aeRunFor(row) || row.autoExecute) return "";
-    const sender = String(taskOtherName(row) || row.senderName || "").trim();
-    if (!sender) return "";
-    // By account when the row carries it (a person, or a member of a covered
-    // board who is not excluded); by name only for rows from before that.
-    const senderId = String(row.senderUserId || "");
-    const covered = (ae.overview.permissions || []).some((permission) => {
-      const excluded = new Set(permission.excludedUserIds || []);
-      return (permission.principals || []).some((principal) => {
-        if (senderId) {
-          if (excluded.has(senderId)) return false;
-          if (principal.kind === "person") return principal.userId === senderId;
-          return (principal.members || []).some((member) => member.userId === senderId);
-        }
-        return principal.kind === "person" && String(principal.name || "").trim().toLowerCase() === sender.toLowerCase();
-      });
-    });
-    return covered ? "" : AEView.alwaysLineHtml(taskIdOf(row), sender);
+  // Why a Task started by itself, and what its agent follows (frame 7).
+  function aeWhyFor(row, run) {
+    const id = taskIdOf(row);
+    void tiLoadTask(id);
+    const data = ti.tasks.get(id)?.data;
+    if (run.state !== "running" || run.trigger === "phone" || !CuView || !row.autoStart) return {};
+    const since = Date.parse(run.startedAt || "");
+    const ran = since ? AEView.formatDuration(Date.now() - since) : "";
+    return { whyHtml:CuView.taskWhyHtml({ ...row.autoStart, state:"started" }, { ran }), followsHtml:data && cu ? cu.followsHtml(id, data, true) : "" };
+  }
+  // Why it waits, on a Task that has not started.
+  function cuTaskWhyHtml(row) {
+    const auto = aeOn() && CuView ? row?.autoStart : null;
+    if (!auto || taskIsMine(row) || aeRunFor(row)) return "";
+    const data = ti.tasks.get(taskIdOf(row))?.data;
+    return CuView.taskWhyHtml(auto, { instructions:Boolean(data?.follows?.length && !data.skipped) });
+  }
+  // The card's last row (frame 7): Execute, Reject, and the link that opens what decides.
+  function cuTaskActionsHtml(row, st) {
+    if (!aeOn() || !CuView || !row.autoStart || !taskMoreOffered(row, st) || nativeExecuteState(row)?.label !== "Execute") return "";
+    const id = taskIdOf(row);
+    const run = taskRunExecuteHtml(row);
+    if (!run) return "";
+    return `<div class="cu-task-row">${run}${taskBtn("Reject", "ghost", `data-task-verb="reject" data-task-id="${esc(id)}"`, taskBusy.has(id))}${taskMoreHtml(row)}<span class="cu-fill"></span>${CuView.taskChangeHtml(id, row.autoStart)}</div>`;
   }
   // 5c, 7a: a self-Relay Auto-execute filed, drawn as its card.
   function aeNoticeHtml(m) {
@@ -13676,7 +13503,7 @@
     if (attr("data-ac-edit") !== null) {
       await aeLoad({ force:true });
       const permission = (ae.overview?.permissions || []).find((entry) => entry.id === attr("data-ac-edit"));
-      if (permission) void aeStartForm({ permission });
+      aeEditPermission(permission);
       return;
     }
     if (attr("data-ac-usage") !== null) { aeOpenUsage(""); return; }
@@ -13712,32 +13539,23 @@
 
   // --- Settings (1e, 3b) and the form (2c, 2d) ---
   function aeSettingsRowHtml() {
-    if (!aeOn() && !tiOn()) return "";
-    const holds = [aeOn() ? "Run Tasks on this computer" : "", tiOn() ? "Instructions for Tasks" : "", aeOn() ? "Auto-execute" : ""].filter(Boolean).join(", ");
-    return `<button class="sv-row" type="button" data-ae-open-settings="1"><span class="sv-row-copy"><span class="sv-row-name">Settings</span><span class="sv-row-sub">${holds}</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2.5L5.5 6L2 9.5"/></svg></button>`;
+    if (!aeOn() && !cuOn()) return "";
+    const holds = [cuOn() ? "Your profile, Custom instructions" : "", aeOn() ? "Run Tasks on this computer" : ""].filter(Boolean).join(", ");
+    return `<button class="sv-row" type="button" data-ae-open-settings="1"><span class="sv-row-copy"><span class="sv-row-name">Settings</span><span class="sv-row-sub">${holds}</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 1.5L6 6l-4.5 4.5"/></svg></button>`;
   }
   function aeUsualPermission() { return { claude:permMode("claude"), codex:permMode("codex") }; }
-  // Which page is over the You page. Instructions for Tasks is everyone's; the
-  // form and its Accept only where Auto-execute is.
+  // Which page is over the You page: Settings, your custom instructions, your profile.
   function aePageOpen() {
-    if (ae.page === "instructions") return tiOn() && Boolean(ti.edit);
-    if (ae.page === "settings") return aeOn() || tiOn();
-    return Boolean(ae.page) && aeOn();
+    if (ae.page === "custom" || ae.page === "profile") return cuOn();
+    return ae.page === "settings" && (aeOn() || cuOn());
   }
   function aePageHtml() {
-    if (ae.page === "instructions") return tiEditHtml();
-    if (ae.page === "settings") {
-      const on = agentAppsSwitchedOn();
-      const permissions = PERM_VENDORS.filter((vendor) => on.includes(vendor.key)).map((vendor) => ({
-        key:vendor.key, label:vendor.label, value:permMode(vendor.key), options:vendor.modes.map((mode) => [mode.id, mode.name]),
-      }));
-      return AEView.settingsPageHtml({ executes:aeOn(), instructionsHtml:tiListHtml(), permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError, overview:ae.overview, overviewError:ae.error });
-    }
-    if (!ae.form || !ae.draft) {
-      return `<div class="ae-page" data-stop="1"><div class="ae-head"><button type="button" class="ae-back" aria-label="Back" data-ae-form-cancel="1"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button><span class="ae-head-copy"><span class="ae-head-title">New Auto-execute permission</span></span></div><p class="ae-quiet">${esc(ae.formError || "Loading…")}</p></div>`;
-    }
-    const ctx = { thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission(), editing:Boolean(ae.editing), adding:ae.adding, error:ae.formError, busy:ae.accepting, selfUserId:payload.account?.userId || "", host:aeHostName(), savedInstructionsHtml:tiOn() ? TIView.formSavedHtml(ti.list, ae.draft.principals) : "" };
-    return ae.page === "allow" ? AEView.formStepTwoHtml(ae.form, ae.draft, ctx) : AEView.formStepOneHtml(ae.form, ae.draft, ctx);
+    if (ae.page !== "settings") return `<div class="ae-page cu-page-host" data-stop="1">${ae.page === "profile" ? cu.profilePageHtml() : cu.listPageHtml()}</div>`;
+    const on = agentAppsSwitchedOn();
+    const permissions = PERM_VENDORS.filter((vendor) => on.includes(vendor.key)).map((vendor) => ({
+      key:vendor.key, label:vendor.label, value:permMode(vendor.key), options:vendor.modes.map((mode) => [mode.id, mode.name]),
+    }));
+    return AEView.settingsPageHtml({ executes:aeOn(), custom:cuOn(), permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError });
   }
   function aePaintPage(host) {
     const html = aePageHtml();
@@ -13747,6 +13565,7 @@
     delete host.dataset.setupHtml;
     aeHydrate(host);
   }
+  function aePage(page) { ae.page = page; renderSettings(); scrollEl.scrollTop = 0; }
   function aeOpenPage(page, returnTo = null) {
     if (returnTo !== false) ae.returnTo = returnTo || ae.returnTo || { view:activeView };
     ae.page = page;
@@ -13755,44 +13574,82 @@
     else renderSettings();
     scrollEl.scrollTop = 0;
   }
-  function aeLeave() {
-    const back = ae.returnTo;
-    ae.page = null; ae.form = null; ae.draft = null; ae.editing = ""; ae.formError = ""; ae.adding = false; ae.returnTo = null;
-    settingsViewEl.dataset.aeHtml = "";
-    if (back && back.view && back.view !== "settings") { activeView = back.view; commitNavigation(); }
-    else if (back && back.page) { ae.page = back.page; renderSettings(); }
-    else renderSettings();
+  // The editor for what a permission covers: its board, or its person.
+  function aeEditPermission(permission) {
+    const board = permission?.boardId || (permission?.principals || []).find((entry) => entry.kind === "board")?.boardId;
+    const person = (permission?.principals || []).find((entry) => entry.kind === "person");
+    if (board) void cu?.open(`board:${board}`, { name:permission.boardName || "" });
+    else if (person) void cu?.open(`person:${person.userId}`, { name:person.name || "" });
   }
-  async function aeStartForm({ relayId = "", boardId = "", permission = null } = {}) {
-    const returnTo = ae.page === "settings" ? { page:"settings", view:ae.returnTo?.view || "settings" } : { view:activeView };
-    ae.form = null; ae.draft = null; ae.formError = ""; ae.adding = false; ae.editing = permission ? permission.id : "";
-    aeOpenPage("form", returnTo);
-    void tiLoadList();
-    const args = relayId ? { relayId } : (boardId || permission?.boardId) ? { boardId:boardId || permission.boardId } : {};
-    const result = await aeCall("autoExecuteForm", args);
-    if (ae.page !== "form") return;
-    if (!result.ok || !result.result) { ae.formError = result.error || "Couldn’t load the form."; renderSettings(); return; }
-    ae.form = result.result;
-    ae.draft = permission ? AEView.draftFromPermission(permission)
-      : AEView.newDraft(ae.form, { origin:relayId ? "task" : boardId ? "board" : "", relayId, boardId, thisDeviceId:payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission() });
-    renderSettings();
+
+  // ---------- CUSTOM INSTRUCTIONS AND BIOS (docs/CUSTOM_INSTRUCTIONS.md) ----------
+  // The approved canvas "Custom instructions and bios" (2026-12-21) is the spec.
+  // custom-instructions-view.cjs draws, custom-instructions.js keeps the state.
+  // Every account has them; the Auto-execute part only where aeOn().
+  const CuView = globalThis.RelayCustomInstructionsView || null;
+  function cuOn() { return Boolean(cu) && tiOn(); }
+  const cu = !CuView || !globalThis.RelayCustomInstructions ? null : globalThis.RelayCustomInstructions.create({
+    on:() => tiOn(), auto:() => aeOn(), call:tiCall, autoCall:aeCall,
+    thisDeviceId:() => payload.autoExecuteDeviceId || "", usualPermission:aeUsualPermission,
+    pickFolder:() => window.relay.autoExecutePickFolder?.(),
+    async saveName(name) {
+      try {
+        const result = await window.relay.setAccountName(name);
+        if (result?.ok) { payload.account = { ...payload.account, name:result.name || name }; if (settingsInfo) settingsInfo.name = result.name || name; }
+        return result;
+      } catch (error) { return { ok:false, error:error.message }; }
+    },
+    repaint:() => { aeRepaint(); if (activeView === "threads") syncAbout(); },
+    layer:document.getElementById("customLayer"),
+    openBoard(boardId) { activeView = "sessions"; commitNavigation(); if (wideLayoutActive()) selectSessions(boardId); else compactGo({ board:boardId, screen:null }); },
+    openUsage:(boardId) => aeOpenUsage(boardId),
+    openList:() => aeOpenPage("custom", { view:"settings" }),
+    backToSettings:() => aePage("settings"),
+    changed() { tiForget(); void aeLoad({ force:true }); },
+    taskRead(id, data) { Object.assign(tiTask(id), { data, at:Date.now() }); },
+  });
+
+  // Beside a person's chat in Contacts (frame 2). Open until it is hidden;
+  // on a window too narrow for three columns it starts closed.
+  const cuAboutEl = document.getElementById("cuAbout");
+  const thAboutToggleEl = document.getElementById("thAboutToggle");
+  const ABOUT_MIN = 1100;
+  let aboutUserId = "";
+  function aboutOpen() {
+    const kept = localStorage.getItem("relay.about.open");
+    return kept ? kept === "yes" : cardEl.clientWidth >= ABOUT_MIN;
   }
-  async function aeAccept() {
-    if (!ae.form || !ae.draft || ae.accepting) return;
-    const problem = AEView.formProblem(ae.form, ae.draft);
-    if (problem) { ae.formError = problem; ae.page = "form"; renderSettings(); return; }
-    const input = AEView.formInput(ae.form, ae.draft);
-    ae.accepting = true; ae.formError = ""; renderSettings();
-    let result;
-    if (ae.editing) {
-      const { originRelayId, ...patch } = input;
-      result = await aeCall("autoExecuteUpdate", ae.editing, patch);
-    } else result = await aeCall("autoExecuteCreate", input);
-    ae.accepting = false;
-    if (!result.ok) { ae.formError = result.error || "Couldn’t save it."; renderSettings(); return; }
-    aeLeave();
-    void aeLoad({ force:true });
+  /** The Relay person a one-to-one chat is with, or null. */
+  function aboutPersonFor(room) {
+    if (!room || room.isGroup) return null;
+    const address = roomAddress(room);
+    const contact = address && (contactsList || []).find((item) => contactEmails(item).some((email) => String(email).toLowerCase() === address));
+    return contact?.relayUserId && contact.relayUserId !== payload.account?.userId ? { userId:contact.relayUserId, name:contact.name || room.name || address } : null;
   }
+  function syncAbout() {
+    const person = cuOn() && wideLayoutActive() && activeView === "threads" && wideSideTab() === "contacts" && threadDetailId ? aboutPersonFor(chatRoomForThread(threadDetailId)) : null;
+    const open = Boolean(person) && aboutOpen();
+    cardEl.classList.toggle("about-person", Boolean(person));
+    cardEl.classList.toggle("about-open", open);
+    aboutUserId = person?.userId || "";
+    if (!person) { if (cuAboutEl.innerHTML) cuAboutEl.innerHTML = ""; cuAboutEl.dataset.html = ""; return; }
+    const html = cu.aboutHtml(person.userId, person.name); // reads it, for the header too
+    document.getElementById("thAboutFace").innerHTML = CuView.avatarHtml(person.name, "big");
+    document.getElementById("thAboutOn").textContent = cu.aboutBoards(person.userId);
+    thAboutToggleEl.textContent = open ? "Hide details" : "Show details";
+    thAboutToggleEl.setAttribute("aria-expanded", String(open));
+    const shown = open ? html : "";
+    if (cuAboutEl.dataset.html === shown) return;
+    if (cuAboutEl.dataset.person !== person.userId) cuAboutEl.scrollTop = 0;
+    cuAboutEl.dataset.person = person.userId;
+    cuAboutEl.dataset.html = shown;
+    cuAboutEl.innerHTML = shown;
+  }
+  thAboutToggleEl.addEventListener("click", () => {
+    localStorage.setItem("relay.about.open", aboutOpen() ? "no" : "yes");
+    syncAbout();
+  });
+  window.addEventListener("resize", () => { if (aboutUserId) syncAbout(); });
 
   // --- Agents (3a, 1d, 5d) and Usage of your computer (8c) ---
   function aeAgentsCtx() {
@@ -13802,16 +13659,14 @@
     const screen = String(s.compact.screen || "");
     const boards = s.overview?.boards || [];
     const boardId = boards.some((board) => board.boardId === s.compact.board) ? s.compact.board : "";
-    const board = boardId ? boards.find((entry) => entry.boardId === boardId) : null;
     const now = Date.now();
-    const ctx = { pending:ae.pending, errors:ae.errors };
     const out = {
       asks:ae.overview ? AEView.agentsAsks(ae.overview, { boardId, now }) : [],
       working:ae.overview ? AEView.agentsWorking(ae.overview, { boardId, now }) : [],
-      sectionHtml:ae.overview ? AEView.agentsSectionHtml(ae.overview, ctx) : "",
-      boardHtml:board && ae.overview ? AEView.boardPanelHtml(board, ae.overview, ctx) : "",
-      boardQuiet:Boolean(board && ae.overview && !(ae.overview.permissions || []).some((permission) => permission.boardId === boardId
-        || (permission.principals || []).some((principal) => principal.kind === "board" && principal.boardId === boardId))),
+      // The expanded app's Working now: the Tasks that started by themselves.
+      runs:(ae.overview?.runs || []).filter((run) => run.state === "running" && run.trigger !== "phone"),
+      boardOn:Boolean(boardId && (ae.overview?.permissions || []).some((permission) => !permission.pausedAt && (permission.boardId === boardId
+        || (permission.principals || []).some((principal) => principal.kind === "board" && principal.boardId === boardId)))),
     };
     if (screen === "ae:usage") {
       const usageBoard = boards.find((entry) => entry.boardId === ae.usageBoard);
@@ -13894,12 +13749,6 @@
     else if (!result?.cancelled) ae.runTasksError = result?.error || "That didn’t change.";
     renderSettings();
     if (result?.ok) void aeLoad({ force:true });
-  }
-  function aeDraftToggle(list, value) {
-    const items = Array.isArray(list) ? list.slice() : [];
-    const at = items.indexOf(value);
-    if (at >= 0) items.splice(at, 1); else items.push(value);
-    return items;
   }
   // The settled line (Sven, 2026-10-08): once the receiver's own copy is over,
   // the card and the reader both say it once, in a sentence about them.
@@ -19702,6 +19551,7 @@
         taskAssignment: r.taskAssignment || null,
         taskRoster: Array.isArray(r.taskRoster) ? r.taskRoster : null,
         autoExecute: r.autoExecute || null,
+        autoStart: r.autoStart || null,
         taskUpdates: Array.isArray(r.taskUpdates) ? r.taskUpdates : null,
         taskTimeLeft: r.taskTimeLeft || null,
         taskStoppedAt: r.taskStoppedAt || null,
@@ -21612,6 +21462,7 @@
     // chain, losing drafts and releasing the duplicate-send gate mid-flight.
     const threadStateKey = `${isConversationRoomSource() ? String(threadDetailId) : String(thread.threadId)}${focusedReplyRoot ? `|reply-thread:${replyThreadFocusId}` : ""}`;
     setThreadHeader(roomName || voices, "");
+    syncAbout();
     if (focusedReplyRoot) thDetailMetaEl.textContent = "Thread";
     // No thread-level note div: every bubble carries its own row-err since the
     // block redesign, so a second copy rendered the same note twice (Sven's
@@ -26361,6 +26212,7 @@
     sessionsViewEl.classList.toggle("hidden", activeView !== "sessions");
     // Startup can lay out views before the Sessions state exists.
     try { syncSessionsFresh(); } catch {}
+    try { syncAbout(); } catch {}
     chatViewEl.classList.toggle("hidden", wide || activeView !== "chat");
     threadsViewEl.classList.toggle("hidden", activeView !== "threads");
     sentViewEl.classList.toggle("hidden", wide || activeView !== "sent");
@@ -26566,56 +26418,32 @@
   // Steps arrive without waking the pill, so an open chat asks while the agent works.
   setInterval(() => { if (aeOn() && rendererSurfaceActive()) acTick(); }, 3000);
 
-  // Instructions for Tasks: the tick and the saved ones on a Task card, the list and its page.
+  // A Task card's tick: keep what was typed for this sender, or this board.
   document.addEventListener("click", (event) => {
-    const target = event.target?.closest?.("[data-ti-tick],[data-ti-who],[data-ti-choose],[data-ti-edit],[data-ti-leave-out],[data-ti-put-back],[data-ti-new],[data-ti-turn-on],[data-ti-delete],[data-ti-cancel],[data-ti-save],[data-ti-choosing],[data-ti-subject]");
+    const target = event.target?.closest?.("[data-ti-tick],[data-ti-who],[data-ti-choose],[data-cu-page]");
     if (!target || !tiOn()) return;
     event.stopPropagation();
     event.preventDefault();
     if (target.disabled) return;
     const attr = (name) => target.getAttribute(name);
+    if (attr("data-cu-page") !== null) { cu?.closeProfile(); aePage(attr("data-cu-page")); return; }
     const taskId = String(attr("data-ti-tick") ?? attr("data-ti-who") ?? attr("data-ti-task") ?? "");
     const keep = { on:false, key:"", open:false, ...ti.keep.get(taskId) };
-    if (attr("data-ti-tick") !== null) { ti.keep.set(taskId, { ...keep, on:!keep.on, open:false }); aeRepaint(); return; }
-    if (attr("data-ti-who") !== null) { ti.keep.set(taskId, { ...keep, open:!keep.open }); aeRepaint(); return; }
+    if (attr("data-ti-tick") !== null) ti.keep.set(taskId, { ...keep, on:!keep.on, open:false });
+    else if (attr("data-ti-who") !== null) ti.keep.set(taskId, { ...keep, open:!keep.open });
     // Naming someone is choosing to keep it.
-    if (attr("data-ti-choose") !== null) { ti.keep.set(taskId, { on:true, key:String(attr("data-ti-choose")), open:false }); aeRepaint(); return; }
-    if (attr("data-ti-leave-out") !== null) { void tiLeaveOut(taskId, String(attr("data-ti-leave-out")), true); return; }
-    if (attr("data-ti-put-back") !== null) { void tiLeaveOut(taskId, String(attr("data-ti-put-back")), false); return; }
-    if (attr("data-ti-edit") !== null) { void tiOpenEdit(String(attr("data-ti-edit"))); return; }
-    if (attr("data-ti-new") !== null) { void tiOpenEdit(""); return; }
-    if (attr("data-ti-turn-on") !== null) { void tiTurnOn(String(attr("data-ti-turn-on"))); return; }
-    if (attr("data-ti-delete") !== null) { void tiDelete(String(attr("data-ti-delete"))); return; }
-    if (attr("data-ti-cancel") !== null) { tiLeave(); return; }
-    if (attr("data-ti-save") !== null) { void tiSave(); return; }
-    if (attr("data-ti-choosing") !== null) { ti.choosing = !ti.choosing; renderSettings(); return; }
-    if (attr("data-ti-subject") !== null && ti.edit) {
-      const [kind, id] = String(attr("data-ti-subject")).split(/:(.*)/s);
-      const from = kind === "board" ? ti.boards.find((board) => board.boardId === id) : ti.people.find((person) => person.userId === id);
-      if (from) ti.edit.subject = kind === "board" ? { kind, boardId:id, name:from.name } : { kind, userId:id, name:from.name };
-      ti.choosing = false; ti.editError = ""; renderSettings();
-    }
-  }, true);
-  document.addEventListener("input", (event) => {
-    const field = event.target;
-    if (!field?.hasAttribute?.("data-ti-text") || !ti.edit) return;
-    ti.edit.text = field.value;
-    ae.focus = { attr:"data-ti-text", key:"1", start:field.selectionStart, end:field.selectionEnd };
-    const count = document.querySelector("[data-ti-count]");
-    if (count) count.textContent = TIView.countWords(field.value);
+    else ti.keep.set(taskId, { on:true, key:String(attr("data-ti-choose")), open:false });
+    aeRepaint();
   }, true);
 
   // Auto-execute’s buttons and fields (its state and helpers sit with the Task card).
   document.addEventListener("click", async (event) => {
-    const target = event.target?.closest?.("[data-ae-always],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-runs],[data-ae-edit],[data-ae-pause],[data-ae-resume],[data-ae-pause-all],[data-ae-new],[data-ae-open-task],[data-ae-open-agents],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-form-cancel],[data-ae-form-next],[data-ae-form-edit],[data-ae-form-accept],[data-ae-principal-adding],[data-ae-principal-add],[data-ae-principal-remove],[data-ae-folder],[data-ae-folder-browse],[data-ae-provider],[data-ae-mode],[data-ae-hold],[data-ae-chat],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
-    if (!target || !(aeOn() || (tiOn() && target.matches("[data-ae-open-settings],[data-ae-back]")))) return;
+    const target = event.target?.closest?.("[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-open-task],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
+    if (!target || !(aeOn() || (cuOn() && target.matches("[data-ae-open-settings],[data-ae-back]")))) return;
     event.stopPropagation();
     event.preventDefault();
     if (target.disabled) return;
     const attr = (name) => target.getAttribute(name);
-    const draft = ae.draft;
-    const repaintForm = () => renderSettings();
-    if (attr("data-ae-always") !== null) { void aeStartForm({ relayId:attr("data-ae-always") }); return; }
     if (attr("data-ae-answer") !== null) { void aeAnswer(String(attr("data-ae-run") || ""), String(attr("data-ae-answer")), target); return; }
     if (attr("data-ae-session") !== null) {
       const row = taskRowById(attr("data-ae-session"));
@@ -26625,54 +26453,10 @@
       return;
     }
     if (attr("data-ae-usage") !== null) { aeOpenUsage(attr("data-ae-usage")); return; }
-    if (attr("data-ae-runs") !== null) {
-      const permission = (ae.overview?.permissions || []).find((entry) => entry.id === attr("data-ae-runs"));
-      aeOpenUsage(permission?.boardId || "");
-      return;
-    }
-    if (attr("data-ae-edit") !== null) {
-      const permission = (ae.overview?.permissions || []).find((entry) => entry.id === attr("data-ae-edit"));
-      if (permission) void aeStartForm({ permission });
-      return;
-    }
-    if (attr("data-ae-pause") !== null) { void aePermissionPatch(attr("data-ae-pause"), { paused:true }); return; }
-    if (attr("data-ae-resume") !== null) { void aePermissionPatch(attr("data-ae-resume"), { paused:false }); return; }
-    if (attr("data-ae-pause-all") !== null) {
-      ae.pending.add("pause-all"); delete ae.errors["pause-all"]; aeRepaint();
-      const result = await aeCall("autoExecutePauseAll", attr("data-ae-pause-all") === "on");
-      ae.pending.delete("pause-all");
-      if (!result.ok) ae.errors["pause-all"] = result.error || "That didn’t reach Relay.";
-      await aeLoad({ force:true });
-      aeRepaint();
-      return;
-    }
-    if (attr("data-ae-new") !== null) {
-      const from = String(attr("data-ae-new") || "");
-      void aeStartForm(from.startsWith("board:") ? { boardId:from.slice(6) } : {});
-      return;
-    }
     if (attr("data-ae-open-task") !== null) { aeOpenTask(attr("data-ae-open-task")); return; }
-    if (attr("data-ae-open-agents") !== null) {
-      ae.page = null; ae.returnTo = null;
-      activeView = "sessions"; commitNavigation();
-      compactGo({ board:null, screen:null });
-      return;
-    }
     if (attr("data-ae-open-settings") !== null) { aeOpenPage("settings", { view:"settings" }); return; }
     if (attr("data-ae-back") !== null) { ae.page = null; ae.returnTo = null; settingsViewEl.dataset.aeHtml = ""; renderSettings(); return; }
     if (attr("data-ae-run-tasks") !== null) { void aeSetRunTasks(attr("data-ae-run-tasks") === "on"); return; }
-    // The form
-    if (attr("data-ae-form-cancel") !== null) { aeLeave(); return; }
-    if (attr("data-ae-form-edit") !== null) { ae.page = "form"; ae.formError = ""; repaintForm(); scrollEl.scrollTop = 0; return; }
-    if (attr("data-ae-form-next") !== null) {
-      const problem = draft && ae.form ? AEView.formProblem(ae.form, draft) : "The form hasn’t loaded.";
-      ae.formError = problem;
-      if (!problem) ae.page = "allow";
-      repaintForm();
-      scrollEl.scrollTop = problem ? scrollEl.scrollHeight : 0;
-      return;
-    }
-    if (attr("data-ae-form-accept") !== null) { void aeAccept(); return; }
     // Usage of your computer, and the notices
     if (attr("data-ae-period") !== null) { ae.usagePeriod = attr("data-ae-period"); ae.usage = null; renderSessions({ force:true }); void aeLoadUsage(); return; }
     if (attr("data-ae-person") !== null) { ae.usagePerson = ae.usagePerson === attr("data-ae-person") ? "" : attr("data-ae-person"); ae.usage = null; renderSessions({ force:true }); void aeLoadUsage(); return; }
@@ -26682,47 +26466,6 @@
     if (attr("data-ae-uncover") !== null) { void aeNoticeAct(target, { exclude:String(attr("data-ae-user") || "") }); return; }
     if (attr("data-ae-keep") !== null) { void aeNoticeAct(target, { keep:String(attr("data-ae-user") || "") }); return; }
     if (attr("data-ae-cover") !== null) { void aeNoticeAct(target, { include:String(attr("data-ae-user") || "") }); return; }
-    if (!draft) return;
-    if (attr("data-ae-principal-adding") !== null) { ae.adding = !ae.adding; repaintForm(); return; }
-    if (attr("data-ae-principal-add") !== null) {
-      const [kind, id] = String(attr("data-ae-principal-add")).split(/:(.*)/s);
-      const entry = kind === "board" ? (ae.form.boards || []).find((board) => board.boardId === id) : (ae.form.people || []).find((person) => person.userId === id);
-      if (entry) draft.principals = [...(draft.principals || []), kind === "board" ? { kind:"board", boardId:id, name:entry.name } : { kind:"person", userId:id, name:entry.name }];
-      if (kind === "board" && !draft.boardId) draft.boardId = id;
-      ae.adding = false; ae.formError = ""; repaintForm(); return;
-    }
-    if (attr("data-ae-principal-remove") !== null) {
-      const index = Number(attr("data-ae-principal-remove"));
-      draft.principals = (draft.principals || []).filter((_, at) => at !== index);
-      repaintForm(); return;
-    }
-    if (attr("data-ae-folder") !== null) { draft.folders = aeDraftToggle(draft.folders, attr("data-ae-folder")); ae.formError = ""; repaintForm(); return; }
-    if (attr("data-ae-folder-browse") !== null) {
-      const picked = await window.relay.autoExecutePickFolder?.();
-      if (picked?.ok && picked.path) {
-        draft.addedFolders = [...new Set([...(draft.addedFolders || []), picked.path])];
-        draft.folders = [...new Set([...(draft.folders || []), picked.path])];
-        repaintForm();
-      }
-      return;
-    }
-    if (attr("data-ae-provider") !== null) {
-      const provider = attr("data-ae-provider") === "codex" ? "codex" : "claude";
-      if (draft.provider !== provider) {
-        draft.provider = provider;
-        const computer = (ae.form.computers || []).find((entry) => entry.deviceId === draft.deviceId);
-        const usual = computer?.taskPermissions?.[provider] || aeUsualPermission()[provider];
-        draft.mode = AEView.MODES[provider].some((mode) => mode.id === usual) ? usual : AEView.MODES[provider][0].id;
-      }
-      repaintForm(); return;
-    }
-    if (attr("data-ae-mode") !== null) { draft.mode = attr("data-ae-mode"); repaintForm(); return; }
-    if (attr("data-ae-chat") !== null) {
-      draft.chat = draft.chat !== true;
-      if (draft.chat && !String(draft.chatAbout || "").trim()) draft.chatAbout = AEView.suggestedAbout(ae.form, draft);
-      repaintForm(); return;
-    }
-    if (attr("data-ae-hold") !== null) { draft.holdHighRisk = draft.holdHighRisk === false; repaintForm(); return; }
   }, true);
   document.addEventListener("input", (event) => {
     const field = event.target;
@@ -26730,13 +26473,6 @@
     const remember = (attr, key) => { ae.focus = { attr, key, start:field.selectionStart, end:field.selectionEnd }; };
     if (field.hasAttribute("data-ae-run-instructions")) { const key = field.getAttribute("data-ae-run-instructions"); ae.runInstructions.set(key, field.value); remember("data-ae-run-instructions", key); return; }
     if (field.hasAttribute("data-ae-answer-text")) { const key = field.getAttribute("data-ae-answer-text"); ae.answerText.set(key, field.value); remember("data-ae-answer-text", key); return; }
-    if (field.hasAttribute("data-ae-field") && ae.draft) {
-      const key = field.getAttribute("data-ae-field");
-      ae.draft[key] = field.value;
-      remember("data-ae-field", key);
-      const count = document.querySelector(`[data-ae-count="${CSS.escape(key)}"]`);
-      if (count) count.textContent = `${field.value.length.toLocaleString("en-US")} / 4,000`;
-    }
   }, true);
   document.addEventListener("focusout", (event) => {
     const field = event.target;
@@ -26748,14 +26484,6 @@
   document.addEventListener("change", (event) => {
     const field = event.target;
     if (!field || !field.getAttribute || !aeOn()) return;
-    if (field.hasAttribute("data-ae-computer") && ae.draft) {
-      event.stopPropagation();
-      ae.draft.deviceId = field.value;
-      ae.draft.folders = [];
-      ae.draft.addedFolders = [];
-      renderSettings();
-      return;
-    }
     if (field.hasAttribute("data-ae-task-permission")) {
       event.stopPropagation();
       const vendor = field.getAttribute("data-ae-task-permission");

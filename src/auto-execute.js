@@ -4,7 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { configDir, readConfig } from "./config.js";
 import atomicJson from "./atomic-json.cjs";
-import { savedTaskInstructions } from "./task-instructions.js";
+import { readTaskInstructions } from "./task-instructions.js";
 
 const { atomicWriteJsonSync } = atomicJson;
 
@@ -51,6 +51,12 @@ export const FOLDER_SCHEMA = Object.freeze({
 });
 
 // --- Local records -------------------------------------------------------------
+
+/** Is this Task riskier than the permission lets start by itself? A server without limits only holds high ones. */
+export function aboveLimit(level, { risk, holdHighRisk }) {
+  const limit = risk || (holdHighRisk ? "medium" : "any");
+  return limit !== "any" && ["low", "medium", "high"].indexOf(level) > ["low", "medium"].indexOf(limit);
+}
 
 function recordPath(taskId) {
   return path.join(configDir(), "auto-execute", `${createHash("sha256").update(String(taskId)).digest("hex")}.json`);
@@ -367,9 +373,12 @@ function createRunner({ client, config, log, deps, now }) {
     const taskId = run.relayId;
     const out = await signedOutHold(permission.provider);
     if (out) { await report(taskId, run.id, { state: "failed", hold: out }); return; }
-    const extra = [permission.instructions, instructions].map((text) => String(text || "").trim()).filter(Boolean).join("\n\n");
     try {
-      const saved = await savedTaskInstructions(client, taskId);
+      const { told: saved, leftOut, skipped } = await readTaskInstructions(client, taskId);
+      // Custom instructions keep the permission's words as their own too: they
+      // go in the prompt once, and not at all after "Not this time".
+      const said = new Set([...saved.map((entry) => String(entry.text).trim()), ...leftOut]);
+      const extra = [skipped ? "" : permission.instructions, instructions].map((text) => String(text || "").trim()).filter((text) => text && !said.has(text)).join("\n\n");
       const prompt = deps.execute.autoExecutePrompt(packet, taskId, { cwd: folder }, extra, { senderName: firstName(run.senderName || packet?.senderName || packet?.sender?.name), saved });
       const started = await startTurn({ run, permission, packet, folder, prompt, reserve: true });
       await report(taskId, run.id, {
@@ -424,7 +433,7 @@ function createRunner({ client, config, log, deps, now }) {
     }
     const level = review?.level || "low";
     const riskStep = level === "high" ? "Risk check: risky" : level === "medium" ? "Risk check: worth a look" : "Risk check: looks safe";
-    if (level === "high" && permission.holdHighRisk) {
+    if (aboveLimit(level, permission)) {
       await report(taskId, run.id, { state: "held_risk", hold: { kind: "risk" }, addSteps: [{ text: riskStep }] });
       return;
     }

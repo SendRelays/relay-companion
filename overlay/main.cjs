@@ -2126,6 +2126,7 @@ function readRelays() {
       // Auto-execute (docs/AUTO_EXECUTE.md): the run on a received Task, the
       // sender-side progress, and the notice a self-Relay carries.
       autoExecute: p.autoExecute || null,
+      autoStart: p.autoStart || null,
       taskUpdates: Array.isArray(p.taskUpdates) ? p.taskUpdates : null,
       taskWaiting: p.taskWaiting === true,
       // The working agent's estimate of the time left, for both sides.
@@ -3586,6 +3587,7 @@ async function pushInboxNow(force) {
       r.taskReview ? r.taskReview.checkedAt : "",
       // A run moves (state, steps, answer) with nothing else on the row.
       r.autoExecute ? [r.autoExecute.state, r.autoExecute.updatedAt, r.autoExecute.steps ? r.autoExecute.steps.length : 0] : "",
+      r.autoStart || "",
       r.taskUpdates ? r.taskUpdates.length : 0,
       r.taskWaiting === true,
       r.taskTimeLeft ? r.taskTimeLeft.expectedAt : "",
@@ -10048,7 +10050,7 @@ ipcMain.handle("relay:executionEnable", async (event) => {
 // behind the taskExecution row like Execute. Only this window's main frame
 // may call them; writes repaint the inbox so the Task cards move at once.
 const AUTO_EXECUTE_READS = new Set(["autoExecuteOverview", "autoExecuteForm", "autoExecuteUsage", "autoExecuteUsageMine"]);
-const AUTO_EXECUTE_WRITES = new Set(["autoExecuteCreate", "autoExecuteUpdate", "autoExecuteDelete", "autoExecutePauseAll", "autoExecuteAnswer", "autoExecuteComputerOff"]);
+const AUTO_EXECUTE_WRITES = new Set(["autoExecuteUpdate", "autoExecutePauseAll", "autoExecuteAnswer", "autoExecuteComputerOff"]);
 function fromRelayWindow(event) {
   return Boolean(win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === event.sender.mainFrame);
 }
@@ -10074,15 +10076,16 @@ ipcMain.handle("relay:autoExecute", async (event, method, ...args) => {
   if (result.ok && AUTO_EXECUTE_WRITES.has(name)) void pushInbox(true).catch(() => {});
   return result;
 });
-// Instructions for Tasks (docs/TASK_INSTRUCTIONS.md). Every account has them:
-// an agent that is asked to do a Task follows them, whether or not this
-// computer may run Tasks by itself.
-const TASK_INSTRUCTION_CALLS = new Set(["taskInstructions", "leaveOutTaskInstructions", "allTaskInstructions", "taskInstructionSubjects", "saveTaskInstructions", "updateTaskInstructions", "deleteTaskInstructions"]);
+// What an agent is told about a Task (docs/TASK_INSTRUCTIONS.md). Every account
+// has it, whether or not this computer may run Tasks by itself.
+// Custom instructions and bios (docs/CUSTOM_INSTRUCTIONS.md) come the same way.
+const TASK_INSTRUCTION_CALLS = new Set(["taskInstructions", "skipTaskInstructions", "saveTaskInstructions",
+  "instructionSets", "saveInstructionSet", "turnOnInstructions", "discardInstructions", "aboutPerson", "ownProfile", "saveBio"]);
 ipcMain.handle("relay:taskInstructions", async (event, method, ...args) => {
   if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
   const name = String(method || "");
   if (!TASK_INSTRUCTION_CALLS.has(name)) return { ok: false, error: "Unknown instructions call." };
-  return relayClientCall(name, args.slice(0, 2), "Instructions for Tasks");
+  return relayClientCall(name, args.slice(0, 2), "custom instructions");
 });
 // Agent chat (docs/AUTO_EXECUTE.md, "Chat"): the owner reads along, joins in, stops and answers.
 const AGENT_CHAT_CALLS = new Set(["agentChats", "agentChat", "agentChatRead", "agentChatSend", "agentChatStop", "agentChatAttachment"]);
@@ -10806,6 +10809,8 @@ ipcMain.handle("relay:sessionsPersonNote", (_e, input) => sessionBoardCall((c) =
   message: String(input?.message || ""),
   idempotencyKey: String(input?.idempotencyKey || `pill_session_note_${randomUUID()}`).slice(0, 200),
 })));
+// The person clears a note between their sessions from what needs them.
+ipcMain.handle("relay:sessionsNoteDismiss", (_e, noteId) => sessionBoardCall((c) => c.dismissSessionNote(String(noteId || ""))));
 // Shared boards (docs/AGENTS_BOARDS_DESIGN.md): a board defined by a mandate,
 // invitations, and the person's own acts on a board. Each write is the
 // person's, so the client names this app relay-app; only the fields each act
@@ -10824,6 +10829,21 @@ ipcMain.handle("relay:sessionsBoardCreate", (_e, input) => sessionBoardCall((c) 
 })));
 // The repositories sessions on this computer have worked in, for the picker.
 ipcMain.handle("relay:sessionsLocalRepos", () => sessionBoardCall((c) => c.sessionLocalRepos()));
+// A folder board's tag: open that folder in the file explorer. The board holds
+// only its name, so the folder is found on this computer (repo-index.js).
+ipcMain.handle("relay:sessionsOpenFolder", (_e, name) => sessionBoardCall(async () => {
+  const wanted = String(name || "").slice(0, 200);
+  const { findProjectFolderAsync } = await import("../src/repo-index.js");
+  const dir = await findProjectFolderAsync(wanted);
+  if (!dir) throw new Error(`Relay couldn’t find ${wanted} on this computer.`);
+  if (process.env.RELAY_OVERLAY_TEST_NO_HOST_OPEN === "1") {
+    console.error("[overlay] test seam: suppressed folder open:", dir);
+    return { path: dir, suppressed: true };
+  }
+  const openError = await shell.openPath(dir);
+  if (openError) throw new Error(openError);
+  return { path: dir };
+}));
 ipcMain.handle("relay:sessionsBoardInvites", () => sessionBoardCall((c) => c.boardInvites()));
 const withReason = (input) => (String(input?.reason || "").trim() ? { reason: String(input.reason).trim().slice(0, 1000) } : {});
 const sessionBoardActionPayload = (action, input) => {
@@ -10851,6 +10871,7 @@ const sessionBoardActionPayload = (action, input) => {
     case "leave": return {};
     case "disable": return {};
     case "enable": return {};
+    case "remove": return {};
     case "mandate": return { mandate: String(input?.mandate ?? "").trim().slice(0, 4000), ...withReason(input) };
     case "accept-terms": return { termsVersion: Number(input?.termsVersion) };
     case "note": return { note: String(input?.note ?? "").trim().slice(0, 4000) };

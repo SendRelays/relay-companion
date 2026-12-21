@@ -335,6 +335,8 @@ export function stagePlainRelayItem(
     // to them, the agent's progress on it, whether the sender's Task waits on
     // its recipient, and a notice Auto-execute filed. All live projections.
     autoExecute: item.autoExecute ?? existing.autoExecute ?? null,
+    // Why this Task started by itself, or why it waits for the person.
+    autoStart: item.autoStart || null,
     taskUpdates: Array.isArray(item.taskUpdates) ? item.taskUpdates : (existing.taskUpdates || null),
     taskWaiting: item.taskWaiting === true,
     // The working agent's estimate of the time left; gone when the server stops sending it.

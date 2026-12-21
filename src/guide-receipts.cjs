@@ -13,6 +13,7 @@
 
 const crypto = require("node:crypto");
 const CONTRACT = require("./guide-contract.cjs");
+const READING = require("./agent-reading.cjs");
 
 const KEY = crypto.randomBytes(32);
 const LETTER = Object.fromEntries(CONTRACT.topics.map((topic) => [topic.id, topic.letter]));
@@ -123,13 +124,26 @@ function guideResult(args = {}, { developer, now = Date.now() } = {}) {
   ].join("\n\n"));
 }
 
+// The private instructions and bios this conversation has read. One process
+// serves one conversation (above), so its memory is this process's.
+const readUntil = new Map();
+
+/** Those not read lately; from here on they are. */
+function unread(items, now) {
+  return items.filter((item) => {
+    const fresh = !(readUntil.get(item.code) > now);
+    readUntil.set(item.code, now + READING.AGENT_READING_TTL_MS);
+    return fresh;
+  });
+}
+
 /**
  * Runs one MCP tool call under the receipt rules: relay_guide is answered, a
  * composing call without the guide it needs is refused with the relay_guide
  * call that fetches it, a board post needs a recent board read, and any other call
  * without a receipt gets the general guide attached.
  */
-async function callWithGuides(name, args, run, { developer, now = Date.now() } = {}) {
+async function callWithGuides(name, args, run, { developer, now = Date.now(), reading = async () => [] } = {}) {
   const channel = developer ? "dev" : "prod";
   const { guideReceipt, boardReadReceipt, ...toolArgs } = args || {};
   if (name === "relay_guide") return guideResult(args, { developer, now });
@@ -140,9 +154,17 @@ async function callWithGuides(name, args, run, { developer, now = Date.now() } =
   if (missing.length) return textResult(refusalText(name, missing, checked.refusal || "partial", held || []), true);
   const boardRefusal = name === "relay_board_post" ? boardReadRefusal(boardReadReceipt, now) : null;
   if (boardRefusal) return textResult(CONTRACT.boardReadRefusals[boardRefusal], true);
-  const result = await run(toolArgs);
+  // The person's private instructions, and the bio of whoever this is with.
+  const about = READING.agentReadingFor(name, toolArgs);
+  if (about?.mode === "write") {
+    const items = unread(await reading(about.request), now);
+    if (items.length) return textResult(READING.agentReadingHold(name, items), true);
+  }
+  const [result, items] = await Promise.all([run(toolArgs), about?.mode === "read" ? reading(about.request) : []]);
   if (!result || result.isError || !Array.isArray(result.content)) return result;
   const extra = [];
+  const told = unread(items, now);
+  if (told.length) extra.push(READING.agentReadingText(told));
   if (name === "relay_board" && String(toolArgs.action || "read") === "read") {
     extra.push(`boardReadReceipt: ${mintBoardReadReceipt(now)}\n\nPass it to relay_board_post; it lasts two hours.`);
   }

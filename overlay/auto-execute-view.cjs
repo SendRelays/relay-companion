@@ -57,14 +57,11 @@
       { id: "full", label: "Full access", short: "Full access", detail: "Never asks. Changes, deletes and runs anything: installs, deploys, git pushes.", how: "no step is checked" },
     ],
   });
-  // Your usual Task permission, as Settings › Your agent names it.
-  const TASK_PERMISSION_LABEL = { auto: "Auto", default: "Ask before each step", acceptEdits: "Accept edits", bypassPermissions: "Bypass permissions", full: "Full access", guardian: "Approve for me", ask: "Ask for approval" };
   function providerOf(provider) { return provider === "codex" ? "codex" : "claude"; }
   function modesOf(provider) { return MODES[providerOf(provider)]; }
   function modeOf(provider, mode) { return modesOf(provider).find((entry) => entry.id === mode) || null; }
   function modeLabel(provider, mode) { return modeOf(provider, mode)?.label || String(mode || ""); }
   function modeShort(provider, mode) { return modeOf(provider, mode)?.short || String(mode || ""); }
-  function neverAsks(provider, mode) { return providerOf(provider) === "codex" ? mode === "full" : mode === "bypassPermissions"; }
   function appLabel(provider) { return providerOf(provider) === "codex" ? "Codex" : "Claude Code"; }
   function planLabel(provider) { return providerOf(provider) === "codex" ? "ChatGPT" : "Claude"; }
 
@@ -191,28 +188,9 @@
 
   // --- Who a permission covers ---------------------------------------------------
 
-  function principalsWords(permission) {
-    const people = list(permission?.principals).filter((p) => p.kind === "person").map((p) => firstName(p.name) || "Someone");
-    const boards = list(permission?.principals).filter((p) => p.kind === "board").map((p) => `everyone on ${p.name || "a board"}`);
-    const words = [...people, ...boards].join(", ");
-    return !boards.length && permission?.boardName ? `${words}, on ${permission.boardName}` : words;
-  }
-  /** "Dana, or anyone on plantpal": the people a permission lets in, for its warnings. */
-  function whoWords(principals) {
-    const people = list(principals).filter((p) => p.kind === "person").map((p) => firstName(p.name) || "Someone");
-    const boards = list(principals).filter((p) => p.kind === "board").map((p) => `anyone on ${p.name || "a board"}`);
-    if (!boards.length) return listNames(people, "or");
-    return [listNames(people, "or"), listNames(boards, "or")].filter(Boolean).join(", or ");
-  }
   /** The board a Task's sender shares with you, for a new permission. */
   function boardsWith(form, userId) {
     return list(form?.boards).filter((board) => list(board.members).some((member) => member.userId === userId));
-  }
-
-  // --- 1a: the line on a received Task --------------------------------------------
-
-  function alwaysLineHtml(taskId, senderName) {
-    return `<button type="button" class="ae-always" data-ae-always="${esc(taskId)}"><span class="ae-always-bolt">${ICON.bolt()}</span><span class="ae-always-text">Always execute Tasks from ${esc(firstName(senderName) || senderName || "them")}…</span>${ICON.chevRight()}</button>`;
   }
 
   // --- 4a–4f: a received Task's run --------------------------------------------------
@@ -267,10 +245,11 @@
       case "running": {
         const since = run.startedAt ? formatDuration(now - (dateOf(run.startedAt)?.getTime() || now)) : "";
         const activity = String(run.activity || "").replace(/\s+now$/, "");
-        body += statusLineHtml("green", `${run.trigger === "phone" ? "Running" : "Running automatically"}${since ? ` · ${since}` : ""}`);
+        body += ctx.whyHtml || statusLineHtml("green", `${run.trigger === "phone" ? "Running" : "Running automatically"}${since ? ` · ${since}` : ""}`);
         body += `<div class="ae-steps">${stepsHtml(run.steps)}${activity ? stepRowHtml(activity, { mark: "live", at: "now" }) : ""}</div>`;
         body += usageLineHtml(run, { live: true });
-        body += ctx.asking ? ctx.verbsHtml || "" : `<div class="ae-actions">${btn("Stop", "danger", { "data-ae-answer": "stop", "data-ae-run": id }, { icon: ICON.stop(), disabled: busy })}${openSession}<span class="ae-grow"></span>${ctx.doneHtml || ""}</div>`;
+        body += ctx.followsHtml || "";
+        body += ctx.asking ? ctx.verbsHtml || "" : `<div class="ae-actions">${btn("Stop", ctx.whyHtml ? "line" : "danger", { "data-ae-answer": "stop", "data-ae-run": id }, { icon: ctx.whyHtml ? "" : ICON.stop(), disabled: busy })}${openSession}<span class="ae-grow"></span>${ctx.doneHtml || ""}</div>`;
         break;
       }
       case "checking":
@@ -351,7 +330,7 @@
         return "";
     }
     const risk = run.state === "held_risk" || run.state === "held_folder" ? ctx.riskHtml || "" : "";
-    return `<div class="ae-run" data-tone="${tone}" data-ae-state="${esc(run.state)}">${risk}${runHeadHtml(run)}${body}${ctx.errorHtml || ""}</div>`;
+    return `<div class="ae-run" data-tone="${tone}" data-ae-state="${esc(run.state)}">${risk}${run.state === "running" && ctx.whyHtml ? "" : runHeadHtml(run)}${body}${ctx.errorHtml || ""}</div>`;
   }
 
   // --- 6d–6f: the sender's view of a Task -----------------------------------------
@@ -392,65 +371,6 @@
 
   // --- 3a, 1d: permissions -----------------------------------------------------------
 
-  function countsHtml(permission) {
-    const counts = permission.counts || { working: 0, needsYou: 0, runs30d: 0, runsTotal: 0 };
-    const parts = [];
-    if (counts.working) parts.push(`<span class="ae-green">● ${esc(counts.working)} working</span>`);
-    if (counts.needsYou) parts.push(`<span class="ae-amber">${parts.length ? "· " : ""}${esc(counts.needsYou)} needs you</span>`);
-    parts.push(`<span class="ae-muted">${parts.length ? "· " : ""}${esc(`${counts.runs30d} ${counts.runs30d === 1 ? "run" : "runs"} in 30 days`)}</span>`);
-    return parts.join(" ");
-  }
-  function permissionCardHtml(permission, ctx = {}) {
-    const paused = Boolean(permission.pausedAt);
-    const off = paused || Boolean(ctx.allPaused);
-    const counts = permission.counts || { runsTotal: 0 };
-    const folders = list(permission.folders).map((folder) => displayFolder(folder.path)).join(", ");
-    const who = principalsWords(permission);
-    const mode = `${appLabel(permission.provider)} · ${modeLabel(permission.provider, permission.permissionMode)}`;
-    const busy = ctx.pending?.has?.(`perm:${permission.id}`);
-    const toggle = paused
-      ? btn("Resume", "accent-line small", { "data-ae-resume": permission.id }, { icon: ICON.play(), disabled: busy })
-      : btn("Pause", "line small", { "data-ae-pause": permission.id }, { icon: ICON.pause(), disabled: busy || ctx.allPaused });
-    const state = paused
-      ? `<span class="ae-amber">${esc(`Paused by you on ${dayMonth(permission.pausedAt)}`)}</span> <span class="ae-muted">${esc(`· ${counts.runsTotal || 0} ${counts.runsTotal === 1 ? "run" : "runs"}`)}</span>`
-      : countsHtml(permission);
-    const links = [
-      `<button type="button" class="ae-link" data-ae-runs="${esc(permission.id)}">Runs</button>`,
-      paused || !permission.boardId ? "" : `<button type="button" class="ae-link" data-ae-usage="${esc(permission.boardId)}">Usage</button>`,
-      `<button type="button" class="ae-link" data-ae-edit="${esc(permission.id)}">Edit</button>`,
-    ].join("");
-    return `<div class="ae-perm${off ? " off" : ""}"><span class="ae-perm-top"><span class="ae-bolt${off ? " off" : ""}">${ICON.bolt()}</span><span class="ae-perm-name">${esc(permission.name)}</span>${toggle}</span>
-      <span class="ae-perm-line">${state}</span>
-      <span class="ae-perm-line ae-muted">${esc(`${who}${folders ? ` · ${folders}` : ""}`)}</span>
-      <span class="ae-perm-line ${neverAsks(permission.provider, permission.permissionMode) && !off ? "ae-red" : "ae-muted"}">${esc(mode)}</span>
-      <span class="ae-perm-links">${links}</span>${ctx.errors?.[`perm:${permission.id}`] ? `<span class="ae-error">${esc(ctx.errors[`perm:${permission.id}`])}</span>` : ""}</div>`;
-  }
-  /** Agents › Auto-execute (3a): the list, Pause all and New. */
-  function agentsSectionHtml(overview, ctx = {}) {
-    const permissions = list(overview?.permissions);
-    const busy = ctx.pending?.has?.("pause-all");
-    const pauseAll = overview?.paused
-      ? btn("Resume all", "accent-line small", { "data-ae-pause-all": "off" }, { icon: ICON.play(), disabled: busy })
-      : btn("Pause all", "line small", { "data-ae-pause-all": "on" }, { icon: ICON.pause(), disabled: busy || !permissions.length });
-    const anyPaused = overview?.paused || permissions.some((permission) => permission.pausedAt);
-    return `<div class="ae-section-head"><h2 class="agc-head amber ae-h">Auto-execute · ${esc(permissions.length)}</h2>${permissions.length ? pauseAll : ""}</div>
-      ${permissions.map((permission) => permissionCardHtml(permission, { ...ctx, allPaused: overview?.paused })).join("")}
-      <div class="ae-new-row"><button type="button" class="ae-link strong" data-ae-new="agents">+ New Auto-execute permission</button></div>
-      ${anyPaused ? '<p class="ae-foot-note">Paused: matching Tasks arrive as ordinary Tasks. A run already going carries on.</p>' : ""}
-      ${ctx.errors?.["pause-all"] ? `<p class="ae-error pad">${esc(ctx.errors["pause-all"])}</p>` : ""}`;
-  }
-  /** A board's page in Agents (1d): the off panel, or the permissions on it. */
-  function boardPanelHtml(board, overview, ctx = {}) {
-    if (!board) return "";
-    const permissions = list(overview?.permissions).filter((permission) => permission.boardId === board.boardId
-      || list(permission.principals).some((principal) => principal.kind === "board" && principal.boardId === board.boardId));
-    if (permissions.length) return `<div class="ae-board-perms">${permissions.map((permission) => permissionCardHtml(permission, { ...ctx, allPaused: overview?.paused })).join("")}</div>`;
-    const others = list(board.people).filter((person) => person.state === "active" && !person.you).map((person) => firstName(person.name));
-    const who = others.length ? `${listNames(others, "or")}, or anyone on ${board.name},` : `anyone on ${board.name}`;
-    return `<div class="ae-panel"><span class="ae-panel-title"><span class="ae-bolt">${ICON.bolt()}</span>Auto-execute is off</span>
-      <span class="ae-panel-text">${esc(`Let Tasks from ${who} start on this computer without asking you. Only you see this.`)}</span>
-      <span>${btn("Set up Auto-execute", "accent-line", { "data-ae-new": `board:${board.boardId}` })}</span></div>`;
-  }
   /** Agents' Needs you and Working now rows for runs (3a, 5d). */
   const NEEDS_WORDS = { held_risk: "held: high risk", held_folder: "wants another folder", waiting_trust: "waits for a trusted folder", limit: "stopped at your usage limit" };
   function agentsAsks(overview, { boardId = "", now = Date.now() } = {}) {
@@ -469,52 +389,26 @@
 
   // --- 1e, 3b: Settings ------------------------------------------------------------------
 
-  /** `ctx`: { permissions: [{ key, label, value, options:[[id,label]] }], runTasks, overview, instructionsHtml, executes }. */
+  /** `ctx`: { permissions: [{ key, label, value, options:[[id,label]] }], runTasks, custom: { profile, instructions }, executes }. */
   function settingsPageHtml(ctx = {}) {
     const row = (name, sub, end) => `<div class="ae-set-row"><span class="ae-set-copy"><span class="ae-set-name">${esc(name)}</span><span class="ae-set-sub">${sub}</span></span>${end}</div>`;
     const select = (entry) => `<span class="ae-select"><select data-ae-task-permission="${esc(entry.key)}" aria-label="${esc(`${entry.label} Task permission`)}">${entry.options.map(([value, label]) => `<option value="${esc(value)}"${value === entry.value ? " selected" : ""}>${esc(label)}</option>`).join("")}</select><span class="ae-select-face">${esc(entry.options.find(([value]) => value === entry.value)?.[1] || entry.value)}${ICON.chevDown()}</span></span>`;
     let html = backHeadHtml("Settings", "", { "data-ae-back": "settings" });
-    // An account that can't run Tasks here keeps only its instructions for them.
-    if (ctx.executes === false) return `<div class="ae-page" data-stop="1">${html}${ctx.instructionsHtml || ""}</div>`;
+    // Your profile and custom instructions are everyone's; the rest only where Tasks can run.
+    const open = (name, sub, page) => `<button type="button" class="ae-set-row ae-set-open" data-cu-page="${page}"><span class="ae-set-copy"><span class="ae-set-name">${name}</span><span class="ae-set-sub">${sub}</span></span>${ICON.chevRight()}</button>`;
+    if (ctx.custom) html += open("Your profile", "Your name and bio, as other people see them", "profile") + open("Custom instructions", "What your agents follow with each person and board", "custom");
+    if (ctx.executes === false) return `<div class="ae-page" data-stop="1">${html}</div>`;
     if (list(ctx.permissions).length) {
       html += `<h2 class="ae-sec">Your agent</h2>${ctx.permissions.map((entry) => row(entry.label, "Task permission", select(entry))).join("")}`;
     }
     html += `<h2 class="ae-sec">This computer</h2>${row("Run Tasks on this computer", "Lets Execute, your phone and Auto-execute start work here.", switchHtml(ctx.runTasks, { "data-ae-run-tasks": ctx.runTasks ? "off" : "on", disabled: ctx.runTasksBusy }, "Run Tasks on this computer"))}`;
     if (ctx.runTasksError) html += `<p class="ae-error pad">${esc(ctx.runTasksError)}</p>`;
-    html += ctx.instructionsHtml || "";
-    html += `<h2 class="ae-sec amber">Auto-execute</h2>`;
-    const permissions = list(ctx.overview?.permissions);
-    if (!ctx.overview) {
-      html += `<p class="ae-quiet">${esc(ctx.overviewError || "Loading…")}</p>`;
-    } else if (!permissions.length) {
-      html += `<div class="ae-empty"><span class="ae-empty-title">No Auto-execute permissions yet.</span><span class="ae-empty-text">One lets Tasks from people or boards you choose start here without asking you, in folders you choose. Only you can see it or change it.</span><span>${btn("+ New Auto-execute permission", "accent-line", { "data-ae-new": "settings" })}</span></div>`;
-    } else {
-      const working = permissions.reduce((sum, permission) => sum + (permission.counts?.working || 0), 0);
-      const needs = permissions.reduce((sum, permission) => sum + (permission.counts?.needsYou || 0), 0);
-      const sub = [working ? `<span class="ae-green">● ${esc(working)} working</span>` : "", needs ? `${esc(needs)} needs you` : ""].filter(Boolean).join(" · ")
-        || esc(overviewPausedWords(ctx.overview, permissions));
-      html += row(`${permissions.length} ${permissions.length === 1 ? "permission" : "permissions"}`, sub, `<button type="button" class="ae-link nowrap" data-ae-open-agents="1">Open in Agents${ICON.chevRight()}</button>`);
-      html += `<div class="ae-new-row settings"><button type="button" class="ae-link strong" data-ae-new="settings">+ New Auto-execute permission</button></div>`;
-    }
     return `<div class="ae-page" data-stop="1">${html}</div>`;
   }
-  function overviewPausedWords(overview, permissions) {
-    if (overview?.paused) return "All paused";
-    const paused = permissions.filter((permission) => permission.pausedAt).length;
-    return paused === permissions.length ? "Paused" : "Nothing running";
-  }
-
   // --- 2c, 2d: the form ------------------------------------------------------------------
 
   function formComputer(form, draft) {
     return list(form?.computers).find((computer) => computer.deviceId === draft.deviceId) || null;
-  }
-  function principalName(form, principal) {
-    if (principal.kind === "board") return list(form?.boards).find((board) => board.boardId === principal.boardId)?.name || principal.name || "a board";
-    return list(form?.people).find((person) => person.userId === principal.userId)?.name || principal.name || "Someone";
-  }
-  function namedPrincipals(form, draft) {
-    return list(draft.principals).map((principal) => ({ ...principal, name: principalName(form, principal) }));
   }
   /** The board a permission lives on: a covered board, or the board it was opened from. */
   function formBoard(form, draft) {
@@ -533,167 +427,15 @@
     const added = list(draft.addedFolders).filter((path) => !known.has(path)).map((path) => ({ path, added: true }));
     return { folders: [...reported, ...added], board, repos, ofBoard };
   }
-  function formNameFor(form, draft) {
-    const board = formBoard(form, draft);
-    if (board) return board.name;
-    const person = namedPrincipals(form, draft).find((principal) => principal.kind === "person");
-    return person ? `${firstName(person.name)}’s Tasks` : "Auto-execute";
-  }
-  /** The input the API takes, from the draft. */
-  function formInput(form, draft) {
-    const board = formBoard(form, draft);
-    const { folders } = formFolders(form, draft);
-    const ticked = folders.filter((folder) => list(draft.folders).includes(folder.path));
-    return {
-      name: String(draft.name || formNameFor(form, draft)).slice(0, 120),
-      ...(board ? { boardId: board.boardId } : {}),
-      principals: list(draft.principals).map((principal) => (principal.kind === "board" ? { kind: "board", boardId: principal.boardId } : { kind: "person", userId: principal.userId })),
-      deviceId: draft.deviceId,
-      folders: ticked.map((folder) => ({ path: folder.path, ...(folder.repo ? { repo: folder.repo } : {}) })),
-      provider: providerOf(draft.provider),
-      permissionMode: draft.mode,
-      instructions: String(draft.instructions || "").slice(0, 4000),
-      holdHighRisk: draft.holdHighRisk !== false,
-      ...(draft.chat === true || draft.hadChat ? { chat: { enabled: draft.chat === true, about: String(draft.chatAbout || "").trim().slice(0, 80) } } : {}),
-      ...(draft.originRelayId ? { originRelayId: draft.originRelayId } : {}),
-    };
-  }
-  /** What stops Next, in words, or "". */
-  function formProblem(form, draft) {
-    if (!list(draft.principals).length) return "Choose whose Tasks start here.";
-    if (!formComputer(form, draft)) return "Choose a computer.";
-    const { folders } = formFolders(form, draft);
-    if (!folders.some((folder) => list(draft.folders).includes(folder.path))) return "Tick at least one folder.";
-    if (!modeOf(draft.provider, draft.mode)) return "Choose a permission mode.";
-    return "";
-  }
 
   // --- Chat (docs/AUTO_EXECUTE.md, "Chat"; the approved canvas "Chat to my agent", frame 4a) ---
 
-  /** Who gets the chat: "Andrew", "Andrew and Dana", "Everyone on plantpal". */
-  function chatWho(principals) {
-    const people = list(principals).filter((p) => p.kind === "person").map((p) => firstName(p.name) || "Someone");
-    const boards = list(principals).filter((p) => p.kind === "board").map((p) => `everyone on ${p.name || "a board"}`);
-    const words = listNames([...people, ...boards]) || "The person you choose";
-    return { words: words.charAt(0).toUpperCase() + words.slice(1), one: people.length === 1 && !boards.length, several: people.length + boards.length > 1 };
-  }
   /** "Chess app", from ~/code/chess-app: what the chat is about until you say. */
   function suggestedAbout(form, draft) {
     const folder = list(draft?.folders)[0];
     const name = String(folder || "").replace(/\\/g, "/").split("/").filter(Boolean).pop() || formBoard(form, draft)?.name || "";
     const words = name.replace(/[-_]+/g, " ").trim();
     return (words.charAt(0).toUpperCase() + words.slice(1)).slice(0, 80);
-  }
-  function chatBlockHtml(form, draft, ctx = {}) {
-    const on = draft.chat === true;
-    const who = chatWho(namedPrincipals(form, draft));
-    const agent = `${firstName(ctx.host) || "Your"}${firstName(ctx.host) ? "’s" : ""} agent`;
-    const says = `${who.words} ${who.several ? "each get" : "gets"} a chat called “${agent}” and can just type. It uses everything you set here.`;
-    return `<div class="ae-fsec ae-chat"><span class="ae-fsec-title">Let them chat to your agent</span><div class="ae-hold"><span class="ae-fsec-cap">${esc(says)}</span>${switchHtml(on, { "data-ae-chat": "1" }, "Let them chat to your agent")}</div>${on ? `<label class="ae-chat-about">${esc(`What the chat is about, as ${who.one ? who.words : "they"} ${who.one ? "sees" : "see"} it`)}<input class="ae-input" type="text" maxlength="80" data-ae-field="chatAbout"></label>` : ""}</div>`;
-  }
-
-  function formStepOneHtml(form, draft, ctx = {}) {
-    const computer = formComputer(form, draft);
-    const provider = providerOf(draft.provider);
-    const app = appLabel(provider);
-    const { folders, board, ofBoard } = formFolders(form, draft);
-    let html = backHeadHtml(ctx.editing ? "Edit Auto-execute permission" : "New Auto-execute permission", "Step 1 of 2 · only you see it", { "data-ae-form-cancel": "1" });
-    const section = (title, caption, inner) => `<div class="ae-fsec"><span class="ae-fsec-title">${esc(title)}</span>${caption ? `<span class="ae-fsec-cap">${caption}</span>` : ""}${inner}</div>`;
-    // Whose Tasks
-    const chips = namedPrincipals(form, draft).map((principal, index) => principal.kind === "board"
-      ? `<span class="ae-chip"><span class="ae-chip-icon">${ICON.board()}</span>${esc(`Everyone on ${principal.name}`)}<button type="button" class="ae-chip-x" aria-label="${esc(`Remove everyone on ${principal.name}`)}" data-ae-principal-remove="${index}">${ICON.cross(10)}</button></span>`
-      : `<span class="ae-chip">${avatarHtml(principal.name, 18, "chip")}${esc(principal.name)}<button type="button" class="ae-chip-x" aria-label="${esc(`Remove ${principal.name}`)}" data-ae-principal-remove="${index}">${ICON.cross(10)}</button></span>`).join("");
-    const chosen = new Set(list(draft.principals).map((principal) => (principal.kind === "board" ? `b:${principal.boardId}` : `p:${principal.userId}`)));
-    const addable = [
-      ...list(form?.people).filter((person) => !chosen.has(`p:${person.userId}`)).map((person) => `<button type="button" class="ae-add-item" data-ae-principal-add="person:${esc(person.userId)}">${avatarHtml(person.name, 18, "chip")}${esc(person.name)}</button>`),
-      ...list(form?.boards).filter((entry) => !chosen.has(`b:${entry.boardId}`)).map((entry) => `<button type="button" class="ae-add-item" data-ae-principal-add="board:${esc(entry.boardId)}"><span class="ae-chip-icon">${ICON.board()}</span>${esc(`Everyone on ${entry.name}`)}</button>`),
-    ];
-    const adder = ctx.adding ? `<div class="ae-add-menu">${addable.length ? addable.join("") : '<span class="ae-quiet">Nobody else to add. People on your boards show here.</span>'}</div>` : "";
-    html += section("Whose Tasks", "A board covers everyone on it, people who join later too.", `<div class="ae-chips">${chips}<button type="button" class="ae-chip add" data-ae-principal-adding="1" aria-expanded="${ctx.adding ? "true" : "false"}">+ Add</button></div>${adder}`);
-    html += chatBlockHtml(form, draft, ctx);
-    // Computer
-    const computers = list(form?.computers);
-    const nameOf = (entry) => `${entry.name || "A computer"}${entry.deviceId === ctx.thisDeviceId ? " · this one" : ""}`;
-    html += section("Computer", "", `<label class="ae-picker">${ICON.computer()}<span class="ae-picker-text">${computer ? `${esc(computer.name || "A computer")}${computer.deviceId === ctx.thisDeviceId ? ' <span class="ae-muted">· this one</span>' : ""}` : '<span class="ae-muted">Choose a computer</span>'}</span>${ICON.chevDown()}<select data-ae-computer aria-label="Computer">${computer ? "" : '<option value="" selected></option>'}${computers.map((entry) => `<option value="${esc(entry.deviceId)}"${entry.deviceId === draft.deviceId ? " selected" : ""}>${esc(nameOf(entry))}</option>`).join("")}</select></label>`);
-    // Folders
-    const here = computer && computer.deviceId === ctx.thisDeviceId;
-    const folderRows = folders.map((folder) => {
-      const on = list(draft.folders).includes(folder.path);
-      const checkout = board && list(board.repos).length
-        ? (ofBoard(folder) ? `Checkout of ${folder.repo}` : `Not a checkout of ${board.name}’s repositories`)
-        : folder.repo ? `Checkout of ${folder.repo}` : "";
-      const trust = provider === "codex" || folder.added ? ""
-        : folder.trusted !== false ? `<span class="ae-ok-line">${ICON.check(10)}Trusted in ${esc(app)}</span>`
-        : `<span class="ae-warn-line">${ICON.warn(11)}Not trusted in ${esc(app)} yet</span><span class="ae-trust-box">To trust it: open Terminal in this folder, type <span class="ae-mono-inline">claude</span>, and choose <strong>Yes, proceed</strong> when Claude Code asks whether you trust the files here. Then come back; Relay checks again.</span>`;
-      return `<button type="button" role="checkbox" aria-checked="${on ? "true" : "false"}" class="ae-folder${on ? " on" : ""}" data-ae-folder="${esc(folder.path)}"><span class="ae-check">${on ? ICON.check(10) : ""}</span><span class="ae-folder-copy"><span class="ae-mono">${esc(displayFolder(folder.path))}</span>${checkout ? `<span class="ae-folder-sub">${esc(checkout)}</span>` : ""}${trust}</span></button>`;
-    }).join("");
-    const foldersCaption = `${board && folders.some(ofBoard) ? esc(`Your checkouts of ${board.name}’s repositories first. `) : ""}With several ticked, the agent picks one per Task.`;
-    html += section(here || !computer ? "Folders on this computer" : `Folders on ${computer.name}`, foldersCaption,
-      `<div class="ae-folders">${folderRows || `<span class="ae-quiet">${esc(computer ? (computer.online ? "This computer reports no folders yet." : "This computer is offline, so it has not said which folders it has.") : "Choose a computer first.")}</span>`}${here ? '<button type="button" class="ae-link strong left" data-ae-folder-browse="1">+ Another folder…</button>' : ""}</div>`);
-    // App
-    const apps = computer && list(computer.apps).length ? list(computer.apps) : ["claude", "codex"];
-    const appButton = (id) => `<button type="button" class="ae-app${provider === id ? " on" : ""}" data-ae-provider="${id}"${apps.includes(id) ? "" : " disabled"} aria-pressed="${provider === id ? "true" : "false"}">${id === "codex" ? '<span class="ae-app-codex"></span>' : '<span class="ae-app-claude"></span>'}${esc(appLabel(id))}</button>`;
-    html += section("App", "", `<div class="ae-apps">${appButton("claude")}${appButton("codex")}</div>`);
-    // Permission mode
-    const usual = computer?.taskPermissions?.[provider] || ctx.usualPermission?.[provider] || "";
-    const who = whoWords(namedPrincipals(form, draft)) || "the people you choose";
-    const modes = modesOf(provider).map((mode) => {
-      const on = draft.mode === mode.id;
-      const danger = on && neverAsks(provider, mode.id);
-      const radio = `<span class="ae-radio${on ? " on" : ""}">${on ? "<span></span>" : ""}</span>`;
-      const warning = danger ? `<span class="ae-mode-warn"><span class="ae-red-icon">${ICON.warn()}</span><span>${esc(`Nothing checks the agent’s steps. A Task from ${who}${/, or /.test(who) ? "," : ""} can make it delete files, push to GitHub, publish the app, or use keys and passwords it finds in the folder. Only the risk check and your instructions stand in the way.${draft.chat === true ? " Chat messages skip the risk check." : ""}`)}</span></span>` : "";
-      return `<button type="button" role="radio" aria-checked="${on ? "true" : "false"}" class="ae-mode${on ? " on" : ""}${danger ? " danger" : ""}" data-ae-mode="${esc(mode.id)}"><span class="ae-mode-row">${radio}<span class="ae-mode-copy"><span class="ae-mode-name">${esc(mode.label)}</span><span class="ae-mode-detail">${esc(mode.detail)}</span></span></span>${warning}</button>`;
-    }).join("");
-    html += section("Permission mode", esc(`For these runs only; your usual Task permission is ${TASK_PERMISSION_LABEL[usual] || usual || "unchanged"}.`), `<div class="ae-modes" role="radiogroup" aria-label="Permission mode">${modes}</div>`);
-    // Instructions
-    // The saved ones for these people come first (frame 3b, "Instructions for
-    // Tasks"); the box holds what only Auto-execute adds.
-    html += `<div class="ae-fsec ae-instructions"><span class="ae-fsec-title">Your instructions</span>${ctx.savedInstructionsHtml || ""}<label class="ae-own"><span class="ae-own-label">Only when it runs by itself <span>· optional</span></span>${draft.chat === true ? '<span class="ae-fsec-cap">In a chat, this is also what the agent keeps to. It steers anything else back.</span>' : ""}<textarea class="ae-textarea" rows="3" maxlength="4000" data-ae-field="instructions"></textarea></label></div>`;
-    // Hold
-    html += section("Hold high-risk Tasks for me", "", `<div class="ae-hold"><span class="ae-fsec-cap">${draft.chat === true ? "For Tasks. Chat messages skip this check, so replies stay quick." : "A Task the risk check calls high waits for you. Low and medium start once checked."}</span>${switchHtml(draft.holdHighRisk !== false, { "data-ae-hold": "1" }, "Hold high-risk Tasks for me")}</div>`);
-    html += `<div class="ae-form-foot"><span class="ae-fsec-cap">Next shows what you’re allowing. Nothing turns on until you accept it.</span>${ctx.error ? `<span class="ae-error">${esc(ctx.error)}</span>` : ""}<div class="ae-form-btns">${btn("Cancel", "line", { "data-ae-form-cancel": "1" })}${btn(`Next${ICON.next()}`, "primary", { "data-ae-form-next": "1" })}</div></div>`;
-    return `<div class="ae-page ae-form" data-stop="1">${html}</div>`;
-  }
-
-  function formStepTwoHtml(form, draft, ctx = {}) {
-    const computer = formComputer(form, draft);
-    const provider = providerOf(draft.provider);
-    const board = formBoard(form, draft);
-    const principals = namedPrincipals(form, draft);
-    const b = (text) => `<strong>${esc(text)}</strong>`;
-    const people = principals.filter((principal) => principal.kind === "person");
-    const boards = principals.filter((principal) => principal.kind === "board");
-    const boardWords = boards.map((principal) => {
-      const members = list(list(form?.boards).find((entry) => entry.boardId === principal.boardId)?.members);
-      const names = [...members.filter((member) => !member.you && member.userId !== ctx.selfUserId).map((member) => firstName(member.name)), ...(members.some((member) => member.you || member.userId === ctx.selfUserId) ? ["you"] : [])];
-      return `${b(`anyone on ${principal.name}`)} (${names.length ? `today ${esc(listNames(names))}; ` : ""}people who join later too)`;
-    });
-    const who = [listNames(people.map((person) => b(person.name))), ...boardWords].filter(Boolean);
-    const whoText = who.length > 1 ? `${who[0]}, and from ${who.slice(1).join(", and from ")},` : who[0] || "";
-    const { folders } = formFolders(form, draft);
-    const ticked = folders.filter((folder) => list(draft.folders).includes(folder.path)).map((folder) => b(displayFolder(folder.path)));
-    const mode = modeOf(provider, draft.mode);
-    const hold = draft.holdHighRisk !== false ? "High-risk Tasks wait for you." : "High-risk Tasks start too.";
-    const seers = [...new Set([
-      ...people.map((person) => firstName(person.name)),
-      ...boards.flatMap((principal) => list(list(form?.boards).find((entry) => entry.boardId === principal.boardId)?.members).filter((member) => !member.you && member.userId !== ctx.selfUserId).map((member) => firstName(member.name))),
-    ].filter(Boolean))];
-    const seen = seers.length ? `${esc(listNames(seers))} ${seers.length === 1 ? "sees" : "see"} progress and the result, never this permission or your instructions.` : "The sender sees progress and the result, never this permission or your instructions.";
-    const para = (lead, text) => `<p class="ae-allow"><span class="ae-allow-lead">${lead}</span> ${text}</p>`;
-    let html = backHeadHtml("What you’re allowing", "Step 2 of 2", { "data-ae-form-edit": "1" });
-    html += `<div class="ae-allows">`;
-    html += para("Who.", `Tasks from ${whoText} start without asking you.`);
-    if (draft.chat === true) {
-      const chat = chatWho(principals);
-      html += para("Chat.", `${b(chat.words)} can also type to your agent at any time, and it starts on each message without asking you or checking its risk. You can read every chat.`);
-    }
-    html += para("Where.", `On ${b(computer?.name || "your computer")}, in ${listNames(ticked, "or")} only. Another folder waits for your yes.`);
-    html += para("How.", `In ${b(appLabel(provider))} with ${b(mode?.label || draft.mode)}: ${esc(mode?.how || "")}. ${esc(hold)}`);
-    html += para("Paid by.", `Your ${b(`${planLabel(provider)} subscription`)}. Runs count against your usage limits. Relay shows an estimate of what each person used.`);
-    html += para("Seen by.", `You see every run, here${board ? ` and on the ${esc(board.name)} board` : ""}, and can stop it or pause this at any time. ${seen}`);
-    html += `<p class="ae-allow-note">Only you, in the Relay app, can turn this on, loosen it or resume it. An agent, a Relay or a board post never can.</p></div>`;
-    html += `${ctx.error ? `<p class="ae-error pad">${esc(ctx.error)}</p>` : ""}<div class="ae-allow-btns">${btn("Cancel", "plain", { "data-ae-form-cancel": "1" })}<span class="ae-grow"></span>${btn("Edit", "line", { "data-ae-form-edit": "1" }, { disabled: ctx.busy })}${btn(ctx.busy ? "Accepting…" : "Accept", "amber", { "data-ae-form-accept": "1" }, { icon: ICON.bolt(), disabled: ctx.busy })}</div>`;
-    return `<div class="ae-page ae-form" data-stop="1">${html}</div>`;
   }
 
   /** A fresh draft: from a Task (its sender, and the board you share), a board, or nothing. */
@@ -711,15 +453,6 @@
       principals, deviceId: computer?.deviceId || "", folders, addedFolders: [], provider,
       mode: computer?.taskPermissions?.[provider] && modeOf(provider, computer.taskPermissions[provider]) ? computer.taskPermissions[provider] : modeOf(provider, usualPermission[provider]) ? usualPermission[provider] : modesOf(provider)[0].id,
       instructions: "", holdHighRisk: true, chat: false, chatAbout: "", boardId: shared?.boardId || boardId || "", ...(relayId ? { originRelayId: relayId } : {}),
-    };
-  }
-  /** A draft from a permission, to edit it. */
-  function draftFromPermission(permission) {
-    return {
-      principals: list(permission.principals).map((principal) => ({ ...principal })),
-      deviceId: permission.deviceId, folders: list(permission.folders).map((folder) => folder.path), addedFolders: [],
-      provider: providerOf(permission.provider), mode: permission.permissionMode, instructions: permission.instructions || "",
-      holdHighRisk: permission.holdHighRisk !== false, chat: permission.chat?.enabled === true, hadChat: Boolean(permission.chat), chatAbout: permission.chat?.about || "", boardId: permission.boardId || "", name: permission.name,
     };
   }
 
@@ -794,10 +527,10 @@
 
   return {
     esc, firstName, displayFolder, ICON, svg, btn, avatarHtml, backHeadHtml, stepRowHtml, dayKey: (value) => { const date = dateOf(value); return date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ""; }, sameDay, dateOf, suggestedAbout, formatTokens, formatUsd, formatDuration, totalTokens, costOf, clock, clockAmPm, dayMonth,
-    MODES, modeLabel, modeShort, neverAsks, appLabel, whoWords, principalsWords,
-    alwaysLineHtml, runBlockHtml, senderBlockHtml, ownUpdatesHtml, timeLeftWords,
-    permissionCardHtml, agentsSectionHtml, boardPanelHtml, agentsAsks, agentsWorking,
-    settingsPageHtml, formStepOneHtml, formStepTwoHtml, formInput, formProblem, newDraft, draftFromPermission, formFolders, formBoard,
+    MODES, modeLabel, modeShort, appLabel,
+    runBlockHtml, senderBlockHtml, ownUpdatesHtml, timeLeftWords,
+    agentsAsks, agentsWorking,
+    settingsPageHtml, newDraft, formFolders, formBoard,
     noticeHtml, usageHtml,
   };
 });

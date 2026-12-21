@@ -899,6 +899,11 @@ export class RelayClient {
     return this.#req("POST", "/v1/session-notes/person", payload, { clientName: "relay-app" });
   }
 
+  /** The person clears a note from what needs them (Agents, Needs you). */
+  async dismissSessionNote(noteId) {
+    return this.#req("POST", `/v1/session-notes/${encodeURIComponent(noteId)}/dismiss`, {}, { clientName: "relay-app" });
+  }
+
   // Agents: sharing a board and setting its terms are the person's acts too.
   async createMandateBoard(payload) {
     return this.#req("POST", "/v1/session-boards", payload, { clientName: "relay-app" });
@@ -930,7 +935,7 @@ export class RelayClient {
   }
 
   async sessionBoardAction(boardId, action, payload = {}) {
-    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST", mapping: "POST", "mapping-confirm": "POST", "mapping-reject": "POST", vote: "POST", withdraw: "POST", reply: "POST", sync: "POST", changes: "GET", edit: "POST" };
+    const methods = { invites: "POST", answer: "POST", leave: "POST", disable: "POST", enable: "POST", remove: "POST", mandate: "PUT", "accept-terms": "POST", note: "PUT", sources: "POST", mapping: "POST", "mapping-confirm": "POST", "mapping-reject": "POST", vote: "POST", withdraw: "POST", reply: "POST", sync: "POST", changes: "GET", edit: "POST" };
     const method = methods[action];
     if (!method) throw new Error(`Unknown board action ${action}`);
     const board = `/v1/session-boards/${encodeURIComponent(boardId)}`;
@@ -1111,40 +1116,55 @@ export class RelayClient {
     }
   }
 
-  // --- Instructions for Tasks (docs/TASK_INSTRUCTIONS.md): the person's own, in their app ---
+  // --- Instructions for Tasks (docs/CUSTOM_INSTRUCTIONS.md): the person's own, in their app ---
   /** The ones that apply to one Task, and who a new one can be saved for. */
   taskInstructions(relayId) {
     return this.#req("GET", `/v1/relays/${encodeURIComponent(relayId)}/task/instructions`);
-  }
-
-  /** "Not this time" and "Put back", for this Task only. */
-  leaveOutTaskInstructions(relayId, payload) {
-    return this.#req("PUT", `/v1/relays/${encodeURIComponent(relayId)}/task/instructions`, payload, { clientName: "relay-app" });
-  }
-
-  allTaskInstructions() {
-    return this.#req("GET", "/v1/task-instructions");
-  }
-
-  taskInstructionSubjects() {
-    return this.#req("GET", "/v1/task-instructions/form");
   }
 
   saveTaskInstructions(payload) {
     return this.#req("POST", "/v1/task-instructions", payload, { clientName: "relay-app" });
   }
 
-  updateTaskInstructions(id, payload) {
-    return this.#req("PATCH", `/v1/task-instructions/${encodeURIComponent(id)}`, payload, { clientName: "relay-app" });
+  /** "Not this time" for the whole Task: neither kind of custom instructions reaches it. */
+  skipTaskInstructions(relayId, payload) {
+    return this.#req("PUT", `/v1/relays/${encodeURIComponent(relayId)}/task/instructions/skip`, payload, { clientName: "relay-app" });
   }
 
-  deleteTaskInstructions(id) {
-    return this.#req("DELETE", `/v1/task-instructions/${encodeURIComponent(id)}`, undefined, { clientName: "relay-app" });
+  // --- Custom instructions and bios (docs/CUSTOM_INSTRUCTIONS.md): the person's own, in their app ---
+  instructionSets() {
+    return this.#req("GET", "/v1/instruction-sets");
+  }
+
+  saveInstructionSet(payload) {
+    return this.#req("PUT", "/v1/instruction-sets", payload, { clientName: "relay-app" });
+  }
+
+  turnOnInstructions(id) {
+    return this.#req("POST", `/v1/instruction-sets/waiting/${encodeURIComponent(id)}/on`, {}, { clientName: "relay-app" });
+  }
+
+  discardInstructions(id) {
+    return this.#req("DELETE", `/v1/instruction-sets/waiting/${encodeURIComponent(id)}`, undefined, { clientName: "relay-app" });
+  }
+
+  /** One person's page: their bio, the boards shared with them, the custom instructions for them. */
+  aboutPerson(userId) {
+    return this.#req("GET", `/v1/people/${encodeURIComponent(userId)}/about`);
+  }
+
+  ownProfile() {
+    return this.#req("GET", "/v1/me/profile");
+  }
+
+  saveBio(bio) {
+    return this.#req("POST", "/v1/me/bio", { bio }, { clientName: "relay-app" });
   }
 
   /** Auto-execute (docs/AUTO_EXECUTE.md): this computer's permissions, matched Tasks, open runs and any Turn off. */
   autoExecuteDevice() {
-    return this.#req("GET", "/v1/auto-execute/device");
+    // limits: this app holds a Task above the permission's own risk limit.
+    return this.#req("GET", "/v1/auto-execute/device?limits=1");
   }
 
   // --- Agent chat (agent-chat.js, docs/AUTO_EXECUTE.md "Chat") ---
@@ -1386,6 +1406,12 @@ export class RelayClient {
    */
   chatForGroup(groupId) {
     return this.#req("POST", "/v1/chats/resolve", { groupId: String(groupId || "") });
+  }
+
+  /** The private instructions and bios to read around a call (agent-reading.cjs). */
+  async agentReading(request) {
+    const found = await this.#req("POST", "/v1/agent-reading", request);
+    return Array.isArray(found?.items) ? found.items : [];
   }
 
   searchContacts(q) {

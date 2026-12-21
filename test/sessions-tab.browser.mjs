@@ -15,7 +15,7 @@ const browser = await chromium.launch({ headless:true, ...(process.env.RELAY_CHR
 const errors = [];
 
 function fixtureScript() {
-  return ({ sessionBoards = true, empty = false, org = false } = {}) => {
+  return ({ sessionBoards = true, empty = false, org = false, alert = false } = {}) => {
     const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
     const intent = (id, extra = {}) => ({ intentId:id, threadId:'th_1', goal:'Add the Agents tab', paths:['packages/companion/overlay/**'], interfaces:['sessionsOverview(tz)'], state:'active', updatedAt:ago(3), ...extra });
     const session = (id, extra = {}) => ({ memberId:id, label:`Session ${id}`, provider:'claude', placement:'local', state:'working', branch:'main', sharesCheckout:false,
@@ -26,7 +26,10 @@ function fixtureScript() {
     window.fixture = {
       overview: empty ? { generatedAt:ago(0), dayStart:ago(600), now:{needsMe:[],alerts:[],working:[],done:[]}, today:[], boards:[], trail:[], unboarded:[] } : {
         generatedAt:ago(0), dayStart:ago(600),
-        now:{ needsMe:[asking], alerts:[], working:[session('m_work')], done:[] },
+        // A note one session answered "needs_owner": the person has to decide, and no session is asking them.
+        now:{ needsMe:alert ? [] : [asking], alerts:alert ? [{ noteId:'nt_alert', boardId:'brd_other', from:'Picture overlays', fromMemberId:'m_from', to:'Image fullscreen scrolling in the editor', toMemberId:'m_to', authority:'peer', delivery:'note',
+          message:'Please commit and push your viewer work so I can rebase on it.', conversationId:'c9', turnNumber:1, maxTurns:6, state:'answered', response:'needs_owner',
+          responseText:`I was stopped mid-run, so I cannot commit without the person. ${evil}`, receipt:{ accepted:true, delivered:true, seen:true, acted:true }, createdAt:ago(190), answeredAt:ago(185) }] : [], working:[session('m_work')], done:[] },
         today:[],
         boards:[
           { boardId:'brd_relay', name:'relay', key:'repo:github.com/SendRelays/relay', kind:'repo', endeavour:'Relay', live:2, sessions:3, updatedAt:ago(1), shared:true, openChanges:[{ changeId:'chg_1', status:'open', proposedBy:'Sven Wellmann', votes:[{ name:'Sven Wellmann', vote:'yes' }], yes:1, people:2, needed:2, proposedAt:ago(20), description:{ from:'', to:'Only the release pipeline.' }, reason:'Mobile has its own board now.' }],
@@ -123,9 +126,12 @@ function fixtureScript() {
           const entry = window.fixture.overview.boards.find(b => b.boardId === id);
           for (const target of [board, entry]) { if (action === 'disable') { target.inactive = 'disabled'; target.disabledAt = ago(0); } else { delete target.inactive; delete target.disabledAt; } }
           return {ok:true,result:{boardId:id,state:action === 'disable' ? 'disabled' : 'active'}}; }
+        if (action === 'remove') { window.fixture.overview.boards = window.fixture.overview.boards.filter(b => b.boardId !== id); return {ok:true,result:{boardId:id,state:'removed'}}; }
         if (action === 'leave') { window.fixture.overview.boards = window.fixture.overview.boards.filter(b => b.boardId !== id); delete window.extraBoards[id]; return {ok:true,result:{boardId:id,state:'left'}}; }
         return {ok:false,error:'unexpected'}; },
       sessionsLocalRepos:async()=>{ record('localRepos'); return {ok:true,result:{repos:[{ key:'repo:github.com/SendRelays/relay', name:'github.com/SendRelays/relay', onThisComputer:true, lastSeenAt:ago(5) }]}}; },
+      sessionsOpenFolder:async(name)=>{ record('openFolder', name); return window.folderGone ? {ok:false,error:`Relay couldn’t find ${name} on this computer.`} : {ok:true,result:{path:`/work/${name}`}}; },
+      sessionsNoteDismiss:async(id)=>{ record('noteDismiss', id); window.fixture.overview.now.alerts = window.fixture.overview.now.alerts.filter(n => n.noteId !== id); return {ok:true,result:{ok:true,noteId:id}}; },
       sessionsPersonNote:async(input)=>{ record('note', input); return {ok:true,result:{note:{noteId:'nt_new',receipt:{wake:'Woken through the Relay app on this computer.'}}}}; },
       sessionsMemberUpdate:async(id,input)=>{ record('member', id, input); return {ok:true,result:{memberId:id}}; },
       sessionsIntentOverride:async(id)=>{ record('override', id); return {ok:true,result:{intentId:id,state:'closed'}}; },
@@ -248,6 +254,56 @@ try {
     assert.equal(await small.locator('.agc').count(), 0, 'the expanded app is the full page');
     await small.close();
   }
+  // ---- A note between two sessions that needs the person: the tab's count is
+  // explained by a row under Needs you, which opens the note and dismisses it;
+  // the full page shows the same note as a card in Working now.
+  {
+    const small = await openPage({ alert:true });
+    const tab = small.locator('.tab[data-view="sessions"]');
+    await tab.waitFor({ state:'visible' });
+    // The note, one invitation, one board waiting on their vote.
+    await small.waitForFunction(() => document.getElementById('sessionsBadge').textContent === '3' && !document.getElementById('sessionsBadge').classList.contains('gone'));
+    await tab.click();
+    await small.locator('.agc .agc-ask').first().waitFor();
+    assert.deepEqual(await small.locator('.agc-head').allInnerTexts(), ['NEEDS YOU · 3', 'WORKING NOW · 1']);
+    assert.deepEqual(await small.locator('.agc-ask-title').allInnerTexts(), ['Image fullscreen scrolling in the editor needs you to decide', 'Sven proposes a change to relay', 'Kiara invited you to Design']);
+    assert.match(await small.locator('.agc-ask').first().innerText(), /Asked by Picture overlays · Other project · 3h/);
+    if (shots) await small.locator('#card').screenshot({ path:`${shots}/agents-small-note-home.png` });
+    // Narrowed to another board, the note is not that board's.
+    await small.locator('[data-sx-cpick]').click();
+    assert.match(await small.locator('.agc-menu-item[data-sx-cboard="brd_other"]').innerText(), /1 needs you/);
+    await small.locator('[data-sx-cboard="brd_relay"]').click();
+    await small.locator('.agc-filter-btn', { hasText:'relay' }).waitFor();
+    assert.deepEqual(await small.locator('.agc-ask-title').allInnerTexts(), ['Sven proposes a change to relay']);
+    await small.locator('[data-sx-cpick]').click();
+    await small.locator('.agc-menu [data-sx-cboard=""]').click();
+    await small.locator('.agc-filter-btn', { hasText:'All boards' }).waitFor();
+    // The note's screen: what was asked, what the session answered, and Dismiss.
+    await small.locator('[data-sx-cscreen="note:nt_alert"]').click();
+    assert.match(await small.locator('.agc-page').innerText(), /Needs you · Other project[\s\S]*Image fullscreen scrolling in the editor needs you to decide[\s\S]*Picture overlays asked[\s\S]*Please commit and push[\s\S]*It answered that only you can decide[\s\S]*I was stopped mid-run[\s\S]*Dismiss/i);
+    assert.equal(await small.evaluate(() => window.__xss), undefined, 'a session\'s words are text, never markup');
+    assert.equal(await small.locator('[data-sx-cfull-session="m_to"]').count(), 1, 'the session that answered opens on the full page');
+    if (shots) await small.locator('#card').screenshot({ path:`${shots}/agents-small-note.png` });
+    await small.locator('[data-sx-note-dismiss="nt_alert"]').click();
+    await small.locator('.agc-filter').waitFor();
+    assert.deepEqual((await callsOf(small, 'noteDismiss')).map(c => c[1]), ['nt_alert']);
+    assert.deepEqual(await small.locator('.agc-ask-title').allInnerTexts(), ['Sven proposes a change to relay', 'Kiara invited you to Design']);
+    await small.waitForFunction(() => document.getElementById('sessionsBadge').textContent === '2');
+    await small.close();
+
+    const wide = await openPage({ alert:true }, { width:1280, height:800 });
+    await wide.locator('.tab[data-view="sessions"]').click();
+    await wide.locator('[data-sx-cfull=""]').last().click();
+    await wide.waitForFunction(() => appExpanded);
+    const card = wide.locator('.ag-working .ag-note');
+    await card.waitFor();
+    assert.match(await card.innerText(), /Image fullscreen scrolling in the editor needs you to decide[\s\S]*Other project · Asked by Picture overlays · 3h[\s\S]*I was stopped mid-run[\s\S]*Open session[\s\S]*Dismiss/);
+    if (shots) await wide.screenshot({ path:`${shots}/agents-wide-note.png` });
+    await card.locator('[data-sx-note-dismiss="nt_alert"]').click();
+    await wide.waitForFunction(() => !document.querySelector('.ag-working .ag-note'));
+    assert.deepEqual((await callsOf(wide, 'noteDismiss')).map(c => c[1]), ['nt_alert']);
+    await wide.close();
+  }
   // ---- No boards yet: the small card asks to set one up on the full page (P7).
   {
     const empty = await openPage({ empty:true });
@@ -277,6 +333,22 @@ try {
   assert.equal(await page.locator('.ag-board .ag-people .ag-av').count(), 2, 'both people as avatars');
   assert.deepEqual(await page.locator('.ag-covers .ag-chip-text').allInnerTexts(), ['SendRelays/relay', 'SendRelays/relay-companion'], 'named from the key, never the board');
   assert.equal((await page.locator('.ag-head [data-sx-invite="brd_relay"]').innerText()).trim(), 'Invite to relay');
+
+  // A folder board's tag opens the folder in the file explorer, or says it is not here.
+  await page.locator('#sessionsSide [data-sx-open="brd_other"]').click();
+  const folderTag = page.locator('.ag-covers [data-sx-open-folder="other"]');
+  await folderTag.click();
+  assert.deepEqual(await callsOf(page, 'openFolder'), [['openFolder', 'other']]);
+  await page.waitForFunction(() => !document.querySelector('[data-sx-open-folder]').disabled);
+  assert.equal(await page.locator('.ag-head .ag-error').count(), 0);
+  if (shots) { await folderTag.hover(); await page.screenshot({ path:`${shots}/agents-folder-tag.png` }); }
+  await page.evaluate(() => { window.folderGone = true; });
+  await folderTag.click();
+  await page.locator('.ag-head .ag-error', { hasText:'couldn’t find other on this computer' }).waitFor();
+  if (shots) await page.screenshot({ path:`${shots}/agents-folder-tag-missing.png` });
+  await page.locator('#sessionsSide [data-sx-open="brd_relay"]').click();
+  await page.locator('.ag-board[data-sx-board="brd_relay"]').waitFor();
+  assert.equal(await page.locator('.ag-covers [data-sx-open-folder], .ag-head .ag-error').count(), 0, 'a repository\'s tag stays plain');
 
   // The feed: one card per piece of work, by day, decisions and results first.
   const feed = () => page.locator('.ag-feed [data-sx-post]').evaluateAll(items => items.map(item => item.id));
@@ -421,6 +493,29 @@ try {
   await page.locator('.ag-head > [data-sx-modal="edit"]').click();
   await layer.locator('[data-sx-scrim]').click({ position:{ x:6, y:6 } });
   await page.waitForFunction(() => document.getElementById('agentsLayer').hidden);
+
+  // Remove: a board only you are on. It asks first, then leaves the list and another board opens.
+  await page.evaluate(() => {
+    window.extraBoards.brd_loose = { board:{ boardId:'brd_loose', name:'dustup', key:'repo:github.com/shane/dustup', kind:'repo', sources:[{ key:'repo:github.com/shane/dustup', kind:'repo', name:'shane/dustup' }], mandate:'', yourNote:'',
+      people:[{ relayUserId:'usr_self', name:'Preview Person', state:'active', you:true }], shareable:true, createdAt:new Date().toISOString() }, sessions:[], threads:[], posts:[], notes:[] };
+    window.fixture.overview.boards.push({ ...window.extraBoards.brd_loose.board, live:0, sessions:0, updatedAt:new Date().toISOString() });
+    window.events.onSessionsChanged?.();
+  });
+  await page.evaluate(() => document.querySelector('[data-sx-open="brd_relay"]').click());
+  await page.locator('[data-sx-open="brd_loose"]').first().waitFor({ timeout:20000 });
+  await page.locator('[data-sx-open="brd_loose"]').first().click();
+  await page.locator('.ag-head > [data-sx-modal="edit"]').click();
+  assert.equal(await layer.locator('[data-sx-modal="leave"]').count(), 0, 'nobody else is on it: there is nothing to leave');
+  await layer.locator('[data-sx-modal="remove"]').click();
+  assert.match(await layer.innerText(), /Remove dustup\?[\s\S]*Nothing posted on it is deleted[\s\S]*comes back if you work there again/);
+  if (process.env.RELAY_SHOT_DIR) await page.screenshot({ path:`${process.env.RELAY_SHOT_DIR}/pill-remove.png` });
+  await layer.locator('[data-sx-remove="brd_loose"]').click();
+  await page.waitForFunction(() => document.getElementById('agentsLayer').hidden);
+  assert.equal((await callsOf(page, 'action', 'remove')).length, 1);
+  assert.equal(await page.locator('[data-sx-open="brd_loose"]').count(), 0, 'it is off the list');
+  if (process.env.RELAY_SHOT_DIR) await page.screenshot({ path:`${process.env.RELAY_SHOT_DIR}/pill-removed.png` });
+  assert.equal(await page.locator('.ag-h1').count(), 1, 'another board is open instead');
+  await page.locator('[data-sx-open="brd_relay"]').first().click();
 
   // Invite: contacts on Relay who aren't on the board yet.
   await page.locator('.ag-head [data-sx-invite="brd_relay"]').click();

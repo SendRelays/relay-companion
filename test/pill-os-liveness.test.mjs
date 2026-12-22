@@ -24,9 +24,10 @@ function macHome(t, { version = "1.0.0", linkInPlist = true } = {}) {
   const plist = { Label: "work.relay.companion.pill", ProgramArguments: [program, path.join(packageRoot, "overlay", "main.cjs")] };
   write(path.join(homeDir, "Library", "LaunchAgents", "work.relay.companion.pill.plist"), "<plist/>");
   const statusPath = path.join(homeDir, ".relay-companion", "pill-status.json");
-  // Each call records the launchd exit it was told to report.
-  const run = (command, args) => {
-    if (command === "/usr/bin/plutil") return { status: 0, stdout: JSON.stringify(plist) };
+  // plutil reads the launch file from stdin and, like the real one, fails when
+  // nothing is passed to it. Each call records the launchd exit it was told to report.
+  const run = (command, args, options) => {
+    if (command === "/usr/bin/plutil") return options?.input ? { status: 0, stdout: JSON.stringify(plist) } : { status: 1, stdout: "" };
     if (command === "/bin/launchctl") return { status: 0, stdout: `work.relay.companion.pill = {\n\tpid = 0\n\tlast exit code = 78\n}` };
     return { status: 1, stdout: "" };
   };
@@ -102,6 +103,19 @@ test("a pill the person quit is waiting on them, a hidden one is running by choi
   // The launch file is gone, but launchd still has the service loaded: Relay
   // runs now and will not start after the next log-in.
   assert.deepEqual(report.pill.launch, { ok: false, reason: "registration-invalid: ENOENT", loaded: true });
+});
+
+// The report's own runner dropped its options until 2026-12-21, so plutil got an
+// empty file and every Mac reported a valid launch file as invalid. The other
+// tests inject a runner; this one sends the launch file through the real one.
+test("the report's own runner hands the launch file to the program that checks it", (t) => {
+  const home = macHome(t, { linkInPlist: false });
+  const echo = "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{if(!s)process.exit(1);process.stdout.write(s)})";
+  const file = path.join(home.homeDir, "Library", "LaunchAgents", "work.relay.companion.pill.plist");
+  home.write(file, { Label: "work.relay.companion.pill", ProgramArguments: [home.bundleExecutable, path.join(home.packageRoot, "overlay", "main.cjs")] });
+  const run = (command, args, options) => command === "/usr/bin/plutil"
+    ? health.defaultRun(process.execPath, ["-e", echo], options) : home.run(command, args, options);
+  assert.deepEqual(collect(home, [home.daemon, home.pill], { run }).pill.launch, { ok: true, reason: null });
 });
 
 test("on Linux the unit's last result is read; elsewhere the OS facts are simply absent", (t) => {

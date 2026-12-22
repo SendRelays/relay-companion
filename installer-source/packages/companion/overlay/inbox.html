@@ -182,11 +182,10 @@
     flex:0 0 44px; display:flex; align-items:center; gap:9px;
     padding:0 18px; cursor:pointer;
   }
-  .mark { display:block; }
-  .mark rect { transition:fill var(--t-base) var(--settle); }
-  .mark rect:nth-child(1) { fill:var(--brand-anthropic); }
-  .mark rect:nth-child(2) { fill:var(--ink); }
-  .mark rect:nth-child(3) { fill:url(#relayCodexGradient); }
+  .mark { display:block; flex:none; }
+  /* The app icon beside the name, as in the logo: a gap of .21 of the name's size. */
+  .lockup .mark { margin-right:-5px; }
+  .card.peek .lockup .mark { margin-right:0; }
   .word { font-family:var(--serif); font-size:19px; font-weight:500; letter-spacing:-.01em; color:var(--ink); line-height:1; }
   .spacer { flex:1 1 auto; }
   /* The Sessions tab's "Updated … · Refresh now", in the window's top row. */
@@ -5129,6 +5128,17 @@
         <stop offset="82%" stop-color="#342CF5"/>
         <stop offset="100%" stop-color="#3229F5"/>
       </linearGradient>
+      <!-- The Relay icon, the same drawing as every app icon
+           (tools/relay-application/render-app-icon.mjs). It keeps its own colours
+           in light and dark, as an app icon does. -->
+      <linearGradient id="relayMarkTile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3EEE6"/></linearGradient>
+      <linearGradient id="relayMarkBlue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4A5CF6"/><stop offset="1" stop-color="#3229F5"/></linearGradient>
+      <clipPath id="relayMarkEdge"><path d="M528 0c103.61 0 155.415 0 194.988 20.164a185 185 0 0 1 80.848 80.848c20.164 39.574 20.164 91.379 20.164 194.988L824 528c0 103.61 0 155.415 -20.164 194.988a185 185 0 0 1 -80.848 80.848c-39.574 20.164 -91.379 20.164 -194.988 20.164L296 824c-103.61 0 -155.415 0 -194.988 -20.164a185 185 0 0 1 -80.848 -80.848c-20.164 -39.574 -20.164 -91.379 -20.164 -194.988L0 296c0 -103.61 0 -155.415 20.164 -194.988a185 185 0 0 1 80.848 -80.848c39.574 -20.164 91.379 -20.164 194.988 -20.164Z"/></clipPath>
+      <symbol id="relayMark" viewBox="0 0 824 824">
+        <path d="M528 0c103.61 0 155.415 0 194.988 20.164a185 185 0 0 1 80.848 80.848c20.164 39.574 20.164 91.379 20.164 194.988L824 528c0 103.61 0 155.415 -20.164 194.988a185 185 0 0 1 -80.848 80.848c-39.574 20.164 -91.379 20.164 -194.988 20.164L296 824c-103.61 0 -155.415 0 -194.988 -20.164a185 185 0 0 1 -80.848 -80.848c-20.164 -39.574 -20.164 -91.379 -20.164 -194.988L0 296c0 -103.61 0 -155.415 20.164 -194.988a185 185 0 0 1 80.848 -80.848c39.574 -20.164 91.379 -20.164 194.988 -20.164Z" fill="url(#relayMarkTile)"/>
+        <path d="M528 0c103.61 0 155.415 0 194.988 20.164a185 185 0 0 1 80.848 80.848c20.164 39.574 20.164 91.379 20.164 194.988L824 528c0 103.61 0 155.415 -20.164 194.988a185 185 0 0 1 -80.848 80.848c-39.574 20.164 -91.379 20.164 -194.988 20.164L296 824c-103.61 0 -155.415 0 -194.988 -20.164a185 185 0 0 1 -80.848 -80.848c-20.164 -39.574 -20.164 -91.379 -20.164 -194.988L0 296c0 -103.61 0 -155.415 20.164 -194.988a185 185 0 0 1 80.848 -80.848c39.574 -20.164 91.379 -20.164 194.988 -20.164Z" fill="none" stroke="#1F1A17" stroke-opacity=".22" stroke-width="2" vector-effect="non-scaling-stroke" clip-path="url(#relayMarkEdge)"/>
+        <rect x="76" y="320" width="184" height="184" rx="30" fill="#D9704E"/><rect x="320" y="320" width="184" height="184" rx="30" fill="#1F1A17"/><rect x="564" y="320" width="184" height="184" rx="30" fill="url(#relayMarkBlue)"/>
+      </symbol>
     </defs>
   </svg>
   <div class="card" id="card">
@@ -5137,11 +5147,7 @@
     <div class="card-resize" data-resize="sw" aria-hidden="true"><span class="card-grip"></span></div>
     <div class="card-surface">
     <div class="lockup" id="lockup">
-      <svg class="mark" width="17" height="17" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="0" y="6" width="4" height="4"/>
-        <rect x="6" y="6" width="4" height="4"/>
-        <rect x="12" y="6" width="4" height="4"/>
-      </svg>
+      <svg class="mark" width="17" height="17" aria-hidden="true"><use href="#relayMark"/></svg>
       <span class="word">relay</span>
       <span class="spacer"></span>
       <span class="lockup-fresh gone" id="sessionsFresh" aria-live="polite"></span>
@@ -5235,9 +5241,7 @@
         <div class="cs-live" id="chatSearchLive" role="status" aria-live="polite"></div>
         <div id="relaysList"></div>
         <div id="relaysEmpty" class="empty gone">
-          <svg class="mark" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="0" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="12" y="6" width="4" height="4"/>
-          </svg>
+          <svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>
           <div class="t1">No relays yet</div>
           <div class="t2">Questions, results, and notices will land here.</div>
           <button class="sv-signin-banner gone" id="signInBanner" type="button">Sign in to Relay</button>
@@ -5252,9 +5256,7 @@
         </div>
         <div id="chatList"></div>
         <div id="chatEmpty" class="empty gone">
-          <svg class="mark" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="0" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="12" y="6" width="4" height="4"/>
-          </svg>
+          <svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>
           <div class="t1">No conversations yet</div>
           <div class="t2">Groups and people you talk to will gather here.</div>
         </div>
@@ -5264,9 +5266,7 @@
       <section class="view hidden" id="threadsView">
         <div id="threadsList"></div>
         <div id="threadsEmpty" class="empty gone">
-          <svg class="mark" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="0" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="12" y="6" width="4" height="4"/>
-          </svg>
+          <svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>
           <div class="t1">No conversations yet</div>
           <div class="t2">Messages with people and groups appear here.</div>
         </div>
@@ -5311,9 +5311,7 @@
       <section class="view hidden" id="sentView">
         <div id="sentList"></div>
         <div id="sentEmpty" class="empty gone">
-          <svg class="mark" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="0" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="12" y="6" width="4" height="4"/>
-          </svg>
+          <svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>
           <div class="t1">No sent relays yet</div>
           <div class="t2">Relays you send will appear here with their delivery state.</div>
         </div>
@@ -5389,9 +5387,7 @@
              here, out of the feed and the count, until you accept it, reply,
              or ignore it. -->
         <div id="contactsEmpty" class="empty gone">
-          <svg class="mark" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="0" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="12" y="6" width="4" height="4"/>
-          </svg>
+          <svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>
           <div class="t1">No contacts yet</div>
           <div class="t2">Add someone, or your agent saves them as you relay.</div>
         </div>
@@ -26091,7 +26087,7 @@
   // The list scroller of the moment: the sidebar's in the expanded app.
   function listScrollEl() { return wideLayoutActive() ? wideSideListEl : scrollEl; }
   function wideEmptyHtml(tab) {
-    const mark = `<svg class="mark" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="12" y="6" width="4" height="4"/></svg>`;
+    const mark = `<svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>`;
     const words = tab === "contacts" ? "Pick someone or a group" : tab === "groups" ? "Pick a group" : "Pick a chat";
     const noun = tab === "contacts" ? "people and groups" : tab === "groups" ? "groups" : "chats";
     return `${mark}<div class="t1">${words}</div><div class="t2 keys"><kbd>⌥</kbd><kbd>↑</kbd><kbd>↓</kbd> move between ${noun}</div>`;

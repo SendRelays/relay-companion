@@ -9240,16 +9240,11 @@ function installPowerAttentionLifecycle() {
 // The Relay mark lives in the OS status area: macOS menu bar, Windows system tray.
 // Clicking it brings the card back FULLY OPEN (never the folded pill) — the
 // counterpart to the card's ✕, which hides the overlay entirely.
+// The light tile keeps its colours, so it reads on a dark and on a light taskbar.
+// Electron picks relayTray@2x.png by itself on a high-density screen.
 function createNonMacTrayIcon() {
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-      <rect x="1" y="6" width="4" height="4" rx="0.6" fill="#D9704E"/>
-      <rect x="6" y="6" width="4" height="4" rx="0.6" fill="#F8FAFC"/>
-      <rect x="11" y="6" width="4" height="4" rx="0.6" fill="#3B82F6"/>
-    </svg>
-  `.trim();
-  const icon = nativeImage.createFromDataURL(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
-  return icon && !icon.isEmpty() ? icon.resize({ width: 16, height: 16 }) : null;
+  const icon = nativeImage.createFromPath(path.join(__dirname, "relayTray.png"));
+  return icon && !icon.isEmpty() ? icon : null;
 }
 
 function createTrayIcon() {

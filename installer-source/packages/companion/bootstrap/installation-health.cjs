@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 const { runtimeProcessCommands, exactRuntimeHealth, linuxPillStatusPath } = require("./runtime-health.cjs");
 const { progressPath, PROGRESS_FRESH_MS } = require("./daemon-progress.cjs");
 function read(file) { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } }
-const defaultRun = (command, args) => spawnSync(command, args, { encoding: "utf8", timeout: 5_000, windowsHide: true });
+const defaultRun = (command, args, options = {}) => spawnSync(command, args, { encoding: "utf8", timeout: 5_000, windowsHide: true, ...options });
 const commandOk = (result) => Boolean(result && !result.error && result.status === 0);
 const PILL_LABEL = "work.relay.companion.pill";
 
@@ -263,4 +263,4 @@ function describePillLiveness(pill) {
   parts.push("fix with: relay repair-installation");
   return parts.join("; ");
 }
-module.exports = { installationId, componentInventory, collectInstallationHealth, recordTransport, describeInstallationHealth, describePillLiveness, pillLiveness };
+module.exports = { defaultRun, installationId, componentInventory, collectInstallationHealth, recordTransport, describeInstallationHealth, describePillLiveness, pillLiveness };

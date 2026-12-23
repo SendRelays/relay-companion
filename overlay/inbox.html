@@ -4907,6 +4907,23 @@
   .ae-step-text { flex:1; min-width:0; overflow-wrap:anywhere; }
   .ae-step-text strong { font-weight:600; }
   .ae-step-at { flex:none; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+  /* A Task's updates: highlights on hairlines, one open at a time. */
+  .ae-updates { gap:0; }
+  .ae-updates > .ae-step, .ae-update { border-top:1px solid var(--ae-rule); }
+  .ae-updates .ae-step { align-items:center; min-height:32px; padding:6px 0; gap:8px; }
+  .ae-updates > .ae-step { color:var(--ink-2); }
+  .ae-updates .ae-step-mark { margin-top:0; }
+  .ae-updates .ae-live-dot { margin-top:0; }
+  .ae-updates > .ae-step:last-child { padding-bottom:0; }
+  .ae-update > button.ae-step { width:100%; margin:0; border:0; background:transparent; font-family:inherit; font-size:12px; text-align:left; cursor:pointer; }
+  .ae-update > button.ae-step .ae-step-text { font-weight:600; }
+  .ae-update-chev { flex:none; color:var(--muted); }
+  .ae-update > [aria-expanded="true"] .ae-update-chev { transform:rotate(180deg); }
+  .ae-update > button.ae-step:hover .ae-update-chev, .ae-update > button.ae-step:hover .ae-step-at { color:var(--ink); }
+  .ae-update-text { padding:0 20px 10px; font-size:11.5px; line-height:1.5; color:var(--ink-2); overflow-wrap:anywhere; }
+  .ae-update > [aria-expanded="false"] + .ae-update-text { display:none; }
+  .ae-update.plain > button.ae-step .ae-step-text { font-weight:400; }
+  .ae-update.plain > [aria-expanded="false"] .ae-step-text { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; overflow:hidden; }
   .ae-mark { display:inline-flex; }
   .ae-mark.green { color:var(--ok); } .ae-mark.red { color:var(--ae-red-ink); } .ae-mark.amber { color:var(--warn); }
   .ae-live-dot { width:7px; height:7px; margin-top:3px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -13115,6 +13132,7 @@
     pending:new Set(), errors:{},
     runBusy:new Set(), runErrors:new Map(), runInstructions:new Map(), answerText:new Map(),
     noticeBusy:new Set(), noticeErrors:new Map(),
+    openUpdates:new Map(), // Task id -> the `at` of its one open update
     // Settings › the page
     page:null, returnTo:null,
     runTasksBusy:false, runTasksError:"",
@@ -13288,7 +13306,7 @@
     const waiting = row.taskWaiting === true && st.tone !== "done";
     return `${waiting ? ladder.replace('class="tk-ladder"', 'class="tk-ladder ae-waiting"') : ladder}${AEView.senderBlockHtml(row.taskUpdates || [], waiting, {
       host:taskOtherName(row), done:st.tone === "done", doneAt:st.at || row.taskCompletedAt, resultHtml:taskResultLinkHtml(row, st),
-      timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, now:Date.now(),
+      timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, now:Date.now(), openAt:ae.openUpdates.get(taskIdOf(row)),
     })}`;
   }
   // The recipient's own direct Task while it is worked on: their agent's
@@ -13296,7 +13314,16 @@
   // channel Task may be in someone else's hands.
   function aeOwnUpdatesHtml(row, st) {
     if (!aeOn() || taskIsMine(row) || st.tone !== "started" || taskIsEveryone(row) || taskChannelClaim(row)) return "";
-    return AEView.ownUpdatesHtml(row.taskUpdates || [], { timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, stopped:Boolean(row.taskStoppedAt), now:Date.now() });
+    return AEView.ownUpdatesHtml(row.taskUpdates || [], { timeLeft:taskTimeLeftWords(row) ? row.taskTimeLeft : null, stopped:Boolean(row.taskStoppedAt), now:Date.now(), openAt:ae.openUpdates.get(taskIdOf(row)) });
+  }
+  // Opens an update and closes the one that was open; pressed again, it closes.
+  // The rows change in place, so the page keeps its scroll and its focus.
+  function aeToggleUpdate(button) {
+    const id = String(button.closest("[data-task-card]")?.getAttribute("data-task-card") || "");
+    const at = String(button.getAttribute("data-ae-update") || "");
+    if (!id || !at) return;
+    if (ae.openUpdates.get(id) === at) ae.openUpdates.delete(id); else ae.openUpdates.set(id, at);
+    for (const row of document.querySelectorAll(`[data-task-card="${CSS.escape(id)}"] [data-ae-update]`)) row.setAttribute("aria-expanded", String(row.getAttribute("data-ae-update") === ae.openUpdates.get(id)));
   }
   // Why a Task started by itself, and what its agent follows (frame 7).
   function aeWhyFor(row, run) {
@@ -26434,12 +26461,13 @@
 
   // Auto-execute’s buttons and fields (its state and helpers sit with the Task card).
   document.addEventListener("click", async (event) => {
-    const target = event.target?.closest?.("[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-open-task],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
+    const target = event.target?.closest?.("[data-ae-update],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-open-task],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
     if (!target || !(aeOn() || (cuOn() && target.matches("[data-ae-open-settings],[data-ae-back]")))) return;
     event.stopPropagation();
     event.preventDefault();
     if (target.disabled) return;
     const attr = (name) => target.getAttribute(name);
+    if (attr("data-ae-update") !== null) { aeToggleUpdate(target); return; }
     if (attr("data-ae-answer") !== null) { void aeAnswer(String(attr("data-ae-run") || ""), String(attr("data-ae-answer")), target); return; }
     if (attr("data-ae-session") !== null) {
       const row = taskRowById(attr("data-ae-session"));

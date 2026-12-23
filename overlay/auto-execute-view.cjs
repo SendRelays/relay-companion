@@ -206,6 +206,22 @@
   function stepsHtml(steps, { times = true } = {}) {
     return list(steps).map((step) => stepRowHtml(step.text, { at: times ? clock(step.at) : "" })).join("");
   }
+  /**
+   * One update on a Task: its highlight, and the text that opens under it when
+   * it is pressed. `openAt` is the `at` of the one that is open, so two
+   * are never open at once. An update from before highlights shows the
+   * start of its text and opens to all of it; one short enough to read whole
+   * has nothing to open.
+   */
+  const UPDATE_HIGHLIGHT_MAX = 60;
+  function updateRowHtml(update, openAt = "") {
+    const text = String(update.text || "");
+    const highlight = String(update.highlight || "");
+    const at = clock(update.at);
+    if (highlight ? !text || text === highlight : text.length <= UPDATE_HIGHLIGHT_MAX) return stepRowHtml(highlight || text, { at });
+    const open = Boolean(openAt) && openAt === update.at;
+    return `<div class="ae-update${highlight ? "" : " plain"}"><button class="ae-step" type="button" data-ae-update="${esc(update.at)}" aria-expanded="${open}"><span class="ae-step-mark"><span class="ae-mark green">${ICON.check()}</span></span><span class="ae-step-text">${esc(highlight || text)}</span>${at ? `<span class="ae-step-at">${esc(at)}</span>` : ""}<svg class="ae-update-chev" width="9" height="6" viewBox="0 0 9 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l3.5 3.5L8 1"/></svg></button>${highlight ? `<div class="ae-update-text">${esc(text)}</div>` : ""}</div>`;
+  }
   function statusLineHtml(tone, text, end = "") {
     return `<div class="ae-status ${tone}"><span class="ae-status-dot"></span><span class="ae-status-text">${esc(text)}</span>${end}</div>`;
   }
@@ -335,7 +351,7 @@
 
   // --- 6d–6f: the sender's view of a Task -----------------------------------------
 
-  /** `ctx`: { host, done, doneAt, resultHtml, timeLeft, now }. */
+  /** `ctx`: { host, done, doneAt, resultHtml, timeLeft, now, openAt }: openAt is the open update. */
   function senderBlockHtml(updates, waiting, ctx = {}) {
     const host = firstName(ctx.host) || "Their";
     let line;
@@ -347,26 +363,26 @@
     }
     const rows = list(updates).map((update) => {
       if (update.kind === "waiting") return stepRowHtml("Their agent stopped to ask them something. You don’t need to do anything; it carries on when they answer.", { mark: "wait", at: clock(update.at), strong: `Waiting on ${host}.` });
-      return stepRowHtml(update.text, { at: clock(update.at) });
+      return updateRowHtml(update, ctx.openAt);
     });
     // The waiting step is the last update while it waits; if the update has not landed yet, the step still shows.
     if (waiting && !list(updates).some((update) => update.kind === "waiting")) rows.push(stepRowHtml("Their agent stopped to ask them something. You don’t need to do anything; it carries on when they answer.", { mark: "wait", strong: `Waiting on ${host}.` }));
     if (!ctx.done && !waiting) rows.push(stepRowHtml(`${host}’s agent is working on it`, { mark: "live", at: "now" }));
-    return `<div class="ae-sender">${line}<span class="ae-label">${esc(`Updates from ${host}’s agent`)}</span><div class="ae-steps">${rows.join("")}</div></div>`;
+    return `<div class="ae-sender">${line}<span class="ae-label">${esc(`Updates from ${host}’s agent`)}</span><div class="ae-steps ae-updates">${rows.join("")}</div></div>`;
   }
 
   /**
    * The recipient's own copy of a Task being worked on: the same updates their
    * agent posts for the sender, so a run they started is never only "In
-   * progress". `ctx`: { timeLeft, stopped, now }.
+   * progress". `ctx`: { timeLeft, stopped, now, openAt }.
    */
   function ownUpdatesHtml(updates, ctx = {}) {
     const left = ctx.stopped ? "" : timeLeftWords(ctx.timeLeft, ctx.now);
     const rows = list(updates).filter((update) => update.kind !== "waiting" && update.text)
-      .map((update) => stepRowHtml(update.text, { at: clock(update.at) }));
+      .map((update) => updateRowHtml(update, ctx.openAt));
     if (!rows.length && !left) return "";
     if (!ctx.stopped) rows.push(stepRowHtml(`Working on it${left ? ` · ${left}` : ""}`, { mark: "live", at: "now" }));
-    return `<div class="ae-sender ae-own"><span class="ae-label">Updates from your agent</span><div class="ae-steps">${rows.join("")}</div></div>`;
+    return `<div class="ae-sender ae-own"><span class="ae-label">Updates from your agent</span><div class="ae-steps ae-updates">${rows.join("")}</div></div>`;
   }
 
   // --- 3a, 1d: permissions -----------------------------------------------------------

@@ -138,6 +138,46 @@ try {
     await page.close();
   }
 
+  // Updates on a Task: highlights, one open at a time, for its sender and for
+  // the person whose agent works on it (2026-12-23).
+  for (const mine of [true, false]) {
+    const page = await openPage();
+    await page.evaluate((sent) => {
+      window.updates = [
+        { at:at(16, 10), kind:"relay", text:"Started on Shane's computer" },
+        { at:at(16, 15), kind:"agent", text:"The check now filters by source, time control, gambits and joke openings, and splits White from Black, flags the m…" },
+        { at:at(16, 41), kind:"agent", highlight:"Repertoire check finished", text:"It splits White from Black and follows theoretical games to move 30." },
+        { at:at(16, 56), kind:"agent", highlight:"Random endgames added", text:"A shuffle button deals a random seven-piece tablebase position in six flavours." },
+      ];
+      window.taskRow = { ...fx.reminder, taskState:"started", taskStartedAt:at(16, 10), taskTimeLeft:{ minutes:25, saidAt:ago(0), expectedAt:new Date(Date.now() + 25 * 60000).toISOString() },
+        ...(sent ? { direction:"outbound", senderUserId:"usr_self", senderName:"Shane Acton", senderEmail:"shane@example.com", recipientUserId:"usr_dana", recipientName:"Dana Reyes", recipientEmail:"dana@example.com", recipient:{ name:"Dana Reyes", email:"dana@example.com" } } : {}) };
+      window.show = () => { const row = { ...taskRow, taskUpdates:window.updates }; const f = window.fixturePayload = basePayload(sent ? { sent:[row] } : { relays:[row] }); onPayload(f); };
+      show(); openThreadDetail("t-dana", "Dana Reyes");
+    }, mine);
+    const rows = page.locator("[data-ae-update]");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 3, "a line short enough to read whole has nothing to open");
+    const open = () => page.locator('[data-ae-update][aria-expanded="true"]').allInnerTexts();
+    assert.deepEqual(await open(), [], "every update starts closed");
+    assert.equal(await page.locator(".ae-update-text:visible").count(), 0);
+    const right = await page.locator(".ae-updates").evaluate((el) => el.getBoundingClientRect().right);
+    assert.ok(right <= 344, `a long line never widens the card past the window: ${right}`);
+    if (process.env.RELAY_UPDATES_SCREENSHOT) await page.screenshot({ path:`${process.env.RELAY_UPDATES_SCREENSHOT}-${mine ? "sender" : "own"}-closed.png` });
+    await rows.nth(1).click();
+    assert.match((await open()).join(), /^Repertoire check finished/);
+    assert.equal(await page.locator(".ae-update-text:visible").innerText(), "It splits White from Black and follows theoretical games to move 30.");
+    if (process.env.RELAY_UPDATES_SCREENSHOT) await page.screenshot({ path:`${process.env.RELAY_UPDATES_SCREENSHOT}-${mine ? "sender" : "own"}-open.png` });
+    await page.evaluate(() => { window.updates = [...window.updates, { at:at(16, 58), kind:"agent", highlight:"Tests pass", text:"All of them." }]; show(); });
+    await page.getByText("Tests pass").waitFor();
+    assert.match((await open()).join(), /^Repertoire check finished/, "a new update closes nothing");
+    await rows.nth(2).click();
+    assert.equal((await open()).length, 1, "one at a time");
+    assert.match((await open()).join(), /^Random endgames added/);
+    await rows.nth(2).click();
+    assert.deepEqual(await open(), [], "pressed again, it closes");
+    await page.close();
+  }
+
   // 1e: Settings › Run Tasks on this computer.
   {
     const page = await openPage();

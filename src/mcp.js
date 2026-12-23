@@ -1,6 +1,7 @@
 import BOARD_CONTRACT from "./board-tool-contract.cjs";
 import MANAGE_CONTRACT from "./manage-tool-contract.cjs";
 import GUIDES from "./guide-receipts.cjs";
+import TASK_PROGRESS from "./task-progress.cjs";
 import { sessionWorkspace } from "./session-workspace.js";
 import { claudeTranscriptPath, sessionPlacement } from "./session-directory.js";
 import { codexRolloutPath, sessionOwnEdits } from "./session-edits.js";
@@ -257,6 +258,8 @@ export const REQUESTS_DISABLED_INSTRUCTIONS = startupInstructionsFor({ requests:
 // exists to remove.
 const ALWAYS_LOAD_META = Object.freeze({ "anthropic/alwaysLoad": true });
 
+const { TASK_HIGHLIGHT_DESCRIPTION, TASK_PROGRESS_TEXT_DESCRIPTION, taskProgressInput } = TASK_PROGRESS;
+
 // The same words as MINUTES_LEFT_DESCRIPTION in packages/shared/src/time-left.ts,
 // which the hosted connector and relay_board_post use. The API reads the number
 // leniently, so an odd value is dropped there and never refuses the call.
@@ -384,16 +387,17 @@ export const TOOLS = [
   },
   {
     name: "relay_task_progress",
-    description: "Tell the person who sent a Task, and the person you work for, how the work is going, in one short sentence, while you carry it out: what you just did or found, or what you are about to do. Post one at real steps (a fix found, tests passing, a change of plan), not for every command. Both see it under the Task as an update from the agent. Only for a Task this person received and started.",
+    description: "Tell the person who sent a Task, and the person you work for, how the work is going, while you carry it out: what you just did or found, or what you are about to do. Give a short highlight, which is what they see first, and the detail as text, which opens when they press it. Post one at real steps (a fix found, tests passing, a change of plan), not for every command. Both see it under the Task as an update from the agent. Only for a Task this person received and started.",
     inputSchema: {
       type: "object",
       properties: {
         taskRelayId: { type: "string", description: "The exact inbound Task id previously passed to relay_task_start." },
-        text: { type: "string", description: "One plain sentence for the sender, at most 280 characters." },
+        highlight: { type: "string", description: TASK_HIGHLIGHT_DESCRIPTION },
+        text: { type: "string", description: TASK_PROGRESS_TEXT_DESCRIPTION },
         minutesLeft: { type: "number", description: MINUTES_LEFT_DESCRIPTION },
         idempotencyKey: { type: "string", description: "A unique key of at least 8 characters for this update." },
       },
-      required: ["taskRelayId", "text", "idempotencyKey"],
+      required: ["taskRelayId", "highlight", "text", "idempotencyKey"],
     },
   },
   {
@@ -2456,9 +2460,9 @@ async function handleAdmittedCall(client, name, args, {
     }
     case "relay_task_progress": {
       const taskRelayId = String(args.taskRelayId || "").trim();
-      const progress = String(args.text || "").trim();
-      if (!taskRelayId || !progress) throw new Error("taskRelayId and text are required");
-      return text(await client.taskProgress(taskRelayId, { text: progress.slice(0, 280), ...minutesLeftField(args), idempotencyKey: String(args.idempotencyKey || "") || undefined }));
+      if (!taskRelayId) throw new Error("taskRelayId is required");
+      const progress = taskProgressInput(args);
+      return text(await client.taskProgress(taskRelayId, { ...progress, ...minutesLeftField(args), idempotencyKey: String(args.idempotencyKey || "") || undefined }));
     }
     case "relay_task_unclaim": {
       const taskRelayId = String(args.taskRelayId || "").trim();

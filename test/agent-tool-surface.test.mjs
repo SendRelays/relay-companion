@@ -17,7 +17,7 @@ const cases = {
   relay_agent_progress: [{ runRelayId: 'run_test', summary: 'Working' }, 'agentRunProgress'],
   relay_task_start: [{ taskRelayId: 'relay_test', idempotencyKey: key }, 'taskStarted'],
   relay_task_complete: [{ taskRelayId: 'relay_test', ...message }, 'taskCompleted'],
-  relay_task_progress: [{ taskRelayId: 'relay_test', text: 'Found the fix', idempotencyKey: key }, 'taskProgress'],
+  relay_task_progress: [{ taskRelayId: 'relay_test', highlight: 'Found the fix', text: 'The reminder read the wrong clock.', idempotencyKey: key }, 'taskProgress'],
   relay_task_unclaim: [{ taskRelayId: 'relay_test', idempotencyKey: key }, 'taskUnclaimed'],
   // Invisible Relay: one planner, one agent-named request (manage-tool-contract.cjs).
   relay_auto_execute: [{ action: 'overview' }, 'agentManageRequest'],

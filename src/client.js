@@ -1103,15 +1103,17 @@ export class RelayClient {
 
   // The risk check this computer made of a Task it received, for the
   // recipient alone (task-risk-review.js).
-  /** The agent's one-line progress for the Task's sender (relay_task_progress). */
+  /** The agent's progress for the Task's sender: a highlight, and the text behind it (relay_task_progress). */
   async taskProgress(id, payload) {
     const path = `/v1/relays/${encodeURIComponent(id)}/task/progress`;
     try {
       return await this.#req("POST", path, payload);
     } catch (error) {
-      // An API from before minutesLeft refuses the unknown field: the words still go.
-      if (Number(error?.status) !== 400 || payload?.minutesLeft === undefined) throw error;
-      const { minutesLeft: _minutesLeft, ...words } = payload;
+      // An API from before highlights or minutesLeft refuses the unknown field,
+      // and text over 280 characters: the words still go, marked where they stop.
+      if (Number(error?.status) !== 400 || (payload?.minutesLeft === undefined && payload?.highlight === undefined)) throw error;
+      const { minutesLeft: _minutesLeft, highlight: _highlight, ...words } = payload;
+      if (words.text?.length > 280) words.text = `${words.text.slice(0, 279).trimEnd()}…`;
       return this.#req("POST", path, words);
     }
   }

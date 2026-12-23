@@ -155,13 +155,22 @@ function chatKeyOf(entry) {
   ).trim().toLowerCase();
 }
 
-function readStore(file) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-    const entries = Array.isArray(raw && raw.entries) ? raw.entries : [];
-    return { version: OUTBOX_VERSION, entries: entries.filter((e) => e && e.id) };
-  } catch {
-    return { version: OUTBOX_VERSION, entries: [] };
+/**
+ * What the file holds, or `known` when it cannot be read just now. Only a
+ * missing file is an empty queue: another program (an antivirus scan) holding
+ * it for a moment must not lose messages that are waiting to go.
+ */
+function readStore(file, known = []) {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      const entries = Array.isArray(raw && raw.entries) ? raw.entries : [];
+      return { version: OUTBOX_VERSION, entries: entries.filter((e) => e && e.id) };
+    } catch (error) {
+      if (error && error.code === "ENOENT") return { version: OUTBOX_VERSION, entries: [] };
+      if (error instanceof SyntaxError || tries >= 4) return { version: OUTBOX_VERSION, entries: known };
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+    }
   }
 }
 
@@ -204,6 +213,19 @@ function createOutbox({
     persist();
     revision += 1;
     try { onChange(list()); } catch (error) { log("outbox onChange failed", error); }
+  }
+
+  /**
+   * The same after the server has answered. A disk that will not take the note
+   * does not change that answer: a delivered message is not a failed one. The
+   * key is reused if this is forgotten, so nothing is posted twice.
+   */
+  function changedAfterAnswer() {
+    try { changed(); } catch (error) {
+      log("outbox could not save what happened to a send", error);
+      revision += 1;
+      try { onChange(list()); } catch {}
+    }
   }
 
   function list() {
@@ -298,7 +320,13 @@ function createOutbox({
       threadId: String((input.chat && input.chat.threadId) || ""),
     };
     store.entries.push(entry);
-    changed();
+    try { changed(); } catch (error) {
+      // Refused, so it must not go later by itself: the person has been told
+      // it was not sent and still has the words.
+      store.entries.splice(store.entries.indexOf(entry), 1);
+      releaseFiles(entry);
+      throw error;
+    }
     return { ...entry };
   }
 
@@ -379,7 +407,7 @@ function createOutbox({
         groupSendId: String((result && result.groupSendId) || ""),
         threadId: String((result && result.threadId) || entry.threadId || ""),
       });
-      changed();
+      changedAfterAnswer();
       // Delivery is durable before optional cache refreshes run. Those reads
       // must neither delay the next send nor turn an accepted send into a retry.
       try { Promise.resolve(onSent({ ...entry })).catch((error) => log("outbox onSent failed", error)); }
@@ -391,7 +419,7 @@ function createOutbox({
       const exhausted = kind === "deferred" && entry.attempts >= SERVER_DEFERRAL_LIMIT;
       if (kind === "permanent" || exhausted) {
         update(entry.id, { state: "failed", lastError: message, waitingOn: "", failedAt: localIso(now()) });
-        changed();
+        changedAfterAnswer();
         log(exhausted
           ? `outbox send deferred ${entry.attempts} times, giving up (${message})`
           : `outbox send rejected (${message})`);
@@ -405,7 +433,7 @@ function createOutbox({
         waitingOn: kind === "deferred" ? "server" : "network",
         nextAttemptAt: now() + backoffMs(entry.attempts),
       });
-      changed();
+      changedAfterAnswer();
       return "waiting";
     }
   }
@@ -506,7 +534,7 @@ function createOutbox({
 
   /** Reload from disk (another process, or a test, wrote the file). */
   function reload() {
-    store = readStore(file);
+    store = readStore(file, store.entries);
     return list();
   }
 

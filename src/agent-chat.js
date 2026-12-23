@@ -222,6 +222,7 @@ const live = new Map(); // chatId -> the turn running for it
 export function liveAgentChats() { return live.size; }
 const waitUntil = new Map(); // chatId -> when a conversation that was busy is tried again
 const starting = new Set(); // chats whose turn is being opened
+const unsent = new Map(); // message id -> how its turn ended, still to be told to the server
 const ended = new Set(); // messages this process finished: work read just before that must not start them again
 // A turn folded by Send now, until the message that takes over begins.
 const lastMoved = new Map();
@@ -245,12 +246,13 @@ export function createAgentChatRunner({ client, config, log, deps, now = Date.no
     };
   }
 
+  const refused = (error) => { const status = Number(error?.status); return status >= 400 && status < 500 && status !== 429; };
+
   /** How a turn ended has to arrive: without it the message would be run again. */
   async function settle(report, body) {
     for (let tries = 0; ; tries += 1) {
       try { return await report(body); } catch (error) {
-        const status = Number(error?.status);
-        if (tries >= 8 || (status >= 400 && status < 500 && status !== 429)) throw error;
+        if (tries >= 8 || refused(error)) throw error;
         await new Promise((resolve) => { const timer = setTimeout(resolve, Math.min(60_000, 2000 * 2 ** tries)); timer.unref?.(); });
       }
     }
@@ -341,7 +343,15 @@ export function createAgentChatRunner({ client, config, log, deps, now = Date.no
       }
     };
     let sent = { dir: "", saved: [] };
-    const onPermission = async (params) => {
+    // One question at a time: subagents can ask together, and the person
+    // answers the one on screen.
+    const onPermission = (params) => {
+      const asked = (entry.asks || Promise.resolve()).then(() => ask(params));
+      entry.asks = asked.catch(() => {});
+      return asked;
+    };
+    const ask = async (params) => {
+      if (entry.stopping || entry.moving || entry.over) return null;
       const raw = params?.toolCall?.rawInput || {};
       // The files Relay saved for this message are the agent's to read.
       const target = raw.file_path || raw.path;
@@ -411,7 +421,12 @@ export function createAgentChatRunner({ client, config, log, deps, now = Date.no
       ...(result?.usage ? { inputTokens: add("inputTokens"), outputTokens: add("outputTokens"), cacheReadTokens: add("cacheReadTokens"), cacheWriteTokens: add("cacheWriteTokens") } : {}),
       ...(entry.cost ? { costUsd: (entry.before.costUsd || 0) + entry.cost } : {}),
     };
-    const report = (body) => settle(entry.report, body);
+    const report = async (body) => {
+      try { return await settle(entry.report, body); } catch (error) {
+        if (!refused(error)) unsent.set(entry.message.id, body);
+        throw error;
+      }
+    };
     try {
       if (entry.moving) lastMoved.set(chat.chatId, entry.message);
       if (entry.stopping) { await report({ state: "stopped", usage }); return; }
@@ -455,17 +470,26 @@ export function createAgentChatRunner({ client, config, log, deps, now = Date.no
       const answer = current.answer && !current.answer.taken ? current.answer : null;
       if (entry.pending && answer && (answer.kind === "allow" || answer.kind === "deny")) {
         const { hold, resolve } = entry.pending;
+        // Said first: the next question may follow at once, and must not be
+        // painted over by this.
+        await entry.report({ state: "working", hold: null, answerTaken: true, activity: entry.step.now });
         entry.pending = null;
         resolve(optionFor(hold, answer));
-        await entry.report({ state: "working", hold: null, answerTaken: true, activity: entry.step.now });
       }
       return;
     }
 
     if (starting.has(chat.chatId)) return;
     if (current) {
-      if (current.state === "working" && ended.has(current.id)) return;
       const report = reporter(current);
+      // Finished here while the server could not be reached: tell it now.
+      if (unsent.has(current.id)) {
+        const body = unsent.get(current.id);
+        try { await report(body); } catch (error) { if (!refused(error)) return; }
+        unsent.delete(current.id);
+        return;
+      }
+      if (current.state === "working" && ended.has(current.id)) return;
       if (current.stopRequested) { await report({ state: "stopped" }); return; }
       if (!enabled) return;
       if (next?.sentNow && !chat.paused) { await report({ state: "moved" }); start(chat, next, sentNowOptions(chat, current)); return; }
@@ -562,5 +586,6 @@ export function resetAgentChatForTests() {
   lastMoved.clear();
   starting.clear();
   ended.clear();
+  unsent.clear();
   running = false;
 }

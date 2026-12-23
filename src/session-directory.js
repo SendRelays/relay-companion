@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acpSessionOwner } from "./acp-session-owner.js";
+import { acpOwnerFiles, acpSessionOwner } from "./acp-session-owner.js";
+import atomicJson from "./atomic-json.cjs";
 import { codexHome, claudeDesktopSessionsDir, claudeHome, storeDir } from "./host-paths.js";
 import {
   RECENT_ROLLOUT_ACTIVITY_MS,
@@ -32,7 +33,8 @@ function anonymousSessionKeys() {
 export function recordAnonymousSession(provider, nativeId) {
   if (!provider || !nativeId) return;
   const filePath = path.join(storeDir(), "anonymous-sessions.json");
-  const current = readJson(filePath);
+  let current;
+  try { current = atomicJson.readJsonForUpdateSync(filePath); } catch { return; } // Unreadable just now: one missing row, not all of them.
   const rows = (Array.isArray(current?.sessions) ? current.sessions : [])
     .filter((row) => `${row.provider}:${row.nativeId}` !== `${provider}:${nativeId}`);
   rows.push({ provider, nativeId, recordedAt: Date.now() });
@@ -147,8 +149,17 @@ export function sessionPlacement() {
   return process.env.RELAY_SESSION_PLACEMENT === "cloud" ? "cloud" : "local";
 }
 
+// Asking Windows for its name takes 0.1 to 0.5 ms, and a scan asked once for
+// every session: 150 ms of each scan (2026-12-23).
+const HOSTNAME_TTL_MS = 60_000;
+let hostname = { at: -Infinity, name: "" };
+function currentHostname(now = performance.now()) {
+  if (now - hostname.at >= HOSTNAME_TTL_MS) hostname = { at: now, name: os.hostname() };
+  return hostname.name;
+}
+
 export function sessionPlacementId() {
-  return String(process.env.RELAY_PLACEMENT_ID || process.env.RELAY_CLOUD_ENVIRONMENT_ID || os.hostname());
+  return String(process.env.RELAY_PLACEMENT_ID || process.env.RELAY_CLOUD_ENVIRONMENT_ID || currentHostname());
 }
 
 function* collectFiles(root, accept, { maxDepth = 4, maxFiles = 4000, done = () => false } = {}) {
@@ -182,7 +193,7 @@ function indexRows(homeDir) {
 
 const CODEX_ROLLOUT_LOOKBACK_DAYS = 90;
 
-function codexSessionRow({ rollout, meta, activity, indexed, nowMs }) {
+function codexSessionRow({ rollout, meta, activity, indexed, owners, nowMs }) {
   const recentlyLive = nowMs - Math.max(rollout.mtimeMs, activity.lastEventAt || 0) <= THREAD_MAX_AGE_MS;
   // A live turn keeps writing (token counts, items). An open task_started whose
   // rollout has been silent for longer than any real model turn is a turn that
@@ -200,7 +211,7 @@ function codexSessionRow({ rollout, meta, activity, indexed, nowMs }) {
     title: indexed?.threadName || `Codex ${rollout.threadId.slice(0, 8)}`,
     projectName: basenameProject(meta.cwd),
     cwd: meta.cwd,
-    state: acpSessionOwner("codex", rollout.threadId)?.state || (busy ? "active" : "idle"),
+    state: acpSessionOwner("codex", rollout.threadId, owners)?.state || (busy ? "active" : "idle"),
     lastActiveAt: new Date(lastActiveAt || nowMs).toISOString(),
     lastMessageAt: new Date(activity.lastMessageAt || lastActiveAt || nowMs).toISOString(),
     nativeRef: {
@@ -219,6 +230,7 @@ function finishCodexRows(rows) {
 export function discoverCodexSessions({ homeDir = codexHome(), nowMs = Date.now() } = {}) {
   const anonymous = anonymousSessionKeys();
   const index = indexRows(homeDir);
+  const owners = acpOwnerFiles();
   const rollouts = listRecentRollouts(path.join(homeDir, "sessions"), { nowMs, dayLookback: CODEX_ROLLOUT_LOOKBACK_DAYS });
   const rows = [];
   for (const rollout of rollouts.values()) {
@@ -226,7 +238,7 @@ export function discoverCodexSessions({ homeDir = codexHome(), nowMs = Date.now(
     const meta = readRolloutMeta(rollout.sessionPath, { stat: rollout.stat });
     if (!meta || meta.subagent) continue;
     const activity = readRolloutActivity(rollout.sessionPath, { stat: rollout.stat });
-    rows.push(codexSessionRow({ rollout, meta, activity, indexed: index.get(rollout.threadId), nowMs }));
+    rows.push(codexSessionRow({ rollout, meta, activity, indexed: index.get(rollout.threadId), owners, nowMs }));
   }
   return finishCodexRows(rows);
 }
@@ -238,6 +250,7 @@ export function discoverCodexSessions({ homeDir = codexHome(), nowMs = Date.now(
 export async function discoverCodexSessionsAsync({ homeDir = codexHome(), nowMs = Date.now() } = {}) {
   const anonymous = anonymousSessionKeys();
   const index = indexRows(homeDir);
+  const owners = acpOwnerFiles();
   const rollouts = await listRecentRolloutsAsync(path.join(homeDir, "sessions"), { nowMs, dayLookback: CODEX_ROLLOUT_LOOKBACK_DAYS });
   scanCount("codexSessions", rollouts.size);
   const rows = [];
@@ -248,7 +261,7 @@ export async function discoverCodexSessionsAsync({ homeDir = codexHome(), nowMs 
     const meta = await readRolloutMetaAsync(rollout.sessionPath, { stat: rollout.stat });
     if (!meta || meta.subagent) continue;
     const activity = await readRolloutActivityAsync(rollout.sessionPath, { stat: rollout.stat });
-    rows.push(codexSessionRow({ rollout, meta, activity, indexed: index.get(rollout.threadId), nowMs }));
+    rows.push(codexSessionRow({ rollout, meta, activity, indexed: index.get(rollout.threadId), owners, nowMs }));
   }
   return finishCodexRows(rows);
 }
@@ -364,6 +377,13 @@ function backgroundSince(registration, activity, state, nowMs) {
   return newest ? new Date(newest).toISOString() : null;
 }
 
+// Rows Claude Code writes as the person's when no turn follows them: Esc or
+// Stop, and what a command such as /model printed. Read as a turn, a session
+// stopped by hand showed as working until its next reply, and a finished Task
+// did not wake it. Of 500 quiet transcripts, 25 ended on the first
+// (2026-12-23).
+const NO_TURN_FOLLOWS = /^\s*(?:\[Request interrupted by user[^\]]*\]\s*$|<local-command-(?:stdout|stderr)>)/;
+
 function parseClaudeTranscriptTail(buffer, position) {
   const lines = buffer.toString("utf8").split("\n");
   if (position > 0) lines.shift();
@@ -377,7 +397,7 @@ function parseClaudeTranscriptTail(buffer, position) {
     trackBackgroundWork(running, row);
     const role = String(row?.message?.role || "");
     if (row?.type === "user" || role === "user") {
-      state = "active";
+      state = NO_TURN_FOLLOWS.test(rowText(row)) ? "idle" : "active";
     } else if (row?.type === "assistant" || role === "assistant") {
       const stopReason = String(row?.message?.stop_reason || "").toLowerCase();
       state = stopReason && stopReason !== "tool_use" ? "idle" : "active";
@@ -483,8 +503,8 @@ export async function readClaudeTranscriptActivityAsync(transcriptPath, { tailBy
 // leftover's transcript stops, so it reads offline once this window passes.
 export const UNADDRESSABLE_CLAUDE_LIVE_MS = 15 * 60_000;
 
-function liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs = Date.now()) {
-  const owner = acpSessionOwner("claude", nativeId);
+function liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs = Date.now(), owners = null) {
+  const owner = acpSessionOwner("claude", nativeId, owners);
   if (owner) return owner.state;
   const registryState = registration ? claudeState(registration) : recoverable ? "idle" : "offline";
   if (registration && !registration.socketLive) {
@@ -556,9 +576,8 @@ function* claudeCandidates({ configDir, desktopDir, nowMs }) {
     const lastActiveAt = Number(row.lastActivityAt || row.lastFocusedAt || row.createdAt || 0);
     if (!lastActiveAt || nowMs - lastActiveAt > CLAUDE_DESKTOP_LOOKBACK_MS) continue;
     const cwd = String(row.cwd || "");
-    const transcriptPath = yield* knownTranscript(configDir, cwd, nativeId);
     seen.add(nativeId);
-    candidates.push({ kind: "desktop", nativeId, row, filePath, cwd, transcriptPath, lastActiveAt, registration: live.get(nativeId) });
+    candidates.push({ kind: "desktop", nativeId, row, filePath, cwd, lastActiveAt, registration: live.get(nativeId) });
   }
   // CLI/background sessions may have no Desktop metadata. The official live
   // registry is authoritative for their address and state.
@@ -566,27 +585,39 @@ function* claudeCandidates({ configDir, desktopDir, nowMs }) {
     if (anonymous.has(`claude:${nativeId}`) || seen.has(nativeId)) continue;
     const cwd = String(registration.cwd || "");
     seen.add(nativeId);
-    candidates.push({ kind: "registry", nativeId, registration, cwd, transcriptPath: yield* knownTranscript(configDir, cwd, nativeId) });
+    candidates.push({ kind: "registry", nativeId, registration, cwd });
   }
-  const unknown = candidates.filter((candidate) => candidate.transcriptPath === null);
-  const searched = yield* searchTranscripts(configDir, unknown.map((candidate) => candidate.nativeId));
-  for (const candidate of unknown) candidate.transcriptPath = searched.get(candidate.nativeId);
   const controlled = readJson(path.join(storeDir(), "controlled-sessions.json"));
   for (const saved of Array.isArray(controlled?.sessions) ? controlled.sessions : []) {
     if (saved?.provider !== "claude" || !saved.nativeId || anonymous.has(`claude:${saved.nativeId}`) || seen.has(saved.nativeId)) continue;
     seen.add(saved.nativeId);
     candidates.push({ kind: "controlled", nativeId: saved.nativeId, saved, registration: live.get(saved.nativeId), transcriptPath: String(saved.transcriptPath || "") });
   }
-  return candidates;
+  // Only the most recent are listed, so only theirs are looked for and read:
+  // 250 transcripts, not the 1,121 of one laptop (2026-12-23).
+  for (const candidate of candidates) candidate.activeAt = new Date(claudeLastActiveAt(candidate, nowMs)).toISOString();
+  const listed = candidates.sort((a, b) => Date.parse(b.activeAt) - Date.parse(a.activeAt)).slice(0, MAX_SESSIONS_PER_PROVIDER);
+  for (const candidate of listed) {
+    if (candidate.kind !== "controlled") candidate.transcriptPath = yield* knownTranscript(configDir, candidate.cwd, candidate.nativeId);
+  }
+  const unknown = listed.filter((candidate) => candidate.transcriptPath === null);
+  const searched = yield* searchTranscripts(configDir, unknown.map((candidate) => candidate.nativeId));
+  for (const candidate of unknown) candidate.transcriptPath = searched.get(candidate.nativeId);
+  return listed;
 }
 
-function claudeSessionRow(candidate, transcriptActivity, nowMs) {
-  const row = claudeSessionBase(candidate, transcriptActivity, nowMs);
+function claudeLastActiveAt({ kind, lastActiveAt, saved, registration }, nowMs) {
+  if (kind === "registry") return registration.updatedAt || registration.startedAt || nowMs;
+  return Math.max(kind === "desktop" ? lastActiveAt : Number(saved.lastActiveAt || 0), registration?.updatedAt || 0);
+}
+
+function claudeSessionRow(candidate, transcriptActivity, nowMs, owners) {
+  const row = claudeSessionBase(candidate, transcriptActivity, nowMs, owners);
   const since = backgroundSince(candidate.registration, transcriptActivity, row.state, nowMs);
   return since ? { ...row, backgroundSince: since } : row;
 }
 
-function claudeSessionBase(candidate, transcriptActivity, nowMs) {
+function claudeSessionBase(candidate, transcriptActivity, nowMs, owners) {
   const { nativeId, registration, transcriptPath } = candidate;
   if (candidate.kind === "desktop") {
     const { row, filePath, cwd, lastActiveAt } = candidate;
@@ -599,8 +630,8 @@ function claudeSessionBase(candidate, transcriptActivity, nowMs) {
       title: String(row.title || `Claude ${nativeId.slice(0, 8)}`),
       projectName: basenameProject(cwd),
       cwd,
-      state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs),
-      lastActiveAt: new Date(Math.max(lastActiveAt, registration?.updatedAt || 0)).toISOString(),
+      state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs, owners),
+      lastActiveAt: candidate.activeAt,
       lastMessageAt: new Date(transcriptActivity.lastMessageAt || lastActiveAt).toISOString(),
       nativeRef: {
         sessionId: nativeId,
@@ -623,8 +654,8 @@ function claudeSessionBase(candidate, transcriptActivity, nowMs) {
       title: String(registration.name || registration.title || `Claude ${nativeId.slice(0, 8)}`),
       projectName: basenameProject(cwd),
       cwd,
-      state: liveClaudeState(registration, transcriptActivity, Boolean(transcriptPath), nativeId, nowMs),
-      lastActiveAt: new Date(registration.updatedAt || registration.startedAt || nowMs).toISOString(),
+      state: liveClaudeState(registration, transcriptActivity, Boolean(transcriptPath), nativeId, nowMs, owners),
+      lastActiveAt: candidate.activeAt,
       lastMessageAt: new Date(transcriptActivity.lastMessageAt || registration.updatedAt || registration.startedAt || nowMs).toISOString(),
       nativeRef: {
         sessionId: nativeId,
@@ -645,8 +676,8 @@ function claudeSessionBase(candidate, transcriptActivity, nowMs) {
     title: saved.title || `Claude ${String(nativeId).slice(0, 8)}`,
     projectName: basenameProject(saved.cwd),
     cwd: saved.cwd || "",
-    state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs),
-    lastActiveAt: new Date(Math.max(Number(saved.lastActiveAt || 0), registration?.updatedAt || 0)).toISOString(),
+    state: liveClaudeState(registration, transcriptActivity, recoverable, nativeId, nowMs, owners),
+    lastActiveAt: candidate.activeAt,
     lastMessageAt: new Date(transcriptActivity.lastMessageAt || Number(saved.lastActiveAt || 0) || registration?.updatedAt || nowMs).toISOString(),
     nativeRef: {
       sessionId: nativeId,
@@ -658,22 +689,17 @@ function claudeSessionBase(candidate, transcriptActivity, nowMs) {
   };
 }
 
-function finishClaudeRows(rows) {
-  return rows
-    .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
-    .slice(0, MAX_SESSIONS_PER_PROVIDER);
-}
-
 export function discoverClaudeSessions({
   configDir = process.env.CLAUDE_CONFIG_DIR || claudeHome(),
   desktopDir = claudeDesktopSessionsDir(),
   nowMs = Date.now(),
 } = {}) {
   const rows = [];
+  const owners = acpOwnerFiles();
   for (const candidate of runSteps(claudeCandidates({ configDir, desktopDir, nowMs }), fileStep)) {
-    rows.push(claudeSessionRow(candidate, readClaudeTranscriptActivity(candidate.transcriptPath), nowMs));
+    rows.push(claudeSessionRow(candidate, readClaudeTranscriptActivity(candidate.transcriptPath), nowMs, owners));
   }
-  return finishClaudeRows(rows);
+  return rows;
 }
 
 export async function discoverClaudeSessionsAsync({
@@ -685,16 +711,18 @@ export async function discoverClaudeSessionsAsync({
   let visited = 0;
   const candidates = await scanStep("claudeFiles", () => runStepsAsync(claudeCandidates({ configDir, desktopDir, nowMs }), fileStepAsync));
   scanCount("claudeSessions", candidates.length);
+  const owners = acpOwnerFiles();
   for (const candidate of candidates) {
     if (++visited % ASYNC_YIELD_EVERY === 0) await yieldToLoop();
-    rows.push(claudeSessionRow(candidate, await readClaudeTranscriptActivityAsync(candidate.transcriptPath), nowMs));
+    rows.push(claudeSessionRow(candidate, await readClaudeTranscriptActivityAsync(candidate.transcriptPath), nowMs, owners));
   }
-  return finishClaudeRows(rows);
+  return rows;
 }
 
 export function recordControlledSession(session) {
   const filePath = path.join(storeDir(), "controlled-sessions.json");
-  const current = readJson(filePath);
+  let current;
+  try { current = atomicJson.readJsonForUpdateSync(filePath); } catch { return; } // Unreadable just now: one missing row, not all of them.
   const sessions = Array.isArray(current?.sessions) ? current.sessions : [];
   const key = `${session.provider}:${session.placement || sessionPlacement()}:${session.placementId || sessionPlacementId()}:${session.nativeId}`;
   const next = sessions.filter(
@@ -743,10 +771,12 @@ export function discoverSessions(options = {}) {
   return enrichTerminalSessions(sessions, terminalBindings);
 }
 
+const knownTerminals = {};
+
 // The daemon's periodic sweep: identical rows to discoverSessions, produced
 // without holding the event loop for the duration of the file reads.
 export async function discoverSessionsAsync(options = {}) {
-  const terminalBindings = options.terminalBindings || await scanStep("terminals", () => discoverTerminalSessionBindingsAsync(options.terminal));
+  const terminalBindings = options.terminalBindings || await scanStep("terminals", () => discoverTerminalSessionBindingsAsync({ known: knownTerminals, ...options.terminal }));
   const sessions = [
     ...(options.provider === "claude" ? [] : await scanStep("codex", () => discoverCodexSessionsAsync(options.codex))),
     ...(options.provider === "codex" ? [] : await scanStep("claude", () => discoverClaudeSessionsAsync(options.claude))),

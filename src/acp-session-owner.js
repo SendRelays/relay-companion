@@ -13,7 +13,12 @@ function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
 }
-export function acpSessionOwner(provider, sessionId) {
+/** The owner files there are now, for a scan that asks about hundreds of sessions, almost none of which has one. */
+export function acpOwnerFiles() {
+  try { return new Set(fs.readdirSync(path.join(configDir(), "acp-sessions"))); } catch (error) { return error?.code === "ENOENT" ? new Set() : null; }
+}
+export function acpSessionOwner(provider, sessionId, files = null) {
+  if (files && (!files.size || !files.has(path.basename(ownerPath(provider, sessionId))))) return null;
   const row = read(ownerPath(provider, sessionId));
   return row?.provider === provider && row.sessionId === sessionId && (alive(row.pid) || alive(row.adapterPid)) ? row : null;
 }

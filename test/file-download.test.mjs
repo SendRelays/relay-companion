@@ -150,3 +150,29 @@ test("five failed attempts in a row stop it; resume carries on from the bytes on
   assert.equal(requests.at(-1).range, "bytes=300-");
   assert.deepEqual(fs.readFileSync(path.join(dir, "b.bin")), FILE);
 });
+
+// Unheard, the write stream's error is an uncaught exception, which closes the
+// whole desktop app; and the wait for "drain" would never end.
+test("a folder that cannot be written fails the download, not the app", async () => {
+  const dir = folder();
+  const clock = fakeClock();
+  const partPath = path.join(dir, "c.bin.part");
+  fs.mkdirSync(partPath); // opening it for writing fails, as a full or blocked disk does
+  const uncaught = [];
+  const hear = (error) => uncaught.push(error);
+  process.on("uncaughtException", hear);
+  const seen = [];
+  startFileDownload({
+    getUrl: async () => "https://storage/one",
+    partPath,
+    finalPath: () => path.join(dir, "c.bin"),
+    expectedBytes: 1000,
+    onUpdate: (s) => seen.push(s),
+    fetchImpl: async () => ({ ok: true, status: 200, headers: new Headers({ "content-length": "1000" }), body: new Response(FILE).body }),
+    clock,
+  });
+  await clock.settle();
+  process.off("uncaughtException", hear);
+  assert.deepEqual(uncaught, []);
+  assert.equal(seen.at(-1).phase, "failed");
+});

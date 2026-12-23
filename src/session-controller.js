@@ -13,7 +13,7 @@ import { executionEnabled, nativeProviders } from "./native-task-launch.js";
 import { runTaskOperation, TASK_RUN_OFF_MESSAGE } from "./task-run-remote.js";
 import { runTaskCheckInReply } from "./task-check-in.js";
 import { CODEX_ACP_PERMISSION, taskClaudePermission, startHeadlessTaskRun } from "./task-run-headless.js";
-import { resumeBackgroundTaskRuns } from "./task-run-background.js";
+import { resumeBackgroundTaskRuns, sendBackgroundRunReports } from "./task-run-background.js";
 import { acpAvailable, acpMcpServers } from "./acp-client.js";
 import { startAcpRun, acpPermissionMode } from "./acp-session.js";
 import { acpSessionOwner } from "./acp-session-owner.js";
@@ -99,9 +99,25 @@ function liveClaudeRegistration(sessionId) {
   return rows.sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
 }
 
+// Claude's own per-process key for its inbox socket. Its runtime drops a message
+// that comes without it, with no error and no trace: on Windows that was every
+// one Relay sent this way (87 on one laptop, 2026-11-25 to 2026-12-23).
+export function claudeSocketToken(socketPath, registryDir = claudeRegistryDir()) {
+  let names = [];
+  try { names = fs.readdirSync(registryDir); } catch { return ""; }
+  const pids = names.filter((name) => name.endsWith(".json"))
+    .map((name) => readJson(path.join(registryDir, name)))
+    .filter((row) => row?.pid && row.messagingSocketPath === socketPath && processIsAlive(row.pid))
+    .map((row) => row.pid);
+  if (pids.length !== 1) return "";
+  const keys = names.filter((name) => name.startsWith(`${pids[0]}.`) && name.endsWith(".key"));
+  const token = keys.length === 1 ? readJson(path.join(registryDir, keys[0]))?.peerToken : "";
+  return /^[0-9a-f]{32}$/.test(token || "") ? token : "";
+}
+
 // Exported for the task preview's Steer verb: one line of user text into a
 // live session's inbox socket.
-export function sendClaudeSocket(socketPath, prompt, timeoutMs = 30_000) {
+export function sendClaudeSocket(socketPath, prompt, timeoutMs = 30_000, token = claudeSocketToken(socketPath)) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
     const timer = setTimeout(() => {
@@ -113,8 +129,11 @@ export function sendClaudeSocket(socketPath, prompt, timeoutMs = 30_000) {
       reject(error);
     });
     socket.once("connect", () => {
-      socket.end(`${JSON.stringify({ type: "user", message: { role: "user", content: prompt } })}\n`);
+      const auth = token ? `${JSON.stringify({ type: "auth", token })}\n` : "";
+      socket.end(`${auth}${JSON.stringify({ type: "user", uuid: randomUUID(), from: "Relay", message: { role: "user", content: prompt } })}\n`);
     });
+    // Unread bytes would keep the socket from ever closing.
+    socket.on("data", () => {});
     socket.once("close", () => {
       clearTimeout(timer);
       resolve({ adapter: "claude_inbox_socket" });
@@ -126,6 +145,8 @@ function claudeResumeDeepLink(sessionId) {
   return `claude://resume?session=${encodeURIComponent(sessionId)}`;
 }
 
+const REFRESH_MAC_ONLY = "Refreshing an existing Claude Desktop session in place is currently supported on macOS only";
+
 function openClaudeSessionInBackground(sessionId) {
   const deepLink = claudeResumeDeepLink(sessionId);
   if (process.platform === "darwin") {
@@ -135,7 +156,7 @@ function openClaudeSessionInBackground(sessionId) {
     }
     return { deepLink, adapter: "claude_desktop_background_deep_link" };
   }
-  throw new Error("Refreshing an existing Claude Desktop session in place is currently supported on macOS only");
+  throw new Error(REFRESH_MAC_ONLY);
 }
 
 function appendClaudePermissionMode(transcriptPath, sessionId, permissionMode) {
@@ -179,7 +200,11 @@ export async function refreshClaudeDesktopSessionForDelivery(sessionId, {
   expectedPid = 0,
   expectedSocketPath = "",
   timeoutMs = 30_000,
+  platform = process.platform,
 } = {}) {
+  // Before anything is stopped: only macOS can open the session again, so
+  // anywhere else this would close the person's conversation for good.
+  if (platform !== "darwin") throw new Error(REFRESH_MAC_ONLY);
   const current = liveClaudeRegistration(sessionId);
   if (!current) throw new Error("Claude Desktop session is no longer live");
   if (
@@ -1007,7 +1032,7 @@ async function processClaim(client, claim, log) {
       });
       return;
     }
-    if (await runTaskCheckInReply(client, operation, claim.claimToken, { log, recordEvidence: evidence, runTurn: runTurnInNativeSession })) return;
+    if (await runTaskCheckInReply(client, operation, claim.claimToken, { log, recordEvidence: evidence, runTurn: runTurnInNativeSession, recovery: claim.recovery })) return;
     if (await runTaskOperation(client, operation, claim.claimToken, { log, recordEvidence: evidence })) return;
     if (await materializeRelayOperation(client, operation, claim.claimToken, { log })) return;
     if (await recoverClaim({ client, claim, target: claim.target, operation })) return;
@@ -1083,9 +1108,16 @@ async function refuseTaskRun(client, operation) {
 // observation changed travel, and the controller heartbeat always does. The
 // on-disk copy of the published directory is merged across ticks so the pill
 // keeps every Relay-id to native-id binding, not just the rows sent last.
+//
+// That heartbeat was still the whole inventory: with 250 sessions, 330 KB
+// every 7.5 seconds, some 3.8 GB a day from one laptop (2026-12-23). A server
+// that says so (unchangedById) is given the unchanged ones by id instead, and
+// asks for them whole when it does not hold one. Every few minutes they are
+// sent whole anyway, so nothing the server lost stays lost.
 const DEFAULT_SESSION_FRESH_FOR_MS = 15_000;
+const WHOLE_DIRECTORY_EVERY_MS = 10 * 60_000;
 export function createSessionPublishLedger() {
-  return { acknowledged: new Map(), sessions: new Map(), lastFullAt: 0, freshForMs: DEFAULT_SESSION_FRESH_FOR_MS };
+  return { acknowledged: new Map(), sessions: new Map(), relayIds: new Map(), lastFullAt: 0, lastWholeAt: 0, byId: false, freshForMs: DEFAULT_SESSION_FRESH_FOR_MS };
 }
 const defaultSessionPublishLedger = createSessionPublishLedger();
 
@@ -1097,25 +1129,55 @@ function observationStamp(row) {
 }
 
 export function selectObservationsToPublish(ledger, observations, nowMs = Date.now()) {
-  if (nowMs - ledger.lastFullAt >= ledger.freshForMs / 2) return { rows: observations, full: true };
-  return {
-    rows: observations.filter((row) => ledger.acknowledged.get(observationKey(row)) !== observationStamp(row)),
-    full: false,
-  };
+  const heartbeat = nowMs - ledger.lastFullAt >= ledger.freshForMs / 2;
+  if (heartbeat && (!ledger.byId || nowMs - ledger.lastWholeAt >= WHOLE_DIRECTORY_EVERY_MS)) return { rows: observations, full: true };
+  const changed = (row) => ledger.acknowledged.get(observationKey(row)) !== observationStamp(row);
+  if (!heartbeat) return { rows: observations.filter(changed), full: false };
+  const rows = [];
+  const unchangedSessionIds = [];
+  const present = new Set();
+  for (const row of observations) {
+    const key = observationKey(row);
+    const relayId = ledger.relayIds.get(key);
+    present.add(key);
+    if (relayId && !changed(row)) unchangedSessionIds.push(relayId);
+    else rows.push(row);
+  }
+  return { rows, full: false, unchangedSessionIds, present };
 }
 
-export function recordPublishedObservations(ledger, { rows, full }, published, nowMs = Date.now()) {
+function forgetAbsent(ledger, present) {
+  for (const key of [...ledger.acknowledged.keys()]) {
+    if (present.has(key)) continue;
+    ledger.acknowledged.delete(key);
+    ledger.sessions.delete(ledger.relayIds.get(key));
+    ledger.relayIds.delete(key);
+  }
+}
+
+export function recordPublishedObservations(ledger, { rows, full, present }, published, nowMs = Date.now()) {
   for (const row of rows) ledger.acknowledged.set(observationKey(row), observationStamp(row));
   if (full) {
     // A session that left the inventory simply stops being refreshed, which is
     // what the server already does with it; forgetting its stamp makes a
     // return count as a change.
-    const live = new Set(rows.map(observationKey));
-    for (const key of [...ledger.acknowledged.keys()]) if (!live.has(key)) ledger.acknowledged.delete(key);
+    forgetAbsent(ledger, new Set(rows.map(observationKey)));
     ledger.sessions = new Map();
+    ledger.lastFullAt = ledger.lastWholeAt = nowMs;
+  } else if (present) {
+    forgetAbsent(ledger, present);
     ledger.lastFullAt = nowMs;
   }
-  for (const session of published?.sessions || []) if (session?.id) ledger.sessions.set(session.id, session);
+  const keyOf = new Map(rows.map((row) => [`${row.provider}:${row.placement}:${row.nativeId}`, observationKey(row)]));
+  for (const session of published?.sessions || []) {
+    if (!session?.id) continue;
+    ledger.sessions.set(session.id, session);
+    const key = keyOf.get(`${session.provider}:${session.placement}:${session.nativeId}`);
+    if (key) ledger.relayIds.set(key, session.id);
+  }
+  // A server without it gets every session whole, as before.
+  ledger.byId = published?.unchangedById === true;
+  if (published?.resend) ledger.lastFullAt = ledger.lastWholeAt = 0;
   const freshForMs = Number(published?.freshForMs);
   if (Number.isFinite(freshForMs) && freshForMs > 0) ledger.freshForMs = freshForMs;
   return { ...published, sessions: [...ledger.sessions.values()] };
@@ -1253,6 +1315,7 @@ export async function runSessionDirectoryOnce({
   // Once per process: a Task the phone sent that was still running in the
   // background when Relay last stopped carries on (task-run-background.js).
   void resumeTaskRuns({ client, log, executionAllowed }).catch((error) => log(`resuming background Task runs failed: ${error?.message || error}`));
+  void sendBackgroundRunReports({ client, log }).catch((error) => log(`reporting how a background Task run ended failed: ${error?.message || error}`));
   const inbox = await client.sessionControllerInbox();
   const operations = (inbox.operations || []).filter((operation) => !tasksOnly || operation.input?.taskRelayId || operation.input?.taskCheckIn);
   // A Task run from the phone is foreground work too: the person is watching
@@ -1293,7 +1356,7 @@ export async function runSessionDirectoryOnce({
   // A failed upload leaves the ledger untouched, so the next tick resends the
   // same rows (or the whole inventory) rather than trusting a publish that
   // never landed.
-  const publish = () => client.publishSessionObservations(batch.rows, controller());
+  const publish = () => client.publishSessionObservations(batch.rows, controller(), batch.unchangedSessionIds);
   const published = await (tasksOnly ? publish() : scanStep("publish", publish));
   const directory = recordPublishedObservations(publishLedger, batch, published, now());
   cache(directory);

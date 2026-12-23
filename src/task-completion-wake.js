@@ -19,6 +19,7 @@ import {
   refreshClaudeDesktopSessionForDelivery,
   sendClaudeSocket,
 } from "./session-controller.js";
+import atomicJson from "./atomic-json.cjs";
 import { withJsonLockStrict } from "./state-lock.cjs";
 
 const { owningClaudeCliPid } = claudeInject;
@@ -62,7 +63,10 @@ function emptyState() {
 }
 
 export function readTaskCompletionWakeState(filePath = taskCompletionWakeStatePath()) {
-  const state = readJson(filePath);
+  return wakeState(readJson(filePath));
+}
+
+function wakeState(state) {
   if (!state || typeof state !== "object") return emptyState();
   return {
     version: STATE_VERSION,
@@ -81,7 +85,7 @@ function writeState(filePath, state) {
 function mutateState(filePath, fn) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const locked = withJsonLockStrict(filePath, () => {
-    const state = readTaskCompletionWakeState(filePath);
+    const state = wakeState(atomicJson.readJsonForUpdateSync(filePath));
     const value = fn(state);
     writeState(filePath, state);
     return value;
@@ -482,6 +486,7 @@ async function deliverClaimedWake(claimed, {
   refreshClaude,
   submitCodex,
   fallbackCodex,
+  platform = process.platform,
 } = {}) {
   const exact = exactOriginSession(claimed, discover);
   if (!exact) return { delivered: false, reason: "origin-session-unavailable" };
@@ -513,7 +518,13 @@ async function deliverClaimedWake(claimed, {
     if (afterSendActivity.state !== "idle") {
       return { delivered: false, reason: `origin-session-${afterSendActivity.state}` };
     }
-    if (String(exact.nativeRef?.entrypoint || "") !== "claude-desktop") {
+    // Claude is holding it for the person to approve. Sending it again would
+    // only stack up copies; if they let it through, the marker says so.
+    if (fileContainsMarker(transcriptPath, "Held peer message")) {
+      return { delivered: false, reason: "claude-holds-message", retryAfterMs: WAKE_MAX_AGE_MS };
+    }
+    // Only macOS can reopen a Claude session, so only there is one replaced.
+    if (platform !== "darwin" || String(exact.nativeRef?.entrypoint || "") !== "claude-desktop") {
       return { delivered: false, reason: "claude-delivery-unobserved", retryAfterMs: 30_000 };
     }
     const refreshed = await refreshClaude(exact.nativeId, {
@@ -627,6 +638,7 @@ export async function processTaskCompletionWakes({
   refreshClaude = refreshClaudeDesktopSessionForDelivery,
   submitCodex = submitTurnToCodexDesktopThread,
   fallbackCodex = (wake) => wakeCodexPrivately(wake, { log }),
+  platform = process.platform,
   now = Date.now,
   limit = 5,
   log = () => {},
@@ -647,7 +659,7 @@ export async function processTaskCompletionWakes({
     const claimed = claimWake(stateFile, candidate.completionRelayId, now());
     if (!claimed) continue;
     try {
-      const result = await deliverClaimedWake(claimed, { discover, sendClaude, refreshClaude, submitCodex, fallbackCodex });
+      const result = await deliverClaimedWake(claimed, { discover, sendClaude, refreshClaude, submitCodex, fallbackCodex, platform });
       if (result.delivered) {
         settleWake(stateFile, claimed, {
           state: "delivered",

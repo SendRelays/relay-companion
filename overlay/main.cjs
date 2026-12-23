@@ -2286,7 +2286,8 @@ async function markAllVisibleRelaysRead() {
     let marked = 0;
     withJsonLock(STATE_PATH, () => {
       const store = readStore();
-      for (const [id, row] of Object.entries(store.packets || {})) {
+      if (!store.packets) return; // Unreadable just now: writing it back would empty the inbox.
+      for (const [id, row] of Object.entries(store.packets)) {
         if (!row || row.direction !== "inbound" || row.state === "read") continue;
         if (RELAY_HIDDEN_KINDS.has(row.relayNotificationKind)) continue;
         const reference = row.deliveryReferenceAt ||
@@ -4135,6 +4136,7 @@ async function deletePacket(packetId) {
     let removedPacketIds = [];
     withJsonLock(STATE_PATH, () => {
       const store = readStore();
+      if (!store.packets) return; // Unreadable just now: writing it back would empty the inbox.
       removedPacketIds = packetIdsForCanonicalItem(store.packets, itemId);
       for (const id of removedPacketIds) delete store.packets[id];
       writeStateAtomic(store);
@@ -6261,7 +6263,10 @@ function anchorTopRight() {
   // The full app's home is its screen; re-showing it never shrinks it, and a
   // screen that changed (Dock shown, resolution, unplugged) is refitted.
   if (appSurface) return { ...appSurfaceRefit() };
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) || screen.getPrimaryDisplay();
+  // The full app stays on the screen the person put it on; only the pill
+  // comes to where they are working.
+  const display = (appWindow && win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : null)
+    || screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) || screen.getPrimaryDisplay();
   const wa = display.workArea;
   // AppKit needs one stable compositor surface because it does not present an
   // origin and size change atomically. Windows and Linux instead get an
@@ -7163,7 +7168,7 @@ function createWindow() {
       // atomicWriteJsonSync creates state.json.<pid>.<nonce>.tmp and a lock
       // directory beside it. Only the committed filename is a new generation.
       if (!file || String(file) === "state.json") pushInboxQuiet({ stateChange: true });
-    });
+    }).on("error", () => {}); // unheard, it would close the app; the poll below carries on
   } catch {}
   // Safety net for state.json: ONE stat() per tick unless the file generation
   // actually moved since the last full push. The full 500KB parse + payload +
@@ -7295,7 +7300,7 @@ function sendPreviewPayload(entry) {
 // window in the middle of a stack frees its slot for the next open rather than
 // letting the cascade drift ever further down-right.
 function nextCascadeSlot() {
-  const taken = new Set(livePreviews().map((entry) => entry.slot));
+  const taken = new Set([...livePreviews(), ...liveAttachmentViewers()].map((entry) => entry.slot));
   for (let slot = 0; slot < PREVIEW_CASCADE.slots; slot += 1) {
     if (!taken.has(slot)) return slot;
   }

@@ -239,10 +239,21 @@ export async function pickFolder(packet, permission, deps, { pick = agentFolderP
   return { folder: folders[0].path, listed: true, trusted: trust(folders[0].path), reason: "", how: "first" };
 }
 
+const RUN_ANYWAY = "You chose Run anyway";
+
 // --- Runs on this computer ----------------------------------------------------
 
 const live = new Map(); // taskId -> { runId, worker, nativeId, pending, stopping, usage, activeMs, turnStartedAt }
 export function liveAutoExecuteRuns() { return live.size; }
+// A turn that has ended holds no place among the running ones.
+const runningCount = () => [...live.values()].filter((entry) => !entry.over).length;
+// When each run's turn last ended here, on a count shared with each reading of
+// the work: one read before the end still says "running", and must not start it again.
+let sequence = 0;
+const endedAt = new Map();
+const MAX_CHECK_TRIES = 3;
+// A Task that never got going long ago must not surprise the person by starting now.
+const MAX_CHECK_AGE_MS = 24 * 60 * 60_000;
 
 function modeFor(permission, deps) {
   if (permission.provider === "codex") return deps.acp.acpPermissionMode("codex", deps.headless.CODEX_ACP_PERMISSION[permission.permissionMode] || {});
@@ -259,7 +270,7 @@ function addUsage(total, turn) {
   };
 }
 
-function createRunner({ client, config, log, deps, now }) {
+function createRunner({ client, config, log, deps, now, readAt = 0, enabled = true }) {
   const report = (taskId, runId, body) => client.autoExecuteReportRun({ relayId: taskId, ...body }, runId).then((response) => response?.run || null);
 
   async function startTurn({ run, permission, packet, folder, prompt, sessionId, reserve }) {
@@ -282,7 +293,15 @@ function createRunner({ client, config, log, deps, now }) {
         void report(taskId, run.id, { activity, usage: { ...entry.usage, activeMs: entry.activeMs + (now() - entry.turnStartedAt) } }).catch(() => {});
       }
     };
-    const onPermission = async (params) => {
+    // One question at a time: subagents can ask together, and the person
+    // answers the one on screen.
+    const onPermission = (params) => {
+      const asked = (entry.asks || Promise.resolve()).then(() => ask(params));
+      entry.asks = asked.catch(() => {});
+      return asked;
+    };
+    const ask = async (params) => {
+      if (entry.stopping || entry.over) return null;
       const hold = permissionHold(params);
       await report(taskId, run.id, { state: "needs_you", hold, activity: "" }).catch((error) => log(`Auto-execute: could not report a permission prompt for ${taskId}: ${error?.message || error}`));
       // No timeout: it waits for the person, answered from any of their devices.
@@ -306,8 +325,30 @@ function createRunner({ client, config, log, deps, now }) {
     entry.usage = addUsage(entry.usage, turnUsage);
     entry.activeMs += Math.max(0, now() - (entry.turnStartedAt || now()));
     const usage = { ...entry.usage, activeMs: entry.activeMs };
+    entry.over = true;
+    entry.conclude = () => conclude({ run, entry, usage, result, error });
+    await settle(taskId, entry);
+  }
+
+  /** How a turn ended has to arrive: without it the Task would be run again. */
+  async function settle(taskId, entry) {
+    if (entry.settling) return;
+    entry.settling = true;
+    try { await entry.conclude(); } catch (reportError) {
+      log(`Auto-execute: could not report how ${taskId} ended: ${reportError?.message || reportError}`);
+      const status = Number(reportError?.status);
+      // Refused for good is an answer; anything else is asked again next pass.
+      if (!(status >= 400 && status < 500 && status !== 408 && status !== 429)) return;
+    } finally { entry.settling = false; }
+    endedAt.delete(entry.runId);
+    endedAt.set(entry.runId, ++sequence);
+    if (endedAt.size > 500) endedAt.delete(endedAt.keys().next().value);
+    if (live.get(taskId) === entry) live.delete(taskId);
+  }
+
+  async function conclude({ run, entry, usage, result, error }) {
+    const taskId = run.relayId;
     const stopping = entry.stopping;
-    live.delete(taskId);
     const record = readRunRecord(taskId) || {};
     const save = (state) => writeRunRecord(taskId, { ...record, state, usage: entry.usage, activeMs: entry.activeMs });
     const message = String(error?.message || error || "");
@@ -315,7 +356,7 @@ function createRunner({ client, config, log, deps, now }) {
     try {
       state = await deps.background.taskRunState(client, taskId).catch(() => null);
     } catch { state = null; }
-    try {
+    {
       if (state?.state === "done" || state?.state === "closed") {
         save("done");
         await report(taskId, run.id, { state: "done", hold: null, ended: true, activity: "", usage, addSteps: [{ text: `${firstName(run.senderName)} has the result` }] });
@@ -349,8 +390,6 @@ function createRunner({ client, config, log, deps, now }) {
       save("needs_you");
       const question = text.length > 1200 ? `...${text.slice(-1200)}` : text || "The agent stopped without saying what it needs. Open the session to see where it got to.";
       await report(taskId, run.id, { state: "needs_you", hold: { kind: "question", text: question }, activity: "", usage });
-    } catch (reportError) {
-      log(`Auto-execute: could not report how ${taskId} ended: ${reportError?.message || reportError}`);
     }
   }
 
@@ -417,6 +456,20 @@ function createRunner({ client, config, log, deps, now }) {
     }
   }
 
+  /** A run left between being picked up and starting: a failed request, or Relay restarted. */
+  async function resumeCheck(run, permission) {
+    const taskId = run.relayId;
+    const record = readRunRecord(taskId) || {};
+    if (record.runId === run.id && record.nativeId) { await carryOn({ run, permission, prompt: CONTINUE_AFTER_RESTART }); return; }
+    const tries = record.checking === run.id ? Number(record.checkTries || 0) : 0;
+    if (tries >= MAX_CHECK_TRIES || now() - Date.parse(run.updatedAt || "") > MAX_CHECK_AGE_MS) {
+      await report(taskId, run.id, { state: "failed", hold: { kind: "failed", message: "Relay could not start this Task here. Execute the Task to start it again." } });
+      return;
+    }
+    writeRunRecord(taskId, { ...record, checking: run.id, checkTries: tries + 1 });
+    await check({ run, item: { relayId: taskId }, permission });
+  }
+
   /** A matched Task, from the start: create the run, check it, pick the folder, start or hold. */
   async function pickUp(item, permission) {
     const taskId = item.relayId;
@@ -425,7 +478,13 @@ function createRunner({ client, config, log, deps, now }) {
       addSteps: [{ text: `Picked up by Auto-execute: ${permission.name}` }],
     });
     if (!run) return;
+    await check({ run, item, permission });
+  }
+
+  async function check({ run, item, permission }) {
+    const taskId = run.relayId || item.relayId;
     const packet = await fetchPacket(taskId);
+    if (JSON.stringify(run.steps || []).includes(RUN_ANYWAY)) { await placeAndBegin({ run, permission, packet }); return; }
     let review = item.review || packet?.taskReview;
     if (!review) {
       review = await deps.review.reviewTask(packet, { computer: String(config.deviceName || "").trim() || "this computer", log });
@@ -456,6 +515,9 @@ function createRunner({ client, config, log, deps, now }) {
       });
       return;
     }
+    // Choosing a folder can take an agent a while. If the person has said "Not
+    // this time" since, the server refuses this and nothing starts.
+    await report(taskId, run.id, { folder: place.folder });
     await begin({ run, permission, packet, folder: place.folder, how: place.how, instructions });
   }
 
@@ -463,6 +525,8 @@ function createRunner({ client, config, log, deps, now }) {
   async function attend(run, permission) {
     const taskId = run.relayId;
     const entry = live.get(taskId);
+    if (entry?.over) { await settle(taskId, entry); return; }
+    if (!entry && (endedAt.get(run.id) || 0) > readAt) return;
     const answer = run.answer && !run.answer.taken ? run.answer : null;
     if (answer?.kind === "stop") {
       if (entry?.worker && !entry.stopping) {
@@ -478,10 +542,12 @@ function createRunner({ client, config, log, deps, now }) {
     if (!permission) return;
     if ((answer?.kind === "allow" || answer?.kind === "deny") && run.state === "needs_you") {
       if (entry?.pending) {
-        const optionId = optionFor(entry.pending.hold, answer);
-        entry.pending.resolve(optionId);
-        entry.pending = null;
+        const { hold, resolve } = entry.pending;
+        // Said first: the next question may follow at once, and must not be
+        // painted over by this.
         await report(taskId, run.id, { state: "running", hold: null, answerTaken: true });
+        entry.pending = null;
+        resolve(optionFor(hold, answer));
       } else if (!entry) {
         // Relay restarted while the prompt waited: the conversation carries on with the person's answer in words.
         const said = answer.kind === "allow" ? "allowed it" : "said no to it";
@@ -503,8 +569,8 @@ function createRunner({ client, config, log, deps, now }) {
       return;
     }
     if (answer?.kind === "run_anyway" && run.state === "held_risk") {
-      await report(taskId, run.id, { state: "checking", hold: null, answerTaken: true, addSteps: [{ text: "You chose Run anyway" }] });
       const packet = await fetchPacket(taskId);
+      await report(taskId, run.id, { state: "checking", hold: null, answerTaken: true, addSteps: [{ text: RUN_ANYWAY }] });
       await placeAndBegin({ run, permission, packet, instructions: answer.instructions || "" });
       return;
     }
@@ -531,6 +597,10 @@ function createRunner({ client, config, log, deps, now }) {
     // A usage limit with a time set: carry on when it comes.
     if (run.state === "limit" && run.carryOnAt && Date.parse(run.carryOnAt) <= now() && !entry) {
       await carryOn({ run, permission, prompt: CONTINUE_AFTER_LIMIT });
+      return;
+    }
+    if (run.state === "checking" && !entry && !answer) {
+      if (enabled && runningCount() < MAX_RUNNING) await resumeCheck(run, permission);
       return;
     }
     // Running on the server but not in this process: Relay restarted mid-turn.
@@ -565,6 +635,7 @@ export async function autoExecuteTick({ client, log = () => {}, features, config
   try {
     try { config ||= readConfig(); } catch { return { ran: false }; }
     let work;
+    const readAt = ++sequence;
     try { work = await client.autoExecuteDevice(); } catch (error) {
       if ([401, 403, 404].includes(Number(error?.status))) return { ran: false };
       throw error;
@@ -585,7 +656,7 @@ export async function autoExecuteTick({ client, log = () => {}, features, config
         lastFolderReport = { at: now(), key: folderKey };
       } catch (error) { log(`Auto-execute: could not report folders: ${error?.message || error}`); }
     }
-    const runner = createRunner({ client, config, log, deps, now });
+    const runner = createRunner({ client, config, log, deps, now, readAt, enabled: deps.launch.executionEnabled(config) && !work.paused && !work.runTasksOff });
     const permissions = new Map((work.permissions || []).map((permission) => [permission.id, permission]));
     for (const run of work.runs || []) {
       try { await runner.attend(run, permissions.get(run.permissionId)); } catch (error) { log(`Auto-execute: run ${run.id}: ${error?.message || error}`); }
@@ -593,7 +664,7 @@ export async function autoExecuteTick({ client, log = () => {}, features, config
     const enabled = deps.launch.executionEnabled(config);
     if (enabled && !work.paused && !work.runTasksOff) {
       for (const item of work.queue || []) {
-        if (live.size >= MAX_RUNNING) break;
+        if (runningCount() >= MAX_RUNNING) break;
         const permission = permissions.get(item.permissionId);
         if (!permission) continue;
         try { await runner.pickUp(item, permission); } catch (error) { log(`Auto-execute: could not pick up ${item.relayId}: ${error?.message || error}`); }
@@ -605,6 +676,7 @@ export async function autoExecuteTick({ client, log = () => {}, features, config
 
 export function resetAutoExecuteForTests() {
   live.clear();
+  endedAt.clear();
   ticking = false;
   lastFolderReport = { at: 0, key: "" };
 }

@@ -149,6 +149,12 @@ function startFileDownload(options) {
       emit({ total: totalFromResponse(res, resumed ? held : 0, snap.total) });
       fs.mkdirSync(path.dirname(options.partPath), { recursive: true });
       out = fs.createWriteStream(options.partPath, { flags: resumed ? "a" : "w" });
+      // A full disk or a blocked Downloads folder arrives as an event. Unheard,
+      // it is an uncaught exception that closes Relay; and a write that failed
+      // never drains, so every wait below also ends on it.
+      const file = out;
+      const broken = new Promise((_, reject) => file.once("error", reject));
+      broken.catch(() => {});
       const reader = res.body.getReader();
       for (;;) {
         let step;
@@ -156,7 +162,7 @@ function startFileDownload(options) {
         if (step.done) break;
         arm();
         const chunk = Buffer.from(step.value);
-        if (!out.write(chunk)) await new Promise((resolve) => out.once("drain", resolve));
+        if (!out.write(chunk)) await Promise.race([broken, new Promise((resolve) => file.once("drain", resolve))]);
         snap = { ...snap, received: snap.received + chunk.length, attempt: 1 };
         const at = clock.now();
         if (at - lastReport >= REPORT_EVERY_MS) {
@@ -164,13 +170,13 @@ function startFileDownload(options) {
           emit(measure(at));
         }
       }
-      await new Promise((resolve, reject) => out.end((error) => (error ? reject(error) : resolve())));
+      await Promise.race([broken, new Promise((resolve, reject) => file.end((error) => (error ? reject(error) : resolve())))]);
       out = null;
       if (snap.total > 0 && snap.received < snap.total) throw new Dropped();
       return "whole";
     } finally {
       if (stall !== null) clock.clearTimeout(stall);
-      if (out) await new Promise((resolve) => out.end(resolve));
+      if (out && !out.destroyed) await new Promise((resolve) => { out.once("close", resolve); out.end(resolve); });
       controller = null;
     }
   };

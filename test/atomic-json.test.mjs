@@ -89,3 +89,44 @@ test("atomic JSON persistence bounds a persistent transient failure", () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a file that cannot be opened just now is not read as empty before it is written back", () => {
+  const { readJsonForUpdateSync } = atomicJson;
+  const busy = Object.assign(new Error("busy"), { code: "EBUSY" });
+  const reads = (...answers) => ({ readFileSync: () => { const next = answers.shift() ?? busy; if (next instanceof Error) throw next; return next; } });
+  const waits = [];
+  const sleep = (ms) => waits.push(ms);
+  assert.deepEqual(readJsonForUpdateSync("state.json", { io: reads(busy, busy, '{"packets":{"a":1}}'), sleep }), { packets: { a: 1 } });
+  assert.equal(waits.length, 2);
+  assert.throws(() => readJsonForUpdateSync("state.json", { io: reads(), sleep }), /busy/);
+  assert.equal(readJsonForUpdateSync("state.json", { io: reads(Object.assign(new Error("none"), { code: "ENOENT" })), sleep }), null);
+  assert.equal(readJsonForUpdateSync("state.json", { io: reads("{half"), sleep }), null);
+});
+
+test("the inbox, waiting wake-ups and session lists survive a write made while they cannot be read", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-unreadable-"));
+  const before = process.env.RELAY_HOME;
+  process.env.RELAY_HOME = root;
+  const { readFileSync } = fs;
+  try {
+    const { recordAnonymousSession } = await import("../src/session-directory.js");
+    const wake = await import("../src/task-completion-wake.js");
+    recordAnonymousSession("claude", "first");
+    const wakeFile = wake.taskCompletionWakeStatePath();
+    fs.mkdirSync(path.dirname(wakeFile), { recursive: true });
+    fs.writeFileSync(wakeFile, JSON.stringify({ version: 1, origins: { task: { title: "kept" } }, completions: {} }));
+    fs.readFileSync = (file, ...rest) => {
+      if (/anonymous-sessions|wake/.test(String(file))) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return readFileSync.call(fs, file, ...rest);
+    };
+    recordAnonymousSession("claude", "second");
+    assert.throws(() => wake.queueTaskCompletionWake({ item: { type: "completion", relayId: "relay_x", inReplyToRelayId: "task" }, stateFile: wakeFile }), /busy/);
+    fs.readFileSync = readFileSync;
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "anonymous-sessions.json"), "utf8")).sessions.map((row) => row.nativeId), ["first"]);
+    assert.equal(wake.readTaskCompletionWakeState(wakeFile).origins.task.title, "kept");
+  } finally {
+    fs.readFileSync = readFileSync;
+    if (before === undefined) delete process.env.RELAY_HOME; else process.env.RELAY_HOME = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

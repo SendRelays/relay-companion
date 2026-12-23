@@ -166,6 +166,33 @@ test("Windows: with no CLI running, discovery never starts PowerShell", () => {
   assert.deepEqual(calls, ["tasklist", "tasklist"]);
 });
 
+test("Windows: PowerShell names the running programs once, and again only when they change", async () => {
+  const calls = [];
+  const known = {};
+  let running = { 101: "C:\\bin\\claude.exe\tclaude --resume " + CLAUDE_ID, 202: "C:\\Users\\a\\AppData\\Roaming\\Claude\\claude-code\\claude.exe\tclaude" };
+  let answers = true;
+  const look = () => discoverTerminalSessionBindingsAsync({ platform: "win32", known, runImpl: async (command, args) => {
+    calls.push(command === "tasklist" ? "tasklist" : "powershell");
+    if (command === "tasklist") return args.at(-1).includes("claude") ? Object.keys(running).map((pid) => `"claude.exe","${pid}","Console","1","90 K"`).join("\r\n") : "INFO: No tasks are running";
+    return answers ? Object.entries(running).map(([pid, rest]) => `${pid}\t1\t${rest}`).join("\r\n") : "";
+  } });
+  const started = () => calls.splice(0).filter((command) => command === "powershell").length;
+  const first = await look();
+  assert.equal(started(), 1);
+  assert.deepEqual(await look(), first);
+  assert.equal(started(), 0, "nothing opened or closed");
+  delete running[101];
+  assert.equal((await look()).size, 0);
+  assert.equal(started(), 1);
+  // One that timed out is not remembered as "no sessions".
+  running = { 303: "C:\\bin\\claude.exe\tclaude --resume " + CLAUDE_ID };
+  answers = false;
+  await look();
+  answers = true;
+  assert.equal((await look()).get(`claude:${CLAUDE_ID}`).pid, 303);
+  assert.equal(started(), 2);
+});
+
 test("Windows: a console process is alive or gone, never suspended", () => {
   assert.deepEqual(terminalProcessState(77, { platform: "win32", isAlive: () => true }), { alive: true, suspended: false, zombie: false, pid: 77, state: "", tty: "" });
   assert.equal(terminalProcessState(77, { platform: "win32", isAlive: () => false }).alive, false);

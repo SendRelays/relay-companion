@@ -106,6 +106,34 @@ test("the async Claude sweep reports the same rows, finds moved transcripts in o
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test("only the transcripts of the Claude sessions that are listed are looked for and read", async () => {
+  resetSessionDirectoryCaches();
+  const root = fixture();
+  const configDir = path.join(root, "claude"), desktopDir = path.join(root, "desktop");
+  const project = path.join(configDir, "projects", "-work-relay");
+  fs.mkdirSync(project, { recursive: true });
+  fs.mkdirSync(desktopDir, { recursive: true });
+  const nowMs = Date.parse("2026-12-20T10:00:00Z");
+  const name = (i) => `019fa000-0000-7000-8000-000000000${String(i).padStart(3, "0")}`;
+  for (let i = 0; i < 270; i += 1) {
+    fs.writeFileSync(path.join(desktopDir, `local_${i}.json`), JSON.stringify({ cliSessionId: name(i), sessionId: `local_${i}`, title: `S${i}`, cwd: "/work/relay", lastActivityAt: nowMs - i * 60_000 }));
+    fs.writeFileSync(path.join(project, `${name(i)}.jsonl`), `${JSON.stringify({ type: "assistant", timestamp: "2026-12-19T10:00:00Z", message: { role: "assistant", stop_reason: "end_turn" } })}\n`);
+  }
+  const { open, access } = fs.promises;
+  const touched = new Set();
+  fs.promises.open = (file, ...rest) => { touched.add(path.basename(String(file))); return open.call(fs.promises, file, ...rest); };
+  fs.promises.access = (file, ...rest) => { touched.add(path.basename(String(file))); return access.call(fs.promises, file, ...rest); };
+  try {
+    const rows = await discoverClaudeSessionsAsync({ configDir, desktopDir, nowMs });
+    assert.deepEqual(rows.map((row) => row.nativeId), Array.from({ length: 250 }, (_, i) => name(i)), "the most recent, newest first");
+    assert.ok(rows.every((row) => row.nativeRef.transcriptPath && row.lastMessageAt === "2026-12-19T10:00:00.000Z"));
+    assert.equal([...touched].filter((file) => file.endsWith(".jsonl")).length, 250);
+  } finally {
+    Object.assign(fs.promises, { open, access });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("an idle Claude session says when work it left running was started, until that work ends", () => {
   const root = fixture();
   const configDir = path.join(root, "claude");
@@ -404,4 +432,24 @@ test("the Claude sweep keeps only the metadata fields it uses, so hundreds of he
   assert.equal(summary.rows, 250, "the directory still caps at 250 rows");
   assert.equal(summary.first, "Session 0", "the newest session still sorts first");
   assert.match(summary.desktopSessionId, /^local_/);
+});
+
+test("a Claude turn stopped by hand, or a command such as /model, does not leave the session working", () => {
+  resetSessionDirectoryCaches();
+  const root = fixture();
+  const file = path.join(root, "t.jsonl");
+  const rows = [];
+  const state = (...more) => {
+    rows.push(...more);
+    fs.writeFileSync(file, `${rows.map((row) => JSON.stringify({ timestamp: "2026-12-20T10:00:00Z", ...row })).join("\n")}\n`);
+    return readClaudeTranscriptActivity(file).state;
+  };
+  const user = (content) => ({ type: "user", message: { role: "user", content } });
+  assert.equal(state(user("Do it")), "active");
+  assert.equal(state(user([{ type: "text", text: "[Request interrupted by user]" }])), "idle");
+  assert.equal(state(user("Go on, but differently")), "active");
+  assert.equal(state(user([{ type: "text", text: "[Request interrupted by user for tool use]" }])), "idle");
+  assert.equal(state(user("<local-command-stdout>Set model</local-command-stdout>")), "idle");
+  assert.equal(state(user("[Request interrupted by user] is what it said. Why?")), "active");
+  fs.rmSync(root, { recursive: true, force: true });
 });

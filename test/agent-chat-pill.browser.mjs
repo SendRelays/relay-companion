@@ -113,6 +113,79 @@ try {
     await page.locator(".ac-row").waitFor();
     await page.close();
   }
+  { // The list keeps its rows between refreshes, whatever the words in them.
+    const page = await openPage();
+    const kept = await page.evaluate(async () => {
+      window.fixturePayload.relays[0].forHuman = window.fixturePayload.relays[0].title = `I don't know "why" & <so> on`;
+      onPayload(structuredClone(window.fixturePayload));
+      const row = document.querySelector("#relaysList .relay-arrival");
+      onPayload(structuredClone(window.fixturePayload));
+      return { said:document.getElementById("relaysList").innerText, same:row.isConnected };
+    });
+    assert.match(kept.said, /don't/);
+    assert.equal(kept.same, true, "an unchanged list is not rebuilt under the pointer");
+    await page.close();
+  }
+  { // Two chats: one's words, history and errors never reach the other.
+    const page = await openPage();
+    await page.evaluate(() => {
+      window.gates = {};
+      const other = { ...window.chat, id:"agc_2", guestName:"Dino Park", unreadCount:0 };
+      const line = (id, text) => ({ ...window.detail.messages[0], id, text, reply:"" });
+      window.answer = {};
+      window.held = new Set();
+      const api = async (method, id, input) => {
+        window.calls.push([method, id, input]);
+        const key = `${method}:${id}${input?.before ? ":before" : ""}`;
+        if (window.held.has(key)) await new Promise((resolve) => { (window.gates[key] ||= []).push(resolve); });
+        if (method === "agentChats") return { ok:true, result:{ chats:[window.chat, other] } };
+        if (method === "agentChatSend") return window.answer.send || { ok:true, result:{} };
+        if (method !== "agentChat") return { ok:true, result:{} };
+        if (input?.before) return { ok:true, result:{ chat:window.chat, hasMore:false, messages:[line("agm_old", "An old word from Andrew")] } };
+        return { ok:true, result:id === "agc_2" ? { chat:other, hasMore:false, messages:[line("agm_d", "Hello from Dino")] } : structuredClone({ ...window.detail, hasMore:true }) };
+      };
+      window.let = (key) => { window.held.delete(key); for (const go of window.gates[key] || []) go(); window.gates[key] = []; };
+      Object.defineProperty(window, "relay", { value:new Proxy(window.relay, { get:(t, k) => k === "agentChat" ? api : t[k] }), configurable:true });
+    });
+    const history = page.locator("#acHistory");
+    // The second chat is opened while the first still loads.
+    await page.evaluate(() => { window.held.add("agentChat:agc_1"); acOpen("agc_1"); acOpen("agc_2"); });
+    await page.evaluate(() => window.let("agentChat:agc_1"));
+    await history.getByText("Hello from Dino").waitFor({ timeout:2000 });
+    // Earlier messages: two taps, one page; and left for another chat, none.
+    await page.evaluate(() => acOpen("agc_1"));
+    await history.getByText("How should the clock feel").waitFor();
+    await page.evaluate(() => { window.held.add("agentChat:agc_1:before"); const tap = () => acClick(document.querySelector("[data-ac-earlier]")); tap(); tap(); });
+    await page.evaluate(() => window.let("agentChat:agc_1:before"));
+    await history.getByText("An old word").first().waitFor();
+    assert.equal(await history.getByText("An old word").count(), 1, "a double tap shows the page once");
+    await page.evaluate(() => { window.detail.messages.shift(); return acLoad(); });
+    assert.equal(await history.getByText("How should the clock feel").count(), 1, "a message pushed out of the newest page stays");
+    await page.evaluate(() => { acOpen("agc_2"); });
+    await history.getByText("Hello from Dino").waitFor();
+    await page.evaluate(() => acOpen("agc_1"));
+    await history.getByText("I like the red one").waitFor();
+    await page.evaluate(() => { window.held.add("agentChat:agc_1:before"); acClick(document.querySelector("[data-ac-earlier]")); acOpen("agc_2"); });
+    await history.getByText("Hello from Dino").waitFor();
+    await page.evaluate(() => window.let("agentChat:agc_1:before"));
+    await page.waitForTimeout(100);
+    assert.doesNotMatch(await history.innerText(), /An old word/, "one person's messages never show in another's chat");
+    // Words typed while a message sends stay in the box.
+    await page.locator("#acText").fill("First");
+    await page.evaluate(() => window.held.add("agentChatSend:agc_2"));
+    await page.locator("#acText").press("Enter");
+    await page.locator("#acText").fill("First and more");
+    await page.evaluate(() => window.let("agentChatSend:agc_2"));
+    await page.waitForFunction(() => document.getElementById("acText").value !== "First and more");
+    assert.equal(await page.locator("#acText").inputValue(), "and more");
+    // A send that fails is said in its own chat.
+    await page.evaluate(() => { window.answer.send = { ok:false, error:"Not sent." }; window.held.add("agentChatSend:agc_2"); });
+    await page.locator("#acText").press("Enter");
+    await page.evaluate(() => { acOpen("agc_1"); window.let("agentChatSend:agc_2"); });
+    await page.waitForTimeout(100);
+    assert.doesNotMatch(await page.locator("#acNote").innerText(), /Not sent/);
+    await page.close();
+  }
   if (process.env.RELAY_SHOTS) { // day theme
     const page = await openPage();
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });

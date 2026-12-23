@@ -800,9 +800,9 @@ test("both relay-list renders skip the DOM write when the markup is unchanged", 
   assert.ok(render.indexOf("peekListHtml === nextNotifHtml") < render.indexOf("relaysListEl.innerHTML = nextNotifHtml;"), "the banner guard must precede its write");
   assert.match(render, /relaysListEl\.innerHTML = nextNotifHtml;\n\s+peekListHtml = nextNotifHtml;/);
   // Conversation list.
-  assert.match(render, /if \(relaysListEl\.innerHTML === nextListHtml\) return;/); // topic list keeps main no-op guard
+  assert.match(render, /if \(listShows\(nextListHtml\)\) return;/);
   // The guard has to come BEFORE the write, or it guards nothing.
-  const guard = render.indexOf("=== nextListHtml) return;");
+  const guard = render.indexOf("listShows(nextListHtml)) return;");
   const write = render.indexOf("relaysListEl.innerHTML = nextListHtml;");
   assert.ok(guard > 0 && write > guard, "the guard must precede the write");
   // And nothing may assign the list innerHTML unguarded.

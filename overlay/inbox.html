@@ -7705,8 +7705,8 @@
     if (!relayId || !attachmentId) return;
     if (action === "open") { openAttachmentTarget(target); return; }
     if (action === "download") { downloadAttachmentKeys([key]); return; }
-    if (action === "reveal") { window.relay.revealAttachment?.(relayId, attachmentId); return; }
-    if (action === "copy") { window.relay.copyAttachmentImage?.(relayId, attachmentId); return; }
+    if (action === "reveal") { sayAttachmentOutcome(target, window.relay.revealAttachment?.(relayId, attachmentId)); return; }
+    if (action === "copy") { sayAttachmentOutcome(target, window.relay.copyAttachmentImage?.(relayId, attachmentId)); return; }
     if (action === "select") { setAttachmentSelection({ type:"enter", ids:attachmentGroupOf(target) }); return; }
     if (action === "reply" && replyTo) {
       if (threadEditTargets.has(roomAttachmentChat.key)) endThreadEdit(roomAttachmentChat.key);
@@ -7734,6 +7734,13 @@
     }).catch(() => markAttachmentFailed(target, "")).finally(() => setAttachmentBusy(target, false));
   }
 
+  // Reveal and Copy fetch the file first when it is not on this computer yet;
+  // a failure is said on the attachment, as Open says it.
+  function sayAttachmentOutcome(target, outcome) {
+    Promise.resolve(outcome).then((result) => {
+      if (result && result.ok === false) markAttachmentFailed(target, result.error || "");
+    }).catch(() => markAttachmentFailed(target, ""));
+  }
   function setAttachmentBusy(target, busy) {
     target.classList.toggle("opening", Boolean(busy));
   }
@@ -8172,6 +8179,9 @@
 
   // The room and Relay reader share roster lookup, chips and keyboard selection.
   function wireMentionComposer(field, mentionMenu, thread, initialValue, onDraftChange) {
+    // The room's composer outlives its repaints: it is listened to once, and a
+    // repaint only tells those listeners what they now belong to.
+    if (field.relayMentionRebind) { field.relayMentionRebind(mentionMenu, thread, initialValue, onDraftChange); return; }
     let mentionMatches = [];
     let mentionIndex = 0;
     let mentionStart = -1;
@@ -8218,6 +8228,17 @@
       }).catch(() => {}).finally(() => { mentionProviderStatusLoading = false; });
     };
     prepareMentionComposer(field, mentionOptions, initialValue);
+    field.relayMentionRebind = (menu, nextThread, value, draftChange) => {
+      mentionMenu = menu;
+      thread = nextThread;
+      onDraftChange = draftChange;
+      refreshParticipants();
+      mentionOptions = [
+        ...(payload.features?.agentMentions === true ? [ownedAgentMentionOption("claude"), ownedAgentMentionOption("codex")] : []),
+        ...participantMentions.values(),
+      ];
+      prepareMentionComposer(field, mentionOptions, value);
+    };
     const closeMentions = () => { mentionMatches = []; mentionStart = -1; mentionMenu?.classList.add("hidden"); };
     const chooseMention = (index) => {
       const option = mentionMatches[index];
@@ -8271,6 +8292,7 @@
       if (!mentionMenu?.contains(event.relatedTarget)) closeMentions();
     });
     field.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
       if (!mentionMatches.length || mentionMenu?.classList.contains("hidden")) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault(); event.stopImmediatePropagation();
@@ -9370,6 +9392,20 @@
     rowEl.classList.add("dwelled");
     dwelledRowEl = rowEl;
   }
+  // Whether the list already shows this markup. Asked of the parsed markup, not
+  // the string: esc() writes ' as &#39; and the browser reads it back as ', so
+  // one "don't" in a preview made every refresh rebuild every row, and a click
+  // that straddled a rebuild was lost. The verbs a resting pointer revealed are
+  // not part of what the rows say.
+  function listShows(markup) {
+    const next = document.createElement("template");
+    next.innerHTML = markup;
+    if (!dwelledRowEl) return relaysListEl.innerHTML === next.innerHTML;
+    const shown = relaysListEl.cloneNode(true);
+    for (const row of shown.querySelectorAll(".dwelled")) row.classList.remove("dwelled");
+    for (const verbs of shown.querySelectorAll(".tk-hoververbs")) verbs.remove();
+    return shown.innerHTML === next.innerHTML;
+  }
   function foldHoverRow() {
     relayLinkTooltip.hide();
     clearTimeout(hoverRestTimer); hoverRestTimer = null;
@@ -9625,7 +9661,7 @@
       : relaysLayout === "sent"
         ? sentRowsHtml(visible)
         : acListHtml(visible);
-    if (relaysListEl.innerHTML === nextListHtml) return;
+    if (listShows(nextListHtml)) return;
     const previousPositions = groupedTasks && !REDUCED
       ? new Map([...relaysListEl.querySelectorAll(".row")].map((row) => [row.dataset.id, row.getBoundingClientRect().top])) : null;
     foldHoverRow();
@@ -10832,7 +10868,9 @@
     });
     requestAnimationFrame(grow);
     field.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); onSend(); }
+      // Enter while an input method (Japanese, Chinese, Korean) is still
+      // building a word picks that word; it does not send.
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); onSend(); }
     });
     // grow() is bound to input, so a composer that survives a send must be told
     // to shrink back after its value is cleared out from under it.
@@ -11321,8 +11359,10 @@
   async function loadCompactPosts() {
     const id = sessionsState.compact.board;
     if (!id) return;
-    const { result } = await sessionsCall(window.relay.sessionsBoard, id);
+    const { result, error } = await sessionsCall(window.relay.sessionsBoard, id);
     if (sessionsState.compact.board !== id) return;
+    // One failed refresh is not an empty board: keep what is shown.
+    if (error && sessionsState.compact.postsFor === id) return;
     Object.assign(sessionsState.compact, { posts:Array.isArray(result?.posts) ? result.posts : [], postsFor:id });
   }
   // A screen of the small card, or back to its list; the page scrolls to the top.
@@ -13148,10 +13188,13 @@
   }
   function aeLoad({ force = false } = {}) {
     if (!aeOn()) return Promise.resolve(null);
-    if (ae.loading) return ae.loading;
+    // A read under way was asked before whatever just changed: a forced one
+    // asks again, and the older answer is dropped.
+    if (ae.loading && !force) return ae.loading;
     if (!force && ae.at && Date.now() - ae.at < AE_REFRESH_MS) return Promise.resolve(ae.overview);
-    ae.loading = (async () => {
+    const asked = (async () => {
       const result = await aeCall("autoExecuteOverview");
+      if (ae.loading !== asked) return ae.loading || ae.overview;
       const before = JSON.stringify([ae.overview, ae.error]);
       if (result.ok && result.result) { ae.overview = result.result; ae.error = ""; }
       else ae.error = result.error || "Couldn’t load Auto-execute.";
@@ -13161,7 +13204,8 @@
       if (JSON.stringify([ae.overview, ae.error]) !== before) aeRepaint();
       return ae.overview;
     })();
-    return ae.loading;
+    ae.loading = asked;
+    return asked;
   }
   // Repaint what is on screen. A box the person is typing in gets its words
   // and caret back from aeHydrate.
@@ -13368,7 +13412,7 @@
   // Auto-execute, because a chat belongs to a permission.
   const ACView = globalThis.RelayAgentChatView || null;
   const ac = {
-    chats:[], listAt:0, listLoading:false, id:"", detail:null, earlier:[], hasEarlier:null, error:"", loading:false, loadedAt:0,
+    chats:[], listAt:0, listLoading:false, id:"", detail:null, earlier:[], hasEarlier:null, earlierLoading:false, error:"", loading:false, loadedAt:0,
     open:new Set(), openFiles:new Set(), drafts:new Map(), answers:new Map(), menu:false, busy:false, busyTurn:"", turnError:null, sending:false, sendError:"", returnTo:"relays",
   };
   async function acCall(method, ...args) {
@@ -13404,9 +13448,18 @@
     ac.loading = true;
     const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
     const result = await acCall("agentChat", id, { dayStart:dayStart.toISOString() });
-    ac.loading = false; ac.loadedAt = Date.now();
-    if (ac.id !== id) return;
+    ac.loading = false;
+    // Another chat was opened meanwhile, and its own load was turned away.
+    if (ac.id !== id) { void acLoad(); return; }
+    ac.loadedAt = Date.now();
     if (result.ok && result.result?.chat) {
+      // The server sends the newest messages only: with earlier ones shown, a
+      // message each new one pushes out joins them instead of vanishing.
+      const oldest = result.result.messages[0]?.sentAt;
+      if (ac.earlier.length && oldest) {
+        const known = new Set([...ac.earlier, ...result.result.messages].map((message) => message.id));
+        ac.earlier = [...ac.earlier, ...(ac.detail?.messages || []).filter((message) => !known.has(message.id) && message.sentAt < oldest)];
+      }
       ac.detail = result.result; ac.error = "";
       if (result.result.chat.unreadCount > 0) void acCall("agentChatRead", id);
     } else ac.error = result.error || "Couldn’t load the chat.";
@@ -13483,10 +13536,14 @@
     ac.sending = true; ac.sendError = ""; acPaint();
     const result = await acCall("agentChatSend", id, { text, idempotencyKey:ac.sendKey.key });
     ac.sending = false;
-    if (!result.ok) { ac.sendError = result.error || "That didn’t reach Relay. Try again."; acPaint(); return; }
-    ac.sendKey = null; ac.drafts.delete(id); ac.follow = true;
+    if (!result.ok) { if (ac.id === id) ac.sendError = result.error || "That didn’t reach Relay. Try again."; acPaint(); return; }
+    ac.sendKey = null; ac.follow = true;
+    // Words added while it was sending stay: only what went is taken out.
+    const now = String(ac.drafts.get(id) || "");
+    const rest = now.trimStart().startsWith(text) ? now.trimStart().slice(text.length).trimStart() : now;
+    if (rest) ac.drafts.set(id, rest); else ac.drafts.delete(id);
     const box = document.getElementById("acText");
-    if (box && ac.id === id) box.value = "";
+    if (box && ac.id === id && box.value !== rest) box.value = rest;
     ac.loading = false;
     await acLoad();
     void acLoadList();
@@ -13549,9 +13606,13 @@
       return;
     }
     if (attr("data-ac-earlier") !== null) {
-      const first = acFullDetail()?.messages[0];
-      const result = first ? await acCall("agentChat", ac.id, { before:first.id }) : null;
-      if (result?.ok) {
+      const id = ac.id, first = acFullDetail()?.messages[0];
+      if (!first || ac.earlierLoading) return;
+      ac.earlierLoading = true;
+      const result = await acCall("agentChat", id, { before:first.id });
+      ac.earlierLoading = false;
+      if (ac.id !== id) return;
+      if (result.ok) {
         const history = document.getElementById("acHistory"), fromEnd = history.scrollHeight - history.scrollTop;
         ac.earlier = [...result.result.messages, ...ac.earlier]; ac.hasEarlier = result.result.hasMore;
         acPaint();
@@ -15256,6 +15317,9 @@
       scroller.scrollBy({ top:covered, behavior:reduce ? "auto" : "smooth" });
     });
   }
+  function roomOnScreen(stateKey) {
+    return document.getElementById("thRows")?.dataset.roomFollowKey === String(stateKey);
+  }
   // Ending an edit, saved or not, gives the composer back what it had.
   function endThreadEdit(stateKey) {
     if (!threadEditTargets.has(stateKey)) return;
@@ -15264,7 +15328,9 @@
     threadEditStash.delete(stateKey);
     threadComposerDrafts.set(stateKey, stashed);
     renderThreadDetail();
-    const box = document.getElementById("thQrInput");
+    // Saving takes a moment: the person may be in another room by now, and its
+    // composer is not this one's.
+    const box = roomOnScreen(stateKey) ? document.getElementById("thQrInput") : null;
     if (box) { box.value = stashed; box.relayResize?.(); box.focus(); }
   }
   // The cancel control lives on the composer's reply face, which is inserted
@@ -16333,10 +16399,13 @@
             return;
           }
           acceptOutboxReceipt(res, idempotencyKey);
-          input.value = "";
-          input.relayResize?.();
-          input.relayLongPasteReset?.();
-          readerHumanDrafts.delete(String(r.id));
+          // Words typed while it was on its way are the next message.
+          if (String(input.value || "").trim() === text) {
+            input.value = "";
+            input.relayResize?.();
+            input.relayLongPasteReset?.();
+            readerHumanDrafts.delete(String(r.id));
+          }
           readerQuoteTargets.delete(String(r.id));
           // "Queued" would be a lie the instant the network is fine, and "Sent"
           // would be one while it is not. The message's own bubble carries the
@@ -22134,7 +22203,8 @@
       thQrInput.relayLongPasteParty = thread.groupName || thread.party || chatRoom?.name || "them";
       let thReplySending = false;
       const mentionMenu = document.getElementById("thMentionMenu");
-      thQrInput.addEventListener("keydown", (event) => {
+      thQrInput.relayThreadKeys = (event) => {
+        if (event.isComposing) return;
         // Esc leaves an edit with the old words back where they were; ↑ in an
         // empty composer edits your last text, as chat apps do.
         if (event.key === "Escape" && threadEditTargets.has(threadStateKey)) {
@@ -22145,7 +22215,11 @@
           const last = [...(thread.msgs || [])].reverse().find((item) => canEditMessage(item, Boolean(item.mine || item.direction === "out")));
           if (last) { event.preventDefault(); event.stopImmediatePropagation(); beginThreadEdit(threadStateKey, last.id, last); return; }
         }
-      }, true);
+      };
+      if (!thQrInput.dataset.keysWired) {
+        thQrInput.dataset.keysWired = "1";
+        thQrInput.addEventListener("keydown", (event) => thQrInput.relayThreadKeys(event), true);
+      }
       wireMentionComposer(thQrInput, mentionMenu, thread, threadDraft,
         (value) => threadComposerDrafts.set(threadStateKey, value));
       // While the composer is editing one of your texts, Relay is Save: the
@@ -22380,7 +22454,7 @@
           renderThreadDetail();
           // The composer is no longer rebuilt from the draft store, so put
           // the words back into the live field itself.
-          const restored = document.getElementById("thQrInput");
+          const restored = roomOnScreen(threadStateKey) ? document.getElementById("thQrInput") : null;
           if (restored) {
             restored.value = text;
             restored.relayResize?.();
@@ -27084,25 +27158,39 @@
   const STALL_MS = 250;
   let lastRenderCostMs = 0;
   let frameWatchStats = () => ({ active:false, ticks:0 });
+  // The gaps worth reporting. Chromium draws a window nobody can see (screen off,
+  // covered) once a second, on the second: that is no freeze, and written down as
+  // one it filled perf.log with 3,600 lines an hour. One gap of a second waits
+  // for the next frame, and is dropped when that one took a second too.
+  function frameStallFilter(report, stallMs) {
+    let held = null, throttled = false;
+    return (gap, details) => {
+      const second = gap > 980 && gap < 1050;
+      if (second && (held || throttled)) { held = null; throttled = true; return; }
+      throttled = false;
+      if (held) { report(held); held = null; }
+      if (gap <= stallMs) return;
+      if (second) held = details(); else report(details());
+    };
+  }
   (function installFrameWatcher() {
     let watchRaf = null;
     let last = 0;
     let ticks = 0;
+    const stalled = frameStallFilter((details) => window.relay.reportStall?.(details), STALL_MS);
     function tick(now) {
       if (!rendererSurfaceActive()) { watchRaf = null; return; }
       const gap = now - last;
       last = now;
       ticks += 1;
-      if (gap > STALL_MS && window.relay.reportStall) {
-        window.relay.reportStall({
-          ms: gap,
-          kind: "frame",
-          rows: relaysListEl ? relaysListEl.children.length : 0,
-          animating: Boolean(raf),
-          collapsed,
-          lastRenderMs: lastRenderCostMs,
-        });
-      }
+      stalled(gap, () => ({
+        ms: gap,
+        kind: "frame",
+        rows: relaysListEl ? relaysListEl.children.length : 0,
+        animating: Boolean(raf),
+        collapsed,
+        lastRenderMs: lastRenderCostMs,
+      }));
       watchRaf = requestAnimationFrame(tick);
     }
     function setActive(active) {

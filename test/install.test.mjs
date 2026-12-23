@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { canSymlink } from "./helpers/symlinks.mjs";
 
 // No test probes this machine's own Codex binaries unless it names them.
@@ -26,6 +26,7 @@ import {
   stableNodePath,
   ensureWindowsHiddenLauncher,
   windowsHiddenLauncherPath,
+  windowsHiddenLauncherVbs,
   windowsTaskAction,
   windowsTaskXml,
   windowsAutostartTaskStatus,
@@ -34,6 +35,7 @@ import {
   writeCodexMcpConfig,
   probeCodexConfig,
 } from "../src/install.js";
+import { rotateLogIfLarge } from "../src/log-rotate.js";
 
 test("Windows task status distinguishes a missing task from an unavailable scheduler query", () => {
   const missing = windowsAutostartTaskStatus({
@@ -1077,6 +1079,48 @@ test("ensureWindowsHiddenLauncher bakes the command into a per-task UTF-16 shim"
   assert.match(written[0].body, /shell\.Run ".*", 0, False/);
   // VBScript escapes a quote by doubling it, and every quote in the command is quoted.
   assert.match(written[0].body, /shell\.Run """C:\\Windows\\cmd\.exe"" \/d \/s \/c """"C:\\Users\\José\\node\.exe"" ""daemon"" >> ""C:\\log"" 2>&1""", 0, False/);
+});
+
+test("the Windows shim moves an oversized log aside before it starts the service", { skip: process.platform !== "win32" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-José-log-"));
+  const log = path.join(dir, "daemon.log");
+  const script = path.join(dir, "shim.vbs");
+  const done = path.join(dir, "started");
+  const wscript = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wscript.exe");
+  const start = async () => {
+    fs.rmSync(done, { force: true });
+    fs.writeFileSync(script, `\ufeff${windowsHiddenLauncherVbs(`cmd.exe /d /s /c "echo up> "${done}""`, log)}`, "utf16le");
+    execFileSync(wscript, ["//B", "//Nologo", script], { windowsHide: true });
+    for (let i = 0; i < 100 && !fs.existsSync(done); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(fs.existsSync(done), "the service starts whatever became of the log");
+  };
+  try {
+    fs.writeFileSync(log, "small\n");
+    await start();
+    assert.equal(fs.readFileSync(log, "utf8"), "small\n", "a log under the limit stays");
+
+    fs.writeFileSync(`${log}.1`, "older archive\n");
+    fs.writeFileSync(log, Buffer.alloc(8 * 1024 * 1024 + 1, 0x61));
+    await start();
+    assert.equal(fs.existsSync(log), false, "the oversized log was moved");
+    assert.equal(fs.statSync(`${log}.1`).size, 8 * 1024 * 1024 + 1);
+
+    // cmd's >> denies writers for as long as the service runs.
+    fs.writeFileSync(log, Buffer.alloc(8 * 1024 * 1024 + 1, 0x62));
+    const holder = spawn("cmd.exe", ["/d", "/s", "/c", `"ping -n 30 127.0.0.1 >> "${log}""`], { windowsVerbatimArguments: true, windowsHide: true });
+    try {
+      for (let i = 0; i < 100 && fs.statSync(log).size === 8 * 1024 * 1024 + 1; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      const result = rotateLogIfLarge(log);
+      assert.equal(result.reason, "held-open", "the running daemon cannot shorten it");
+      assert.equal(fs.statSync(`${log}.1`).size, 8 * 1024 * 1024 + 1, "and leaves the archive alone");
+      await start();
+      assert.ok(fs.existsSync(log), "a log an old service still holds stays where it is");
+    } finally {
+      execFileSync("taskkill", ["/PID", String(holder.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
 test("each Windows service gets its own shim so the two tasks cannot overwrite each other", () => {

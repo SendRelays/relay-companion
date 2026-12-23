@@ -20,6 +20,14 @@
 //   so peak disk is maxBytes + keepBytes per log. That is the price of not
 //   owning the descriptor, and it is small at these sizes.
 //
+//   Windows is the exception: cmd.exe's `>>` opens the file so that no other
+//   handle may write to it, and truncating it fails with EBUSY for as long as
+//   the service runs (measured 2026-12-23: daemon.log stood at 41 MB, and every
+//   hourly check rewrote its archive and changed nothing). There the launcher
+//   script moves an oversized log aside before it starts the service
+//   (windowsHiddenLauncherVbs in install.js), and the check here trims that
+//   archive to the same tail.
+//
 // WHY AT ALL: an update that can never complete retried every two minutes
 // indefinitely and grew one user's daemon.log to 40 MB (field report, Shane
 // 2026-08-11). The retry loop is fixed separately in auto-update.js, but an
@@ -79,6 +87,12 @@ export function rotateLogIfLarge(
     return { file, rotated: false, reason: "missing" };
   }
   if (size <= maxBytes) return { file, rotated: false, reason: "under-limit", size };
+  // A log that cannot be shortened now keeps its archive as it is.
+  try {
+    fsImpl.closeSync(fsImpl.openSync(file, "r+"));
+  } catch {
+    return { file, rotated: false, reason: "held-open", size };
+  }
 
   // Read only the tail we intend to keep — never the whole (possibly 40 MB) file.
   const keep = Math.max(0, Math.min(keepBytes, size));
@@ -130,6 +144,35 @@ export function rotateLogIfLarge(
   return { file, rotated: true, size, keptBytes: tail.length, archive };
 }
 
+/**
+ * Keep only the tail of an archive the Windows launcher moved aside whole.
+ * Nothing holds an archive open, so it can be rewritten in place.
+ */
+export function trimArchive(archive, { keepBytes = DEFAULT_KEEP_BYTES, fsImpl = fs } = {}) {
+  let fd = null;
+  try {
+    const { size } = fsImpl.statSync(archive);
+    if (size <= keepBytes) return false;
+    fd = fsImpl.openSync(archive, "r");
+    const buf = Buffer.alloc(keepBytes);
+    let tail = buf.subarray(0, fsImpl.readSync(fd, buf, 0, keepBytes, size - keepBytes));
+    fsImpl.closeSync(fd);
+    fd = null;
+    const nl = tail.indexOf(0x0a);
+    if (nl >= 0 && nl + 1 < tail.length) tail = tail.subarray(nl + 1);
+    fsImpl.writeFileSync(archive, tail);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fsImpl.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
 export function rotateLogs({
   files = defaultLogPaths(),
   maxBytes = DEFAULT_MAX_LOG_BYTES,
@@ -140,6 +183,7 @@ export function rotateLogs({
   for (const file of files) {
     let result;
     try {
+      trimArchive(`${file}.1`, { keepBytes });
       result = rotateLogIfLarge(file, { maxBytes, keepBytes });
     } catch (error) {
       result = { file, rotated: false, reason: "threw", detail: error?.message || String(error) };

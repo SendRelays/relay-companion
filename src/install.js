@@ -23,6 +23,7 @@ import { codexCliPath } from "./capabilities.js";
 import installedApps from "./installed-apps.cjs";
 import { READ_ONLY_RELAY_TOOL_NAMES } from "./tool-permissions.js";
 import { deleteInstallationAuthorizationCredentials } from "./installation-authorization.js";
+import { DEFAULT_MAX_LOG_BYTES } from "./log-rotate.js";
 import applicationOwnership from "../bootstrap/application-owner.cjs";
 import {
   ACTIVE_UPDATE_WORKER_ENV,
@@ -2695,7 +2696,7 @@ export function windowsTaskAction(executable, args = [], logPath = null, comspec
  * rule (a doubled quote), and the file is UTF-16, so no console codepage can corrupt
  * a non-ASCII install path (C:\Users\José) the way a .cmd or .bat would.
  */
-export function windowsHiddenLauncherVbs(commandLine) {
+export function windowsHiddenLauncherVbs(commandLine, logPath = null) {
   // VBScript literal: "" is one quote. Nothing else needs escaping here.
   const literal = `"${String(commandLine).replaceAll('"', '""')}"`;
   return [
@@ -2704,9 +2705,39 @@ export function windowsHiddenLauncherVbs(commandLine) {
     "Option Explicit",
     "Dim shell",
     'Set shell = CreateObject("WScript.Shell")',
+    ...windowsLogRotationVbs(logPath),
     `shell.Run ${literal}, 0, False`,
     "",
   ].join("\r\n");
+}
+
+// The one moment nothing holds the log: cmd's `>>` locks it for as long as the
+// service runs, so log-rotate.js cannot shorten it on Windows. Any failure here
+// (an old service still holds it) leaves the log alone and starts the service.
+function windowsLogRotationVbs(logPath) {
+  if (!logPath) return [];
+  const quoted = (file) => `"${String(file).replaceAll('"', '""')}"`;
+  const log = quoted(logPath);
+  const archive = quoted(`${logPath}.1`);
+  const moved = quoted(`${logPath}.moved`);
+  return [
+    "On Error Resume Next",
+    "Dim files, size",
+    "size = 0",
+    'Set files = CreateObject("Scripting.FileSystemObject")',
+    `size = files.GetFile(${log}).Size`,
+    `If size > ${DEFAULT_MAX_LOG_BYTES} Then`,
+    `  files.DeleteFile ${moved}, True`,
+    "  Err.Clear",
+    // Only a log that can be moved may replace the archive.
+    `  files.MoveFile ${log}, ${moved}`,
+    "  If Err.Number = 0 Then",
+    `    files.DeleteFile ${archive}, True`,
+    `    files.MoveFile ${moved}, ${archive}`,
+    "  End If",
+    "End If",
+    "On Error Goto 0",
+  ];
 }
 
 /** Stable per-task shim, e.g. `~/.relay/relay-companion-daemon.vbs`. */
@@ -2725,6 +2756,7 @@ export function ensureWindowsHiddenLauncher({
   homeDir = os.homedir(),
   taskName = "Relay Service",
   commandLine = "",
+  logPath = null,
   systemRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows",
   runCommand = run,
   writeFile = fs.writeFileSync,
@@ -2744,7 +2776,7 @@ export function ensureWindowsHiddenLauncher({
     // UTF-16 with a BOM. The script host reads a BOM-less .vbs as the ANSI codepage,
     // which mangles any non-ASCII character in an install path; the BOM removes the
     // guess. Same reason the updater writes its .ps1 this way.
-    writeFile(vbsPath, `\ufeff${windowsHiddenLauncherVbs(commandLine)}`, "utf16le");
+    writeFile(vbsPath, `\ufeff${windowsHiddenLauncherVbs(commandLine, logPath)}`, "utf16le");
   } catch {
     return null;
   }
@@ -2977,7 +3009,7 @@ function installWindowsLogonTask({
   const action = windowsTaskAction(executable, args, logPath);
   // Null when Windows Script Host is unavailable: the task still registers, it just
   // shows its console window the way it did before.
-  const launcher = ensureLauncher({ homeDir, taskName, commandLine: action });
+  const launcher = ensureLauncher({ homeDir, taskName, commandLine: action, logPath });
   const xml = windowsTaskXml(executable, args, logPath, process.env.ComSpec || "cmd.exe", undefined, launcher);
   const xmlPath = path.join(os.tmpdir(), `relay-task-${process.pid}-${Math.random().toString(16).slice(2)}.xml`);
   // schtasks reads task XML as UTF-16 on every supported Windows version. The

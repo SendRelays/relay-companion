@@ -178,7 +178,7 @@ export async function runTaskCheckInSweep({
  * A session operation carrying the person's answer to a check-in
  * (input.taskCheckIn). Returns false for any other operation.
  */
-export async function runTaskCheckInReply(client, operation, claimToken, { log = () => {}, recordEvidence, runTurn } = {}) {
+export async function runTaskCheckInReply(client, operation, claimToken, { log = () => {}, recordEvidence, runTurn, recovery = null } = {}) {
   const input = operation?.input || {};
   const meta = input.taskCheckIn;
   if (operation?.kind !== "start" || !meta || typeof meta !== "object" || !meta.nativeSessionId || !meta.taskRelayId) return false;
@@ -192,6 +192,14 @@ export async function runTaskCheckInReply(client, operation, claimToken, { log =
     inReplyToRelayId: meta.replyRelayId,
     idempotencyKey: key,
   });
+  // Offered again after the session already had it (Relay restarted, or was
+  // offline when the turn ended). Its work is done or under way: never twice.
+  if (["handed_off", "applied"].includes(recovery?.previousState)) {
+    const why = "The session got your reply, but Relay lost track of it before it answered. Open the session to see where it got to.";
+    await answer({ forHuman: why }, `reply-failed-${meta.replyRelayId}`).catch(() => {});
+    await recordEvidence(client, operation.id, claimToken, "failed", {}, why).catch(() => {});
+    return true;
+  }
   let delivered = false;
   try {
     const result = await runTurn({

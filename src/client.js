@@ -5,6 +5,7 @@ import { COMPANION_TELEMETRY_HEADER, companionFleetTelemetryHeader, companionFle
 import { provisionDiagnostics } from "./diagnostics-authorization.js";
 import { applicationTelemetryHeader } from "./application-telemetry.js";
 import { readContext, recordReadTiming, readTimeout } from "./read-context.js";
+import { quietRepeats } from "./repeat-log.js";
 import { connectionFailureCode, requestAbandoned, requestAnswered, requestFailed, requestStarted } from "./connection-health.js";
 
 const { installationKey: currentInstallationKey, machineKey: currentMachineKey } = createRequire(import.meta.url)("./installation-key.cjs");
@@ -183,6 +184,8 @@ function noteTransportFailure(error, at = Date.now()) {
 export function relayTransportHealth() {
   return { ...transportHealth };
 }
+
+const warnTransport = quietRepeats((message) => console.warn(message));
 
 function recordTransportFailure(error, attempts) {
   const { code, name } = transportFailureDetails(error);
@@ -392,7 +395,7 @@ export class RelayClient {
         retireRelayTransport(transportRef.current);
         const retrying = retryable && attempts === 1 && !receivedHeaders && Date.now() < deadline;
         const cause = recordTransportFailure(error, attempts);
-        console.warn(
+        warnTransport(
           `[relay] API transport ${retrying ? "interrupted" : "failed"}: ${cause}; `
           + (retrying ? `retrying ${method} once with a fresh connection` : `${method} was not retried`),
         );
@@ -521,8 +524,8 @@ export class RelayClient {
     return this.#req("POST", "/v1/sessions/edits", { sessions });
   }
 
-  publishSessionObservations(observations, controller) {
-    return this.#req("POST", "/v1/sessions/observations", { observations, controller });
+  publishSessionObservations(observations, controller, unchangedSessionIds = []) {
+    return this.#req("POST", "/v1/sessions/observations", { observations, controller, ...(unchangedSessionIds.length ? { unchangedSessionIds } : {}) });
   }
 
   createSessionOperation(payload) {

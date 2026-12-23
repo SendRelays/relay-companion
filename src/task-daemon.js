@@ -19,6 +19,7 @@ import {
 } from "./notifications.js";
 import { companionPackageRoot, createAutoUpdater, currentCompanionVersion } from "./auto-update.js";
 import { startLogRotation } from "./log-rotate.js";
+import { quietRepeats } from "./repeat-log.js";
 import { createLoopWatch } from "./loop-watch.js";
 import { reportMemoryCrash, startLine } from "./memory-crash.js";
 import { scanReport } from "./scan-report.js";
@@ -862,7 +863,7 @@ async function runTaskDaemonImpl({ intervalMs = 4000, health } = {}) {
   });
   // Start update maintenance BEFORE any network/authentication dependency. It has its
   // own registry retry/backoff and remains independent from the receiver loop.
-  const log = (m) => console.log(`[relay] ${new Date().toISOString()} ${m}`);
+  const log = quietRepeats((m) => console.log(`[relay] ${new Date().toISOString()} ${m}`));
   migratePersistedContentFields({ log });
   // The inbox worker is the one receive path for every account, developer or
   // not: it polls the ordinary inbox (pollOrdinaryRelayOnce), where Relays and

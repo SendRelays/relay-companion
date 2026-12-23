@@ -367,6 +367,7 @@ test("an unobserved Claude Desktop socket handoff refreshes only that stale sess
   let refreshes = 0;
   const result = await processTaskCompletionWakes({
     stateFile,
+    platform: "darwin",
     discover: () => [origin],
     sendClaude: async (socket, prompt) => {
       sends.push(socket);
@@ -385,6 +386,33 @@ test("an unobserved Claude Desktop socket handoff refreshes only that stale sess
   assert.deepEqual(sends, [staleSocket, freshSocket]);
   assert.equal(refreshes, 1);
   assert.equal(readTaskCompletionWakeState(stateFile).completions.relay_completion_stale_claude.state, "delivered");
+});
+
+test("on Windows an unobserved note never closes the person's Claude session, and a held one is not sent again", async () => {
+  const dir = tempDir("relay-completion-windows-claude-");
+  const stateFile = path.join(dir, "wake.json");
+  const transcript = path.join(dir, "claude.jsonl");
+  const socket = path.join(dir, "live.sock");
+  fs.writeFileSync(socket, "live");
+  writeJsonLines(transcript, [assistant()]);
+  const origin = { provider: "claude", nativeId: "claude-windows", cwd: dir, nativeRef: { transcriptPath: transcript, messagingSocketPath: socket, pid: 4242, entrypoint: "claude-desktop" } };
+  seedCompletion({ stateFile, origin, completionRelayId: "relay_completion_windows" });
+  let at = Date.now(), sends = 0, hold = false;
+  const pass = () => processTaskCompletionWakes({
+    stateFile, platform: "win32", discover: () => [origin], now: () => at,
+    sendClaude: async () => {
+      sends += 1;
+      if (hold) fs.appendFileSync(transcript, `${JSON.stringify({ type: "system", content: "Held peer message" })}\n`);
+    },
+    refreshClaude: async () => assert.fail("the session must not be closed"),
+  });
+  assert.equal((await pass())[0].reason, "claude-delivery-unobserved");
+  hold = true;
+  at += 31 * 60_000;
+  assert.equal((await pass())[0].reason, "claude-holds-message");
+  at += 60 * 60_000;
+  await pass();
+  assert.equal(sends, 2);
 });
 
 test("two concurrent workers claim a completion once", async () => {

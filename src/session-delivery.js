@@ -426,6 +426,10 @@ async function waitForPrompt(filePath, offset, prompt, { timeoutMs = 15_000, pol
   const containsPrompt = () => appendedText(filePath, offset).split("\n").some(line => {
     try {
       const row = JSON.parse(line);
+      // Claude records a message from its inbox socket as a "peer" row marked
+      // meta, and one that arrives during a turn as queued first.
+      if (row.type === "queue-operation" && row.operation === "enqueue") return String(row.content || "").includes(prompt);
+      if (row.type === "user" && row.origin?.kind === "peer") row.isMeta = false;
       const message = row.type === "user" ? row.message : row.type === "response_item" ? row.payload : null;
       if (!message || message.role !== "user" || row.isMeta) return false;
       const content = message.content;
@@ -646,7 +650,9 @@ async function deliverClaude(target, prompt, options = {}) {
   }
   const socketPath = String(target.nativeRef?.messagingSocketPath || "");
   let adapter;
-  if (socketPath && fs.existsSync(socketPath)) {
+  // Looked for once: on Windows each look takes one of the pipe's few openings,
+  // and a second one straight after can find none left.
+  if (socketPath && (options.requireLiveSocket || fs.existsSync(socketPath))) {
     const pid = target.nativeRef?.pid;
     if (pid) {
       const processState = (options.processState || terminalProcessState)(pid);

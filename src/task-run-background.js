@@ -113,7 +113,29 @@ export async function taskRunState(client, taskId) {
 }
 const finished = (state) => state?.state === "done" || state?.state === "closed";
 
-/** A Relay to the person themselves: only they see it. Never throws. */
+/** The server answered and said no: asking again gets the same answer. Anything else is a connection that may come back. */
+const refused = (error) => Number(error?.status) >= 400 && Number(error?.status) < 500 && ![401, 408, 425, 429].includes(Number(error.status));
+
+const MAX_STATE_DELAY_MS = 5 * 60_000;
+const STATE_TRIES = 300; // about a day
+/**
+ * The same, waiting for the server while it cannot be reached. "Could not ask"
+ * is not "still open": it had the person told that a finished Task stopped
+ * early, and an agent told to carry on with one.
+ */
+async function knownTaskState(client, taskId, { sleep, log = () => {}, giveUp = () => false }) {
+  let delay = RETRY_DELAY_MS;
+  for (let tries = 1; ; tries += 1) {
+    try { return await client.taskRunState(taskId); } catch (error) {
+      if (refused(error) || tries >= STATE_TRIES || giveUp()) return null;
+      if (tries === 1) log(`background Task run ${taskId}: waiting to ask Relay about the Task (${error?.message || error})`);
+    }
+    await sleep(delay);
+    delay = Math.min(delay * 2, MAX_STATE_DELAY_MS);
+  }
+}
+
+/** A Relay to the person themselves: only they see it. Never throws; answers false when it may still get through later. */
 export async function tellThePerson(client, { key, title, forHuman, forAgent }, log = () => {}) {
   // Every send needs an idempotency key: without one the server refuses it
   // (invalid_request) and the person never hears how the run ended. The same
@@ -129,14 +151,61 @@ export async function tellThePerson(client, { key, title, forHuman, forAgent }, 
       idempotencyKey: id,
       source: { host: "relay-companion", clientMessageId: id },
     });
+    return true;
   } catch (error) {
     log(`background Task run: could not tell the person (${error?.message || error})`);
+    return refused(error);
   }
 }
 
 async function markStopped(client, run, log) {
-  try { await client.taskStopped(run.taskId, { idempotencyKey: `remote-background-stop:${run.nativeId}:${run.attempts}` }); }
-  catch (error) { log(`background Task run ${run.taskId}: could not mark it stopped (${error?.message || error})`); }
+  try {
+    await client.taskStopped(run.taskId, { idempotencyKey: `remote-background-stop:${run.nativeId}:${run.attempts}` });
+    return true;
+  } catch (error) {
+    log(`background Task run ${run.taskId}: could not mark it stopped (${error?.message || error})`);
+    return refused(error);
+  }
+}
+
+// How a run ended, kept in its record until Relay has it. A run often ends
+// because the network went, and then the Task read "In progress" for good and
+// the person heard nothing.
+const REPORT_RETRY_MS = 30_000;
+let reportsDueAt = 0; // a record left by the last process is looked for once
+async function report(client, run, message, log) {
+  const saved = writeBackgroundRun({ ...run, report: { message: message || null } });
+  await sendReport(client, saved, log);
+  return saved;
+}
+async function sendReport(client, run, log) {
+  // Both carry the same key every time, so what did arrive is not repeated.
+  const sent = (await markStopped(client, run, log)) && (!run.report.message || (await tellThePerson(client, run.report.message, log)));
+  if (sent) {
+    const now = readBackgroundRun(run.taskId);
+    if (now?.report && now.attempts === run.attempts) writeBackgroundRun({ ...now, report: undefined });
+  } else reportsDueAt = Math.min(reportsDueAt, Date.now() + REPORT_RETRY_MS);
+  return sent;
+}
+
+let sendingReports = false;
+/** Called with every pass of the background service: send the reports that did not get through. */
+export async function sendBackgroundRunReports({ client, log = () => {}, now = Date.now, runs = listBackgroundRuns }) {
+  if (sendingReports || now() < reportsDueAt) return;
+  sendingReports = true;
+  reportsDueAt = Infinity;
+  try {
+    for (const run of runs()) {
+      if (!run?.report || run.state === "running" || !run.taskId || !run.nativeId) continue;
+      let state;
+      try { state = await client.taskRunState(run.taskId); } catch (error) {
+        if (!refused(error)) { reportsDueAt = now() + REPORT_RETRY_MS; return; }
+      }
+      // Finished since, by hand or by another agent: there is nothing to report.
+      if (finished(state)) { removeBackgroundRun(run.taskId); continue; }
+      await sendReport(client, run, log);
+    }
+  } finally { sendingReports = false; }
 }
 
 /** False when a Claude run ended before anything was written: there is nothing to open or to carry on. */
@@ -172,20 +241,17 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
   const stopAsked = () => readBackgroundRun(run.taskId)?.stopRequested === true;
   // The person pressed Stop on the Task: they know, so nobody is told.
   const stopped = async () => {
-    const saved = writeBackgroundRun({ ...run, state: "ended", stopRequested: undefined });
-    await markStopped(client, saved, log);
+    await report(client, { ...run, state: "ended", stopRequested: undefined }, null, log);
     return over("stopped");
   };
   const ended = async (result) => {
-    const state = await taskRunState(client, run.taskId);
+    const state = await knownTaskState(client, run.taskId, { sleep, log, giveUp: stopAsked });
     if (finished(state)) { removeBackgroundRun(run.taskId); return over("finished"); }
     if (stopAsked()) return stopped();
     // The agent ended its turn with the Task still open: it is waiting on the
     // person, or gave up. Its conversation is in the app now.
-    const saved = writeBackgroundRun({ ...run, state: "ended" });
-    await markStopped(client, saved, log);
     const said = gist(result?.text);
-    await tellThePerson(client, {
+    await report(client, { ...run, state: "ended" }, {
       key: `${run.nativeId}:ended:${run.attempts}`,
       title: "Task stopped before it was done",
       forHuman: `The agent working on "${title}" stopped before finishing it.${said ? ` What it said last: "${said}"` : ""} Its conversation is in ${where}, where you can carry on with it${here ? "" : ", or run the Task again from your phone to have it continue"}.`,
@@ -201,7 +267,8 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
       // happens and the run is still recorded as running: the next start
       // picks it up instead.
       await sleep(RETRY_DELAY_MS);
-      const state = await taskRunState(client, run.taskId);
+      // Without a connection the agent would only be cut off again.
+      const state = await knownTaskState(client, run.taskId, { sleep, log, giveUp: stopAsked });
       if (finished(state)) { removeBackgroundRun(run.taskId); return over("finished"); }
       if (stopAsked()) return stopped();
       log(`background Task run ${run.taskId} was cut off (${reason}); continuing it`);
@@ -212,13 +279,11 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
         return followBackgroundRun({ client, config, run: { ...run, attempts: (Number(run.attempts) || 1) + 1 }, done: Promise.reject(retryError), start, log, sleep });
       }
     }
-    const saved = writeBackgroundRun({ ...run, state: "failed", error: reason });
-    await markStopped(client, saved, log);
     const app = appLabel(run.provider);
     const signIn = signedOutError(error)
       ? ` ${app} is signed out on ${computerName(config)}: sign in there (in Relay, open You › Your AIs and choose Sign in under ${app}, or ${run.provider === "codex" ? "run codex login in a terminal" : "run claude in a terminal and type /login"}), then ${here ? "press Execute on the Task again" : "run the Task again from your phone"}.`
       : ` What it had done so far is in ${where}. ${here ? "Press Execute on the Task again" : "Run the Task again from your phone"} to have it carry on.`;
-    await tellThePerson(client, {
+    await report(client, { ...run, state: "failed", error: reason }, {
       key: `${run.nativeId}:failed:${run.attempts}`,
       title: "Task could not finish running",
       forHuman: `"${title}" stopped running before it was done: ${reason.replace(/\.?$/, ".")}${signIn}`,
@@ -234,7 +299,7 @@ export function followBackgroundRun({ client, config, run, done, start, log = ()
 
 /** Continue the recorded conversation in the background, then follow it. */
 export async function continueBackgroundRun({ client, config, run, start, prompt, log = () => {}, sleep }) {
-  const next = writeBackgroundRun({ ...run, state: "running", attempts: (Number(run.attempts) || 1) + 1, error: null, stopRequested: undefined });
+  const next = writeBackgroundRun({ ...run, state: "running", attempts: (Number(run.attempts) || 1) + 1, error: null, stopRequested: undefined, report: undefined });
   // Running again: Claude's app must not be shown it meanwhile.
   clearClaudeHandoff(run.nativeId);
   const { done } = await start(next, prompt);
@@ -257,19 +322,20 @@ let resumedThisProcess = false;
  * Once per Relay process: pick up every background run that was still going
  * when Relay last stopped. Runs whose Task is finished are forgotten.
  */
-export async function resumeBackgroundTaskRuns({ client, config, start, allowed = () => true, log = () => {}, runs = listBackgroundRuns, force = false }) {
+export async function resumeBackgroundTaskRuns({ client, config, start, allowed = () => true, log = () => {}, runs = listBackgroundRuns, force = false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   if (resumedThisProcess && !force) return [];
   resumedThisProcess = true;
   const picked = [];
   for (const run of runs()) {
     if (run?.state !== "running" || !run.taskId || !run.nativeId) continue;
-    const state = await taskRunState(client, run.taskId);
+    // Relay often starts before the network does.
+    const state = await knownTaskState(client, run.taskId, { sleep, log, giveUp: () => readBackgroundRun(run.taskId)?.stopRequested === true });
     if (finished(state)) {
       removeBackgroundRun(run.taskId);
       runIsOver({ config, run, outcome: "finished", log });
       continue;
     }
-    if (run.stopRequested) {
+    if (run.stopRequested || readBackgroundRun(run.taskId)?.stopRequested) {
       await followBackgroundRun({ client, config, run, done: Promise.reject(new Error("The person stopped it.")), start, log });
       continue;
     }

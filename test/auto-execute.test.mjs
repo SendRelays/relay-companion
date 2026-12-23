@@ -271,3 +271,74 @@ test("accounts without Task execution never ask the server", async () => {
   assert.equal(result.ran, false);
   assert.equal(asked, false);
 });
+
+test("a turn whose ending could not be reported is reported again, never run again", async () => {
+  resetAutoExecuteForTests();
+  const started = [];
+  const client = fakeServer({ permission, queue: [{ relayId: "relay_lost_end", permissionId: "aex_1" }] });
+  const tick = () => autoExecuteTick({ client, features, config: {}, loadDeps: async () => deps({ passport: plantpal, started }) });
+  await tick();
+  const run = [...client.runs.values()][0];
+  const send = client.autoExecuteReportRun;
+  client.autoExecuteReportRun = async () => { throw new TypeError("fetch failed"); };
+  started[0].finish.reject(new Error("The agent crashed"));
+  await flush(); await flush();
+  assert.equal(run.state, "running");
+  await tick();
+  client.autoExecuteReportRun = send;
+  await tick();
+  await tick();
+  assert.equal(started.length, 1);
+  assert.equal(run.state, "failed");
+});
+
+test("a Task left on checking starts at the next pass; one left long ago does not", async () => {
+  for (const [relayId, updatedAt, state, count] of [["relay_checking", new Date().toISOString(), "running", 1], ["relay_checking_old", "2026-01-01T00:00:00Z", "failed", 0]]) {
+    resetAutoExecuteForTests();
+    const started = [];
+    const client = fakeServer({ permission });
+    client.runs.set("run_left", { id: "run_left", relayId, permissionId: "aex_1", state: "checking", senderName: "Dana Reyes", steps: [], updatedAt });
+    await autoExecuteTick({ client, features, config: {}, loadDeps: async () => deps({ passport: plantpal, started }) });
+    assert.equal(started.length, count);
+    assert.equal(client.runs.get("run_left").state, state);
+  }
+});
+
+test("two permission questions at once are asked one after the other", async () => {
+  resetAutoExecuteForTests();
+  const started = [];
+  const client = fakeServer({ permission, queue: [{ relayId: "relay_two_asks", permissionId: "aex_1" }] });
+  const tick = () => autoExecuteTick({ client, features, config: {}, loadDeps: async () => deps({ passport: plantpal, started }) });
+  await tick();
+  const run = [...client.runs.values()][0];
+  const options = [{ optionId: "y", name: "Allow", kind: "allow_once" }, { optionId: "n", name: "No", kind: "reject_once" }];
+  const ask = (command) => started[0].input.onPermission({ toolCall: { title: command, rawInput: { command } }, options });
+  const first = ask("npm test");
+  const second = ask("git push");
+  await flush();
+  assert.match(JSON.stringify(run.hold), /npm test/);
+  client.answer(run.id, { kind: "allow" });
+  await tick();
+  assert.equal(await first, "y");
+  await flush();
+  assert.match(JSON.stringify(run.hold), /git push/);
+  client.answer(run.id, { kind: "deny" });
+  await tick();
+  assert.equal(await second, "n");
+});
+
+test("'Not this time', said while a folder is chosen, starts nothing", async () => {
+  resetAutoExecuteForTests();
+  const started = [];
+  const client = fakeServer({ permission, queue: [{ relayId: "relay_no", permissionId: "aex_1" }] });
+  const report = client.autoExecuteReportRun;
+  client.autoExecuteReportRun = async (body, runId) => {
+    if (runId && client.runs.get(runId).state === "declined") throw Object.assign(new Error("This run was declined."), { status: 409 });
+    const answer = await report(body, runId);
+    if ((body.addSteps || []).some((step) => step.text.startsWith("Risk check"))) client.runs.get(answer.run.id).state = "declined";
+    return answer;
+  };
+  await autoExecuteTick({ client, features, config: {}, loadDeps: async () => deps({ passport: plantpal, started }) });
+  assert.equal(started.length, 0);
+  assert.equal([...client.runs.values()][0].state, "declined");
+});

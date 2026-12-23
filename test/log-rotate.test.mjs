@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_KEEP_BYTES, DEFAULT_MAX_LOG_BYTES, defaultLogPaths, rotateLogIfLarge, rotateLogs } from "../src/log-rotate.js";
+import { DEFAULT_KEEP_BYTES, DEFAULT_MAX_LOG_BYTES, defaultLogPaths, rotateLogIfLarge, rotateLogs, trimArchive } from "../src/log-rotate.js";
 
 function tmpdir(label) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `relay-log-rotate-${label}-`));
@@ -108,4 +108,17 @@ test("the default set covers every always-on log", () => {
   // that motivated this had daemon.log at 40 MB.
   assert.ok(DEFAULT_MAX_LOG_BYTES < 40 * 1024 * 1024);
   assert.ok(DEFAULT_KEEP_BYTES < DEFAULT_MAX_LOG_BYTES);
+});
+
+test("an archive the Windows launcher moved aside whole is cut to its tail", () => {
+  const dir = tmpdir("trim");
+  const file = path.join(dir, "daemon.log");
+  const lines = Array.from({ length: 3000 }, (_, i) => `[relay] line ${i}`);
+  fs.writeFileSync(`${file}.1`, `${lines.join("\n")}\n`);
+  fs.writeFileSync(file, "tiny\n");
+  rotateLogs({ files: [file], maxBytes: 4096, keepBytes: 1024 });
+  const kept = fs.readFileSync(`${file}.1`, "utf8");
+  assert.ok(kept.length <= 1024);
+  assert.ok(kept.startsWith("[relay] line ") && kept.endsWith("line 2999\n"));
+  assert.equal(trimArchive(`${file}.1`, { keepBytes: 1024 }), false, "a trimmed archive is left alone");
 });

@@ -103,3 +103,56 @@ test("after a restart, runs still going carry on, finished ones are forgotten, a
   assert.equal(readBackgroundRun("relay_done"), null);
   assert.deepEqual(await resumeBackgroundTaskRuns({ client: c, config, start }), [], "once per process");
 });
+
+const offline = () => { throw Object.assign(new Error("fetch failed"), { code: "ENOTFOUND" }); };
+
+test("a run that ends while Relay cannot be reached is reported when it can be, once", async () => {
+  const c = client({ states: [{ state: "working" }] });
+  const { taskStopped, sendRelay } = c;
+  c.taskStopped = offline;
+  c.sendRelay = offline;
+  const run = writeBackgroundRun({ ...base, taskId: "relay_offline", nativeId: "native_offline" });
+  assert.equal(await followBackgroundRun({ client: c, config, run, done: Promise.resolve({ stopReason: "end_turn", text: "Which branch?" }), start: async () => assert.fail("no restart") }), "ended");
+  assert.equal(readBackgroundRun("relay_offline").state, "ended");
+  // Still down, then only half back, then back.
+  let clock = Date.now() + 31_000;
+  const pass = async () => { await background.sendBackgroundRunReports({ client: c, now: () => clock }); clock = Date.now() + 31_000; };
+  await pass();
+  c.taskStopped = taskStopped;
+  await pass();
+  assert.equal(c.sent.length, 0);
+  c.sendRelay = sendRelay;
+  await pass();
+  assert.equal(c.sent.length, 1);
+  assert.match(c.sent[0].forHuman, /Which branch\?/);
+  assert.equal(new Set(c.stopped.map((item) => item.payload.idempotencyKey)).size, 1, "the same key, so the server counts it once");
+  assert.equal(readBackgroundRun("relay_offline").report, undefined);
+  const calls = c.stopped.length;
+  await pass();
+  assert.deepEqual([c.sent.length, c.stopped.length], [1, calls], "nothing left to say");
+});
+
+test("a report left by the last process is dropped when the Task has finished since", async () => {
+  writeBackgroundRun({ ...base, taskId: "relay_later", nativeId: "native_later", state: "ended", report: { message: { key: "k", title: "t", forHuman: "h", forAgent: "a" } } });
+  const c = client({ states: [{ state: "done" }] });
+  const fresh = await import(`../src/task-run-background.js?again=${Date.now()}`);
+  await fresh.sendBackgroundRunReports({ client: c });
+  assert.deepEqual([c.sent.length, c.stopped.length, readBackgroundRun("relay_later")], [0, 0, null]);
+});
+
+test("'could not ask' is not 'still open': a finished Task is never carried on with or called stopped", async () => {
+  const waits = [];
+  const answers = (times) => { let asked = 0; return async () => (asked++ < times ? offline() : { state: "done" }); };
+  const sleep = async (ms) => { waits.push(ms); };
+  const c = client();
+  c.taskRunState = answers(3);
+  const run = writeBackgroundRun({ ...base, taskId: "relay_unknown", nativeId: "native_unknown" });
+  assert.equal(await followBackgroundRun({ client: c, config, run, done: Promise.resolve({ text: "Finished." }), start: async () => assert.fail("no restart"), sleep }), "finished");
+  assert.deepEqual(waits, [10_000, 20_000, 40_000]);
+  // At a start before the network is up.
+  writeBackgroundRun({ ...base, taskId: "relay_unknown", nativeId: "native_unknown" });
+  c.taskRunState = answers(2);
+  await resumeBackgroundTaskRuns({ client: c, config, start: async () => assert.fail("not carried on with"), force: true, sleep, runs: () => [readBackgroundRun("relay_unknown")] });
+  assert.equal(readBackgroundRun("relay_unknown"), null);
+  assert.deepEqual([c.sent.length, c.stopped.length], [0, 0]);
+});

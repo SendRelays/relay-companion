@@ -146,6 +146,17 @@ test("a reply the session cannot take is explained in the thread", async () => {
   assert.deepEqual(evidence, ["failed"]);
 });
 
+test("a reply the session already had is never put into it a second time", async () => {
+  const posted = [], evidence = [];
+  await runTaskCheckInReply({ postTaskCheckIn: async (_id, payload) => { posted.push(payload); return {}; } }, replyOperation(), "claim_2", {
+    recovery: { previousState: "applied" },
+    recordEvidence: async (_client, _id, _token, state) => { evidence.push(state); },
+    runTurn: async () => assert.fail("the work must not run again"),
+  });
+  assert.match(posted[0].forHuman, /got your reply/);
+  assert.deepEqual(evidence, ["failed"]);
+});
+
 test("ordinary operations are left to the rest of the controller", async () => {
   assert.equal(await runTaskCheckInReply({}, { id: "op", kind: "start", input: { message: "hi" } }, "c", {}), false);
 });

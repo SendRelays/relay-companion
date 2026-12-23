@@ -599,7 +599,7 @@ test("the room composer prevents duplicate sends, and returns a draft only when 
   assert.match(html, /optimisticChatReplies\.delete\(idempotencyKey\)/);
   assert.match(html, /chatReplySending\.delete\(threadStateKey\)/);
   assert.match(html, /threadComposerDrafts\.set\(threadStateKey, text\)/);
-  assert.match(html, /const restored = document\.getElementById\("thQrInput"\)/);
+  assert.match(html, /const restored = roomOnScreen\(threadStateKey\) \? document\.getElementById\("thQrInput"\)/);
 });
 
 test("chat composers offer owned laptop agents while human mentions stay group-only", () => {

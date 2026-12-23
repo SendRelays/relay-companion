@@ -560,6 +560,39 @@ test("a longer server freshness window stretches the directory heartbeat with it
   assert.deepEqual(h.calls.at(-1), ["c1:idle", "x1:active"]);
 });
 
+test("a server that takes them by id is not sent unchanged sessions whole", async () => {
+  const h = directoryHarness();
+  h.rows.forEach((row) => { row.cwd = "/work"; });
+  const sent = [];
+  let resend = false;
+  h.options.client.publishSessionObservations = async (observations, _controller, unchangedSessionIds = []) => {
+    sent.push([observations.map((row) => row.nativeId), unchangedSessionIds]);
+    return {
+      sessions: observations.map((row) => ({ id: `rsess_${row.nativeId}`, provider: row.provider, placement: row.placement, nativeId: row.nativeId, state: row.state })),
+      freshForMs: 15_000, unchangedById: true, ...(resend ? { resend: true } : {}),
+    };
+  };
+  const tick = async (ms) => { h.advance(ms); await runSessionDirectoryOnce(h.options); return sent.at(-1); };
+  assert.deepEqual(await tick(0), [["c1", "x1"], []]);
+  assert.deepEqual(await tick(8_000), [[], ["rsess_c1", "rsess_x1"]], "a heartbeat names them");
+  assert.deepEqual(await tick(4_000), [[], []]);
+  h.rows[1].state = "idle";
+  assert.deepEqual(await tick(4_000), [["x1"], ["rsess_c1"]]);
+  assert.deepEqual(h.cached.at(-1), ["rsess_c1:idle", "rsess_x1:idle"], "the pill's copy still lists both");
+  // One that is gone is no longer kept alive, and is new when it returns.
+  const gone = h.rows.pop();
+  assert.deepEqual(await tick(8_000), [[], ["rsess_c1"]]);
+  assert.deepEqual(h.cached.at(-1), ["rsess_c1:idle"]);
+  h.rows.push(gone);
+  assert.deepEqual(await tick(4_000), [["x1"], []]);
+  // The server no longer holds one: everything goes whole on the next tick.
+  resend = true;
+  await tick(8_000);
+  resend = false;
+  assert.deepEqual(await tick(4_000), [["c1", "x1"], []]);
+  assert.deepEqual(await tick(11 * 60_000), [["c1", "x1"], []], "and now and then anyway");
+});
+
 test("a failed directory upload is retried in full on the next tick", async () => {
   const h = directoryHarness();
   const publish = h.options.client.publishSessionObservations;

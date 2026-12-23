@@ -18,7 +18,7 @@ function world({ trusted = true } = {}) {
   const chat = { chatId: "agc_1", permissionId: "p", ownerName: "Shane", guestName: "Andrew", about: "Chess app", instructions: "Only the chess app.", provider: "claude", permissionMode: "acceptEdits", folders: [{ path: FOLDER }], paused: false };
   const messages = [];
   const runs = [];
-  const state = { trusted, enabled: true };
+  const state = { trusted, enabled: true, offline: false };
   const client = {
     async agentChatDeviceWork() {
       await new Promise((resolve) => setTimeout(resolve, 2));
@@ -26,6 +26,7 @@ function world({ trusted = true } = {}) {
       return { cursor: "1", hasChats: true, runTasksOff: false, chats: order.length ? [{ ...chat, messages: structuredClone(order) }] : [] };
     },
     async agentChatReport(id, body) {
+      if (state.offline) throw new TypeError("fetch failed");
       const message = messages.find((entry) => entry.id === id);
       if (["done", "failed", "stopped", "moved"].includes(message.state)) return { ok: false };
       const { addSteps, nativeSessionId, folder, hold, answerTaken, ...rest } = body;
@@ -158,4 +159,19 @@ test("an untrusted folder holds the message, and it starts by itself once the pe
   runs[0].finish("Hi Andrew!");
   await until(() => message.state === "done");
   assert.deepEqual(message.steps, ["Read your message"]);
+});
+
+test("an answer finished while Relay was out of reach arrives when it is back, and is not worked out twice", async (t) => {
+  const { runs, state, say, until } = world();
+  const real = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...rest) => real(fn, ms > 1000 ? 0 : ms, ...rest));
+  const message = say("make the clock bigger");
+  await until(() => runs.length === 1);
+  state.offline = true;
+  runs[0].finish("It is bigger now.");
+  await new Promise((resolve) => real(resolve, 300)); // every retry of its own is used up
+  state.offline = false;
+  await until(() => message.state === "done");
+  assert.equal(message.reply, "It is bigger now.");
+  assert.equal(runs.length, 1);
 });

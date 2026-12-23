@@ -19,10 +19,11 @@ function tempFile() {
 }
 
 /** A fake clock plus a fake transport, so a test owns both time and the network. */
-function harness({ file = tempFile(), send } = {}) {
+function harness({ file = tempFile(), send, writeStore } = {}) {
   const state = { now: 1_000_000, sends: [] };
   const outbox = createOutbox({
     file,
+    ...(writeStore ? { writeStore } : {}),
     now: () => state.now,
     // Timers are never armed in tests; flush() is called explicitly so the
     // assertions describe the queue's decisions, not setTimeout's.
@@ -369,4 +370,33 @@ test("a message deferred by the server still holds its room in order, and a netw
   state.advance(backoffMs(1) + 1);
   await outbox.flush();
   assert.equal(calls, 2, "the head is retried on its own clock");
+});
+
+test("a message the disk refused is not sent later behind the person's back", async () => {
+  let full = true;
+  const { outbox, state } = harness({ writeStore: () => { if (full) throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); } });
+  assert.throws(() => outbox.enqueue(message()), /no space left/);
+  assert.equal(outbox.pendingCount(), 0);
+  full = false;
+  outbox.enqueue(message({ idempotencyKey: "pill-reply-2" }));
+  await outbox.flush();
+  assert.deepEqual(state.sends.map((entry) => entry.idempotencyKey), ["pill-reply-2"]);
+});
+
+test("a delivered message is not called failed because the disk would not take the note", async () => {
+  let writes = 0;
+  const { outbox } = harness({ writeStore: () => { writes += 1; if (writes > 1) throw Object.assign(new Error("rename"), { code: "EPERM" }); } });
+  outbox.enqueue(message());
+  await outbox.flush();
+  assert.equal(outbox.list()[0].state, "sent");
+});
+
+test("waiting messages survive a queue file that cannot be read for a moment", () => {
+  const { outbox, file } = harness();
+  outbox.enqueue(message());
+  fs.rmSync(file);
+  fs.mkdirSync(file); // reads fail with EISDIR, as a held file does with EBUSY
+  assert.equal(outbox.reload().length, 1);
+  fs.rmdirSync(file);
+  assert.equal(outbox.reload().length, 0, "a missing file is an empty queue");
 });

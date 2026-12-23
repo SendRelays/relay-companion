@@ -5,6 +5,7 @@ import { storeDir } from "./host-paths.js";
 import { companionStatePath, updateStagedRelayAttachments } from "./notifications.js";
 import atomicJson from "./atomic-json.cjs";
 import { withJsonLockStrict } from "./state-lock.cjs";
+import { attachmentNeverCacheable } from "./attachment-limits.js";
 
 export function inboxAccountScope(client) {
   return createHash("sha256").update(JSON.stringify([
@@ -54,7 +55,7 @@ export async function processInboxAttachments({
   statePath = companionStatePath(), now = Date.now, interrupted = () => false,
   materialize = async (row) => {
     const { materializeAttachmentFiles } = await import("./materializer.js");
-    return materializeAttachmentFiles(row, { log });
+    return materializeAttachmentFiles(row, { log, resume: true });
   },
 } = {}) {
   const pending = readInboxJson(file);
@@ -63,6 +64,7 @@ export async function processInboxAttachments({
   for (const [id] of jobs) {
     if (!isCurrent()) return;
     let complete = false;
+    let progressed = false;
     const startedAt = now();
     try {
       const row = readInboxJson(statePath)?.packets?.[id];
@@ -75,7 +77,8 @@ export async function processInboxAttachments({
           updateStagedRelayAttachments(id, attachments, { statePath });
         }
         complete = attachments.length === (row.attachments || []).length
-          && attachments.every((attachment) => attachment.localPath);
+          && attachments.every((attachment) => attachment.localPath || attachmentNeverCacheable(attachment, startedAt));
+        progressed = Number(result.receivedBytes) > 0;
       }
     } catch (error) { log(`attachment prefetch failed for ${id}: ${error.message}`); }
     if (!isCurrent()) return;
@@ -85,6 +88,10 @@ export async function processInboxAttachments({
       else if ((() => { try { return interrupted(startedAt); } catch { return false; } })()) {
         // The machine slept during this attempt: try again soon, uncounted.
         state.jobs[id] = { ...state.jobs[id], nextAttemptAt: now() + 60_000 };
+      } else if (progressed) {
+        // Part of a large file arrived. Carry on with the rest soon, uncounted:
+        // this file is on its way, not failing.
+        state.jobs[id] = { ...state.jobs[id], nextAttemptAt: now() + 5_000 };
       } else {
         const attempts = state.jobs[id].attempts + 1;
         const failingSince = Number(state.jobs[id].failingSince) || now();

@@ -66,7 +66,26 @@ function atomicWriteJsonSync(targetPath, value, options = {}) {
   return atomicWriteFileSync(targetPath, `${JSON.stringify(value, null, space)}\n`, options);
 }
 
+/**
+ * A JSON file that is about to be written back. Missing (or not JSON) is
+ * `null`: there is nothing to keep. But a file that is there and cannot be
+ * opened just now, as when antivirus holds it, throws after a few tries: read
+ * as empty, it would be written back as empty, and lose everything in it.
+ */
+function readJsonForUpdateSync(targetPath, { io = fs, sleep = sleepSync } = {}) {
+  let text;
+  for (let attempt = 1; ; attempt += 1) {
+    try { text = io.readFileSync(targetPath, "utf8"); break; } catch (error) {
+      if (error?.code === "ENOENT") return null;
+      if (attempt >= 5) throw error;
+      sleep(20 * attempt);
+    }
+  }
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 module.exports = {
+  readJsonForUpdateSync,
   DEFAULT_RETRY_DELAYS_MS,
   TRANSIENT_RENAME_CODES,
   atomicWriteFileSync,

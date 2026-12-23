@@ -11,6 +11,8 @@ try {
  page.setDefaultTimeout(8000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
+  window.composerKeys=0;const listen=EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener=function(type,...rest){if(type==='keydown'&&this.id==='thQrInput')window.composerKeys+=1;return listen.call(this,type,...rest)};
   const ago=(ms)=>new Date(Date.now()-ms).toISOString();
   const text=(relayId,forHuman,createdAt)=>({relayId,threadId:'room',kind:'message',title:'',forHuman,forAgent:'',recipient:{name:'Shane Acton',email:'shane@example.com'},createdAt,updatedAt:createdAt,state:'delivered'});
   const sent=[
@@ -110,6 +112,14 @@ try {
  assert.match(await bubble.locator('.th-msg-title').innerText(),/LAST LINE/);
  assert.equal(await send.innerText(),'Send');
  assert.equal(await field.evaluate(el=>el.value),'');
+
+ // However often the room repaints, the composer listens once for each job:
+ // a second listener would act on the room as it was, and edit an older text.
+ assert.equal(await page.evaluate(()=>window.composerKeys),3);
+ // Enter that finishes a word in an input method is not Send.
+ await field.evaluate(el=>{el.value='にほん';el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true,cancelable:true}))});
+ assert.equal(await field.evaluate(el=>el.value),'にほん');
+ await field.evaluate(el=>{el.value='';el.dispatchEvent(new Event('input',{bubbles:true}))});
 
  // ↑ in an empty composer edits your newest editable text.
  await field.focus();

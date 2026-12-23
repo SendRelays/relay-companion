@@ -146,8 +146,8 @@ export function discoverTerminalSessionBindingsAsync({ runImpl = commandOutputAs
   return runStepsAsync(terminalSessionBindings(options), runImpl);
 }
 
-function* terminalSessionBindings({ inventory = null, platform = process.platform } = {}) {
-  if (platform === "win32") return windowsTerminalBindings(yield* windowsTerminalProcesses());
+function* terminalSessionBindings({ inventory = null, platform = process.platform, known = null } = {}) {
+  if (platform === "win32") return windowsTerminalBindings(yield* windowsTerminalProcesses(known));
   const bindings = new Map();
   const processes = yield* terminalProcesses();
   if (!processes.length) return bindings;
@@ -294,14 +294,30 @@ export function parseWindowsProcessRows(text) {
   return rows;
 }
 
-function* windowsTerminalProcesses() {
+// How long the same programs are taken to be the same: Windows can give a
+// closed one's number to a new one.
+const KNOWN_PROCESSES_MS = 5 * 60_000;
+
+// `known` carries what the last look found to the next one. Claude's desktop
+// app is a claude.exe too, so the quick look nearly always finds something,
+// and PowerShell ran every few seconds all day to name the same programs
+// (0.6 s of processor time each, 2026-12-23).
+function* windowsTerminalProcesses(known = null, now = performance.now()) {
   // A quick look first: most of the time no CLI is running, and PowerShell
   // costs far more than tasklist.
   const quick = (yield ["tasklist", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq claude.exe"], { windowsHide: true }])
     + (yield ["tasklist", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq codex.exe"], { windowsHide: true }]);
+  const running = [...quick.matchAll(/"((?:claude|codex)\.exe)","(\d+)"/gi)].map((match) => `${match[1]}:${match[2]}`).sort().join(" ").toLowerCase();
   if (!/"(?:claude|codex)\.exe"/i.test(quick)) return [];
+  if (known?.rows && running && known.running === running && now - known.at < KNOWN_PROCESSES_MS) return known.rows;
   const script = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe' OR Name='codex.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.ExecutablePath)`t$($_.CommandLine)\" }";
-  return parseWindowsProcessRows(yield powerShellStep(script));
+  const output = yield powerShellStep(script);
+  const rows = parseWindowsProcessRows(output);
+  // Only a look that saw every one of them is kept: one that timed out, or ran
+  // while a program was starting, is made again.
+  const seen = new Set(String(output || "").split(/\r?\n/).map((line) => line.split("\t")[0]));
+  if (known) Object.assign(known, running.split(" ").every((item) => seen.has(item.split(":")[1])) ? { running, rows, at: now } : { rows: null });
+  return rows;
 }
 
 export function discoverWindowsTerminalSessionBindings({ runImpl = run, processes = null } = {}) {

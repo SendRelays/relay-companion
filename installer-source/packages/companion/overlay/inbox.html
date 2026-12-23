@@ -7623,15 +7623,16 @@
    * only a room that actually has a reply-to-message action offers Reply — a
    * menu item that cannot do anything is worse than a shorter menu.
    */
-  function attachmentMenuItems({ image = false, canReply = false } = {}) {
+  function attachmentMenuItems({ image = false, canReply = false, platform = navigator.platform || navigator.userAgent || "" } = {}) {
+    const mac = /Mac/i.test(platform);
     const items = [
-      { id:"open", label:"Open", hint:"↩" },
-      { id:"download", label:"Download", hint:"⌘S" },
-      { id:"reveal", label:"Reveal in Finder", hint:"" },
+      { id:"open", label:"Open", hint:mac ? "↩" : "Enter" },
+      { id:"download", label:"Download", hint:mac ? "⌘S" : "Ctrl+S" },
+      { id:"reveal", label:mac ? "Reveal in Finder" : /Win/i.test(platform) ? "Show in File Explorer" : "Show in folder", hint:"" },
       { id:"sep" },
       { id:"select", label:"Select…", hint:"" },
     ];
-    if (image) items.push({ id:"copy", label:"Copy image", hint:"⌘C" });
+    if (image) items.push({ id:"copy", label:"Copy image", hint:mac ? "⌘C" : "Ctrl+C" });
     if (canReply) items.push({ id:"sep" }, { id:"reply", label:"Quote", hint:"" });
     return items;
   }
@@ -7685,6 +7686,13 @@
         event.preventDefault();
         closeAttachmentMenu();
         target.focus?.({ preventScroll:true });
+      } else if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+        // The shortcuts the menu shows.
+        const action = { s:"download", c:"copy" }[event.key.toLowerCase()];
+        const button = action && buttons.find((b) => b.getAttribute("data-att-menu") === action);
+        if (!button) return;
+        event.preventDefault();
+        button.click();
       }
     });
     for (const button of buttons) {
@@ -22616,6 +22624,16 @@
   }
   // One switch, one place: the titlebar's, in every view and both modes.
   // Cheap on purpose: applyView runs it on every pass.
+  const EXPAND_KEYS = /Mac/i.test(navigator.platform || navigator.userAgent || "") ? "⌘⇧E" : "Ctrl+Shift+E";
+  if (EXPAND_KEYS !== "⌘⇧E") {
+    // The markup carries the Mac's keys; everywhere else it is Ctrl.
+    const toggle = document.getElementById("wideToggle");
+    toggle.title = `Expand  ${EXPAND_KEYS}`;
+    toggle.setAttribute("aria-keyshortcuts", "Control+Shift+E");
+    const search = document.getElementById("chatSearchTrigger");
+    search.title = "Search  Ctrl+F";
+    search.setAttribute("aria-keyshortcuts", "Control+F");
+  }
   function syncWideToggle() {
     const toggle = document.getElementById("wideToggle");
     if (!toggle) return;
@@ -22624,7 +22642,7 @@
     if (labelEl.textContent !== label) labelEl.textContent = label;
     if (toggle.getAttribute("aria-pressed") !== String(appExpanded)) {
       toggle.setAttribute("aria-pressed", String(appExpanded));
-      toggle.title = `${label}  ⌘⇧E`;
+      toggle.title = `${label}  ${EXPAND_KEYS}`;
     }
   }
   function syncExpandButton() {
@@ -22671,11 +22689,11 @@
     noteViewCause("expand_button");
     setAppExpanded(!appExpanded);
   });
-  // ⌘⇧E expands and collapses from anywhere. In the expanded app ⌥↑ / ⌥↓
+  // ⌘⇧E (Ctrl+Shift+E) expands and collapses from anywhere. In the expanded app ⌥↑ / ⌥↓
   // walk the sidebar's list, opening each chat in the pane as you go.
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing) return;
-    if (e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyE") {
+    if (e.metaKey !== e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyE") {
       e.preventDefault();
       noteViewCause("shortcut");
       setAppExpanded(!appExpanded);
@@ -26191,7 +26209,7 @@
     const mark = `<svg class="mark" width="22" height="22" aria-hidden="true"><use href="#relayMark"/></svg>`;
     const words = tab === "contacts" ? "Pick someone or a group" : tab === "groups" ? "Pick a group" : "Pick a chat";
     const noun = tab === "contacts" ? "people and groups" : tab === "groups" ? "groups" : "chats";
-    return `${mark}<div class="t1">${words}</div><div class="t2 keys"><kbd>⌥</kbd><kbd>↑</kbd><kbd>↓</kbd> move between ${noun}</div>`;
+    return `${mark}<div class="t1">${words}</div><div class="t2 keys"><kbd>${/Mac/i.test(navigator.platform || navigator.userAgent || "") ? "⌥" : "Alt"}</kbd><kbd>↑</kbd><kbd>↓</kbd> move between ${noun}</div>`;
   }
   // The pane with nothing open in it says so, in the words of the list beside it.
   function syncWidePane() {

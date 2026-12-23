@@ -43,6 +43,8 @@ try {
 
   assert.deepEqual(await since(() => page.locator('#wideToggle').click()), ['wide:expand_button'], 'Expand');
   assert.deepEqual(await since(() => page.keyboard.press('Meta+Shift+KeyE')), ['card:shortcut'], 'Collapse with ⌘⇧E');
+  assert.deepEqual(await since(() => page.keyboard.press('Control+Shift+KeyE')), ['wide:shortcut'], 'Expand with Ctrl+Shift+E');
+  assert.deepEqual(await since(() => page.keyboard.press('Control+Shift+KeyE')), ['card:shortcut']);
   assert.deepEqual(await since(() => page.locator('#wideToggle').click()), ['wide:expand_button']);
   // Minimize in the full app minimises the window and it stays the full app
   // (Shane, 2026-11-20): no view change to report.

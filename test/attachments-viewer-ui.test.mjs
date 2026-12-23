@@ -230,11 +230,14 @@ test("the context menu offers Copy image only for photos and Reply only where re
   assert.deepEqual(ids({ image: true, canReply: false }), ["open", "download", "reveal", "select", "copy"]);
   assert.deepEqual(ids({ image: true, canReply: true }), ["open", "download", "reveal", "select", "copy", "reply"]);
   assert.deepEqual(ids({ image: false, canReply: true }), ["open", "download", "reveal", "select", "reply"]);
-  const hints = Object.fromEntries(attachmentMenuItems({ image: true, canReply: true })
-    .filter((item) => item.id !== "sep").map((item) => [item.id, item.hint]));
-  assert.equal(hints.download, "⌘S");
-  assert.equal(hints.copy, "⌘C");
-  assert.equal(hints.open, "↩");
+});
+
+test("the context menu names the computer's own file manager and keys", () => {
+  const shown = (platform) => attachmentMenuItems({ image: true, platform })
+    .filter((item) => ["open", "download", "reveal", "copy"].includes(item.id)).map((item) => `${item.label} ${item.hint}`.trim());
+  assert.deepEqual(shown("MacIntel"), ["Open ↩", "Download ⌘S", "Reveal in Finder", "Copy image ⌘C"]);
+  assert.deepEqual(shown("Win32"), ["Open Enter", "Download Ctrl+S", "Show in File Explorer", "Copy image Ctrl+C"]);
+  assert.deepEqual(shown("Linux x86_64"), ["Open Enter", "Download Ctrl+S", "Show in folder", "Copy image Ctrl+C"]);
 });
 
 // ---- where a download lands and what it is called --------------------------

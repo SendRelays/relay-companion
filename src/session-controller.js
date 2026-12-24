@@ -753,6 +753,31 @@ function acpRunPermission(provider, input) {
   return { ...input, ...(CODEX_ACP_PERMISSION[relaySettings.taskPermission("codex")] || {}) };
 }
 
+const NOTE_SEARCH_BYTES = 32 * 1024 * 1024;
+/**
+ * Whether a session board note is in this conversation already, by the id in
+ * its text. Asked only when Relay tries a note again: the first try can have
+ * landed after Relay stopped watching for it. Reads the end of the transcript
+ * a piece at a time, because this runs in a service with a small heap.
+ */
+export function noteAlreadyThere(transcriptPath, message) {
+  const noteId = /noteId "(snote_[\w-]+)"/.exec(String(message || ""))?.[1];
+  if (!noteId || !transcriptPath) return false;
+  let fd;
+  try {
+    fd = fs.openSync(transcriptPath, "r");
+    const { size } = fs.fstatSync(fd);
+    const chunk = Buffer.alloc(1024 * 1024);
+    const wanted = Buffer.from(noteId);
+    for (let at = Math.max(0, size - NOTE_SEARCH_BYTES); at < size; at += chunk.length - wanted.length) {
+      const read = fs.readSync(fd, chunk, 0, chunk.length, at);
+      if (read <= 0) break;
+      if (chunk.subarray(0, read).includes(wanted)) return true;
+    }
+  } catch {} finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
+  return false;
+}
+
 async function executeAcp({ client, claim, target, operation, input, prompt, provider }) {
   const reporter = agentRunReporter(client, input.agentRunRelayId);
   const cwd = target?.cwd || input.cwd || process.cwd();
@@ -762,6 +787,16 @@ async function executeAcp({ client, claim, target, operation, input, prompt, pro
   while (target && acpSessionOwner(provider, target.nativeId)) {
     if (Date.now() - waitingSince > 12 * 60 * 60 * 1000) throw new Error("The selected ACP session is still working");
     await sleep(1000);
+  }
+  const noteTranscript = target?.nativeRef?.transcriptPath || target?.nativeRef?.sessionPath;
+  if (Number(input.noteAttempt) > 0 && !fs.existsSync(noteTranscript || "")) {
+    throw new Error("Relay cannot see whether an earlier try reached this session, so the note was not sent again");
+  }
+  if (Number(input.noteAttempt) > 0 && noteAlreadyThere(noteTranscript, input.message)) {
+    // An earlier try did land and was only seen late: never put it in twice.
+    const receipt = { adapter: "already_delivered", nativeSessionId: target.nativeId, sessionId: target.id };
+    for (const state of ["handed_off", "applied", "completed"]) await evidence(client, operation.id, claim.claimToken, state, receipt);
+    return;
   }
   const liveClaude = provider === "claude" && target && liveClaudeRegistration(target.nativeId);
   if (liveClaude) {

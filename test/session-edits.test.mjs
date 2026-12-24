@@ -21,6 +21,7 @@ import {
   settleCommandEdits,
   transcriptEdits,
 } from "../src/session-edits.js";
+import { parseCommitTimes } from "../src/session-workspace.js";
 import { createEditHistoryLedger, publishEditHistories } from "../src/session-edit-history.js";
 import { withCheckouts } from "../src/session-controller.js";
 import { summarizePorcelainZ } from "../src/session-workspace.js";
@@ -213,6 +214,20 @@ test("what a session's helper agents edit with an edit tool is the session's", a
   assert.deepEqual(await sessionOwnEdits({ provider: "claude", transcriptPath, workspace, cwd: worktree }), { editedFiles: ["both.js", "deep.js", "helped.js"], possibleFiles: [] });
   assert.equal((await transcriptEdits("claude", transcriptPath)).files.get(path.join(worktree, "both.js")).edits, 2);
   assert.deepEqual((await sessionOwnEdits({ provider: "claude", transcriptPath, workspace, cwd: worktree, cachedOnly: true })).editedFiles, ["both.js", "deep.js", "helped.js"], "a stopped session keeps them");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a file committed since a session's last edit is no longer its claim when someone changes it again", async () => {
+  resetSessionEditsCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-edits-"));
+  const transcriptPath = path.join(dir, "session.jsonl");
+  const edit = (name, id, second) => claudeLine("Edit", { file_path: path.join(worktree, name) }, { id, at: clock(second) });
+  fs.writeFileSync(transcriptPath, `${edit("Done.js", "c1", 1)}\n${edit("again.js", "c2", 2)}\n${edit("again.js", "c3", 90)}\n${edit("open.js", "c4", 3)}\n`);
+  const at = String(Math.floor(Date.parse(clock(30)) / 1000));
+  const committedAt = parseCommitTimes(`\u0001HEAD@{${at}}\0\nDone.js\0again.js\0\u0001HEAD@{${Number(at) - 500}}\0\nDone.js\0`);
+  assert.equal(committedAt.get("done.js"), Number(at) * 1000, "the newest commit counts");
+  const workspace = { worktree, dirtySet: new Set(["Done.js", "again.js", "open.js"]), committedAt };
+  assert.deepEqual((await sessionOwnEdits({ provider: "claude", transcriptPath, workspace, cwd: worktree })).editedFiles, ["again.js", "open.js"]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

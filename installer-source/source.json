@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "153dc3617a92356697f29af6d0af36169454d17b",
+  "sourceSha": "dc7da507f4e9be292b8061cf44ace18be3b1e395",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -49,7 +49,7 @@
     "packages/companion/bootstrap/recovery-transaction.cjs": "ea675eb40bc4fa5a2482e215782da0f6255ef22e",
     "packages/companion/bootstrap/relay-background-install.cjs": "bfb019d37371f724eccd63a44419b18bc39e9b34",
     "packages/companion/bootstrap/relay-host-lookup.cjs": "8f97059e94f551f3cf5acfdc590f0e3b9501f1bd",
-    "packages/companion/bootstrap/relay-rules-content.cjs": "4adfe19bd467ac59b5c1838c509f1e65f7c136e4",
+    "packages/companion/bootstrap/relay-rules-content.cjs": "1e415eb585177faf10839116affbe53c50757147",
     "packages/companion/bootstrap/relay-rules.cjs": "87ced88f82539ecf69d3017aa6d1abb1281149b5",
     "packages/companion/bootstrap/relay-setup.cjs": "174b5f69e9416c8609faea23789fabaddbb6ee81",
     "packages/companion/bootstrap/relay-skill.cjs": "5a46830ed9e44038b55e4f930af94bd9a4e120fb",

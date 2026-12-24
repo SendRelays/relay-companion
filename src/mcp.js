@@ -2,7 +2,7 @@ import BOARD_CONTRACT from "./board-tool-contract.cjs";
 import MANAGE_CONTRACT from "./manage-tool-contract.cjs";
 import GUIDES from "./guide-receipts.cjs";
 import TASK_PROGRESS from "./task-progress.cjs";
-import { sessionWorkspace } from "./session-workspace.js";
+import { sessionWorkspace, stagedFiles } from "./session-workspace.js";
 import { claudeTranscriptPath, sessionPlacement } from "./session-directory.js";
 import { codexRolloutPath, sessionOwnEdits } from "./session-edits.js";
 import { classificationArguments, classificationToolProperties } from "./message-classification.js";
@@ -1496,6 +1496,22 @@ async function boardSessionIdentity(sessionContext = DEFAULT_MCP_SESSION_CONTEXT
   };
 }
 
+/**
+ * What a commit here would take: the paths given, else what is staged, else
+ * everything uncommitted (what git commit -a or git add -A would take).
+ */
+export async function filesToCommit(sessionContext, given) {
+  const workspace = await sessionWorkspace(sessionContext.cwd, { dirtyTtlMs: 0 });
+  const root = workspace.worktree || "";
+  if (Array.isArray(given) && given.length) {
+    const paths = given.map(String).map((name) => (root && path.isAbsolute(name) ? path.relative(root, name) : name).replace(/\\/g, "/"));
+    return { checked: "paths", paths };
+  }
+  const staged = root ? await stagedFiles(root) : null;
+  if (staged?.length) return { checked: "staged", paths: staged };
+  return { checked: "all_uncommitted", paths: [...(workspace.dirtySet || [])] };
+}
+
 /** The files this session itself edited that are still uncommitted: its claim on the board. */
 async function boardOwnEdits(sessionContext, binding, workspace) {
   if (!binding.sourceNativeId || !workspace?.worktree) return {};
@@ -2334,6 +2350,11 @@ async function handleAdmittedCall(client, name, args, {
         if (!args.noteId) throw new Error("noteId is required for relay_board action receipt");
         return text(await client.sessionNoteReceipt(String(args.noteId)));
       }
+      if (action === "commit_check") {
+        const { checked, paths } = await filesToCommit(sessionContext, args.paths);
+        if (!paths.length) return text({ clear: true, checked, checkedCount: 0, files: [], agentInstruction: "Nothing is staged and nothing is uncommitted here, so there was nothing to check. If you commit in another folder, pass its files as paths." });
+        return text(await client.boardCommitCheck({ session, paths, checked }));
+      }
       if (action === "end") return text(await client.boardEnd({ session, reason: args.reason }));
       if (action === "search") {
         if (!String(args.query || "").trim()) throw new Error("query is required for relay_board action search");
@@ -2343,7 +2364,7 @@ async function handleAdmittedCall(client, name, args, {
         if (!args.postId) throw new Error("postId is required for relay_board action edit");
         return text(await client.boardPostEdit(String(args.postId), { title: args.title, overviewLine: args.overviewLine, forHuman: args.forHuman, forAgent: args.forAgent }));
       }
-      throw new Error("relay_board action must be read, note, respond, receipt, end, search or edit");
+      throw new Error("relay_board action must be read, note, respond, receipt, commit_check, end, search or edit");
     }
     case "relay_ai_sessions":
     case "relay_sessions": {

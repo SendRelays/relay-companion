@@ -69,6 +69,57 @@ export async function untrackedFiles(worktree, folders) {
   return splitZ(await git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...folders.slice(0, 50)], worktree, 4_000));
 }
 
+/**
+ * When each file was last committed in this checkout, by lowercase path, from
+ * its own record of commits made here (a pull or a rebase is not one).
+ */
+export function parseCommitTimes(output) {
+  const times = new Map();
+  for (const entry of String(output || "").split("\u0001")) {
+    const at = Number(/@\{(\d+)\}/.exec(entry)?.[1]) * 1000;
+    if (!at) continue;
+    for (const name of splitZ(entry).slice(1)) {
+      const key = name.toLowerCase();
+      if (!(times.get(key) >= at)) times.set(key, at);
+    }
+  }
+  return times;
+}
+
+const COMMIT_TIMES_WAIT_MS = 1_500;
+const commitReadings = new Map();
+/**
+ * parseCommitTimes for one checkout, read again only once its record of
+ * commits has changed: walking 200 commits took 15 seconds on a cold disk.
+ * Callers wait for it only briefly and get the last reading meanwhile; it
+ * finishes on its own for the next one.
+ */
+async function commitTimes(worktree) {
+  const dirs = await gitDirectories(worktree);
+  const stat = dirs && await fs.stat(path.join(dirs.gitDir, "logs", "HEAD")).catch(() => null);
+  if (!stat) return new Map();
+  const stamp = `${stat.size}:${stat.mtimeMs}`;
+  const known = commitReadings.get(worktree);
+  if (known?.stamp === stamp) return known.times;
+  const reading = known?.reading || git(["log", "--walk-reflogs", "--grep-reflog=^commit", "--date=unix", "-n", "200", "--name-only", "--no-renames", "-z", "--format=%x01%gd"], worktree, 30_000, true).then((output) => {
+    const times = output === null ? known?.times : parseCommitTimes(output);
+    commitReadings.set(worktree, { stamp: output === null ? "" : stamp, times });
+    return times;
+  });
+  if (!known?.reading) commitReadings.set(worktree, { ...known, reading });
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(known?.times), COMMIT_TIMES_WAIT_MS); });
+  const times = await Promise.race([reading, late]);
+  clearTimeout(timer);
+  return times || new Map();
+}
+
+/** The files staged in this checkout; null when git could not say. */
+export async function stagedFiles(worktree) {
+  const output = await git(["diff", "--cached", "--name-only", "--no-renames", "-z"], worktree, 4_000, true);
+  return output === null ? null : splitZ(output);
+}
+
 /** The files in commits made in this checkout since then; pulled ones are not among them. */
 export async function commitsSince(worktree, sinceMs) {
   return splitZ(await git(["log", "--walk-reflogs", "--grep-reflog=^commit", `--since=${new Date(sinceMs).toISOString()}`, "-n", "50", "--name-only", "--format=", "-z"], worktree, 4_000));
@@ -248,10 +299,11 @@ export async function sessionWorkspace(cwd, { now = Date.now(), dirtyTtlMs = DIR
     const output = await git(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], checkout.worktree, 4_000, true);
     if (output === null) return null;
     const { files, count, all } = summarizePorcelainZ(output);
-    return { files, count, all, checkedAt: new Date().toISOString() };
+    const committedAt = count ? await commitTimes(checkout.worktree) : new Map();
+    return { files, count, all, committedAt, checkedAt: new Date().toISOString() };
   }, now);
   if (!reading) return checkout;
   // dirtySet stays on this computer: it is what a session's own edits are
-  // checked against (session-edits.js), never sent.
-  return { ...checkout, dirtyFiles: reading.files, dirtyCount: reading.count, dirtyCheckedAt: reading.checkedAt, dirtySet: reading.all };
+  // checked against (session-edits.js), never sent. So does committedAt.
+  return { ...checkout, dirtyFiles: reading.files, dirtyCount: reading.count, dirtyCheckedAt: reading.checkedAt, dirtySet: reading.all, committedAt: reading.committedAt };
 }

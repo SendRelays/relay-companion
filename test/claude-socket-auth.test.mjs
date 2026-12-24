@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { claudeSocketToken, refreshClaudeDesktopSessionForDelivery } from "../src/session-controller.js";
+import { claudeSocketToken, noteAlreadyThere, refreshClaudeDesktopSessionForDelivery } from "../src/session-controller.js";
 import { deliverToLiveClaudeSession } from "../src/session-delivery.js";
 
 const TOKEN = "0123456789abcdef0123456789abcdef";
@@ -53,6 +53,17 @@ async function claude(t, { busy = false } = {}) {
   });
   return { socketPath, registry, target: { provider: "claude", nativeId: "s1", cwd: dir, nativeRef: { transcriptPath, messagingSocketPath: socketPath, pid: server.pid } } };
 }
+test("a note tried again is found when the first try landed late, across read pieces", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "relay-note-")), "session.jsonl");
+  const message = 'Answer it with relay_board action "respond", noteId "snote_abc-123": agree.';
+  // Straddles the 1 MB edge of the first piece.
+  fs.writeFileSync(file, `${"x".repeat(1024 * 1024 - 5)}snote_abc-123${"y".repeat(100)}`);
+  assert.equal(noteAlreadyThere(file, message), true);
+  assert.equal(noteAlreadyThere(file, message.replace("abc", "abd")), false);
+  assert.equal(noteAlreadyThere(`${file}.none`, message), false);
+  assert.equal(noteAlreadyThere(file, "no id here"), false);
+});
+
 const running = { processState: () => ({ alive: true }) };
 
 for (const busy of [false, true]) {

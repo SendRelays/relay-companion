@@ -843,6 +843,10 @@ export class RelayClient {
     return this.#req("POST", "/v1/session-boards/posts", payload, { clientName: "relay-local-mcp" });
   }
 
+  async boardCommitCheck(payload) {
+    return this.#req("POST", "/v1/session-boards/commit-check", payload, { clientName: "relay-local-mcp" });
+  }
+
   async boardEnd(payload) {
     return this.#req("POST", "/v1/session-boards/end", payload, { clientName: "relay-local-mcp" });
   }

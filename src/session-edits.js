@@ -615,7 +615,16 @@ export async function sessionOwnEdits({ provider, transcriptPath, workspace, cwd
     edits = await transcriptEdits(provider, transcriptPath, { budget, live: true });
   }
   if (!edits?.complete) return undefined;
-  const uncommitted = (files) => ownUncommittedEdits(files.keys(), { worktree: workspace.worktree, cwd, dirty: workspace.dirtySet });
+  // A file committed here since the session's last edit is no longer its work:
+  // what is uncommitted in it now, someone changed later. Without this a quiet
+  // session claimed every file it ever touched again as soon as another edited
+  // it (2026-12-24). Lines left out of a partial commit are given up with it.
+  const committedAt = workspace.committedAt instanceof Map ? workspace.committedAt : new Map();
+  const sinceCommit = (files) => [...files].filter(([raw, file]) => {
+    const at = committedAt.get(insideRoot(raw, workspace.worktree, cwd).toLowerCase());
+    return !at || !file.last || file.last >= at + 1000;
+  }).map(([raw]) => raw);
+  const uncommitted = (files) => ownUncommittedEdits(sinceCommit(files), { worktree: workspace.worktree, cwd, dirty: workspace.dirtySet });
   const editedFiles = uncommitted(edits.files);
   const surely = new Set(editedFiles.map(comparable));
   return { editedFiles, possibleFiles: uncommitted(edits.possible).filter((file) => !surely.has(comparable(file))) };

@@ -149,3 +149,77 @@ test("Quit hides the pill, stops the background service first, then its own serv
   assert.match(quit, /stage: "quit", outcome: "failed"/, "a Quit that could not stop the service is reported");
   assert.match(quit, /if \(quittingRelay\) return;/, "a second click does not start a second Quit");
 });
+
+// The pill outlives its tray icon by some seconds during a Quit, and a pill
+// with no tray icon never stays hidden: a message arriving then cleared the
+// saved dismissal, so the pill opened after the next restart (2026-12-24).
+test("nothing shows the pill or saves it as open once Quit Relay has started", () => {
+  const source = [
+    between(main, "function writeOverlayPrefs() {", "\n}\n") + "\n}",
+    between(main, "function setDismissed(value) {", "\n}\n") + "\n}",
+    between(main, "function pumpAttention(", "\n}\n") + "\n}",
+    between(main, "function showOverlayWindow(", "\n}\n") + "\n}",
+    between(main, "function requestExternalReopen(", "\n}\n") + "\n}",
+  ].join("\n");
+  const saved = [];
+  // Anything these functions touch past their quit guard is undefined here and throws.
+  const pill = new Function("saved", `
+    let quittingRelay = false, dismissed = false, minimizedAway, attentionLatched, pillHidden, soundsMuted, notifyStyle;
+    let onboardingVersions, onboardingAgents, networkOnboardingCompleted, networkOnboardingPresented, setupConnections;
+    let lastPrefsSerialized = "";
+    const presentedRelayIds = new Set(), activeAttentionIds = new Set(), dismissSnoozedIds = new Set(), attentionQueue = new Map();
+    const attention = { saveQueue: (_queue, prefs) => prefs }, perf = { inc() {} }, OVERLAY_PREFS_PATH = "";
+    const prefsNotOwnedHere = () => ({}), atomicWriteJsonSync = (_path, prefs) => saved.push(prefs.dismissed);
+    const win = { isDestroyed: () => false };
+    ${source}
+    return { setDismissed, pumpAttention, showOverlayWindow, requestExternalReopen,
+      quit() { quittingRelay = true; setDismissed(true); },
+      clearDirectly() { dismissed = false; notifyStyle = "changed"; writeOverlayPrefs(); } };
+  `)(saved);
+  pill.setDismissed(false);
+  assert.deepEqual(saved, [false], "an open pill is saved as open");
+  pill.quit();
+  assert.equal(pill.pumpAttention(), false, "an arrival waits for the next start");
+  assert.equal(pill.showOverlayWindow({ force: true, userInitiated: true }), undefined);
+  assert.equal(pill.requestExternalReopen("nonce"), false);
+  pill.setDismissed(false);
+  pill.clearDirectly();
+  assert.ok(saved.length >= 3);
+  assert.ok(saved.slice(1).every((value) => value === true), "every save after the Quit keeps it put away");
+});
+
+const LSAPPINFO = `
+ 12) "Relay" ASN:0x0-0x1:
+    bundleID="work.relay.companion.pill"
+    executable path="/h/.relay/runtime/Relay.app/Contents/MacOS/Relay"
+    pid = 100 type="UIElement" flavor=3
+ 13) "Relay" ASN:0x0-0x2:
+    bundleID="work.relay.application"
+    executable path="/Applications/Relay.app/Contents/MacOS/Relay"
+    pid = 200 type="Foreground" flavor=3
+ 14) "Claude" ASN:0x0-0x3:
+    bundleID="com.anthropic.claudefordesktop"
+    pid = 300 type="Foreground" flavor=3
+`;
+test("Quit closes Relay.app on a Mac, and only Relay.app", async () => {
+  const { stopRelayApplication } = require("../overlay/quit-relay.cjs");
+  const attempt = async ({ stubborn }) => {
+    const signals = [];
+    let running = true;
+    const closed = await stopRelayApplication({ platform: "darwin", sleep: async () => {},
+      run: async () => ({ status: 0, stdout: LSAPPINFO }),
+      kill: (pid, signal) => {
+        if (signal === 0) { if (!running) throw new Error("ESRCH"); return; }
+        signals.push([pid, signal]);
+        if (!stubborn) running = false;
+      } });
+    return { closed, signals };
+  };
+  assert.deepEqual(await attempt({ stubborn: false }), { closed: [200], signals: [[200, "SIGTERM"]] });
+  assert.deepEqual((await attempt({ stubborn: true })).signals, [[200, "SIGTERM"], [200, "SIGKILL"]]);
+  assert.deepEqual(await stopRelayApplication({ platform: "win32", run: () => assert.fail("Mac only") }), []);
+  assert.deepEqual(await stopRelayApplication({ platform: "darwin", run: async () => ({ status: 1 }) }), [], "a failed lookup never blocks the Quit");
+  const quit = between(main, "async function quitRelayCompletely() {", "\n}\n");
+  assert.ok(quit.indexOf('describe().by === "setup"') < quit.indexOf('{ by: "quit-relay" }'), "a running setup is seen before the Quit's mark replaces it");
+  assert.match(quit, /if \(setupRunning\) [^\n]+\n\s+else await quit\.stopRelayApplication\(/);
+});

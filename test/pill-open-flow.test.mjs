@@ -573,7 +573,7 @@ test("the attention pump leaves setup arrivals pending before starting or showin
       pillHidden: false, userIsAway: () => false, dismissed: false, payload,
       // A sign-in still reading its history also holds arrivals (get started, 2026-09-13).
       signInHistoryPending: new Set(), onboardingAccountKey: () => "user:test",
-      heldShowHasNewArrivals: () => false,
+      heldShowHasNewArrivals: () => false, quittingRelay: false,
     });
     vm.runInContext(`${sliceFunction(main, "function pumpAttention(")}\nresult = pumpAttention(payload);`, context);
     assert.equal(context.result, false);

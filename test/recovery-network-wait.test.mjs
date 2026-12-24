@@ -94,6 +94,6 @@ test("a minimised full app starts closed after a restart", () => {
   assert.match(main, /if \(overlayPrefs\.minimizedAway === true\) dismissed = true;/);
   assert.match(main, /win\.on\("minimize", \(\) => \{\s*if \(!inFullApp\(\) \|\| minimizedAway\) return;\s*minimizedAway = true;\s*writeOverlayPrefs\(\);/);
   assert.match(main, /win\.on\("restore", \(\) => \{\s*if \(!minimizedAway\) return;\s*minimizedAway = false;/);
-  assert.match(main, /dismissed,\n\s+minimizedAway,\n\s+attentionLatched,/, "saved with the other visibility state");
+  assert.match(main, /dismissed: dismissed \|\| quittingRelay,\n\s+minimizedAway,\n\s+attentionLatched,/, "saved with the other visibility state");
   assert.match(main, /ready: async \(\) => \{[\s\S]*?reason: "renderer-not-listening"[\s\S]*?reason: "renderer-not-loaded"/);
 });

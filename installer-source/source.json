@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "fdfcf68cbfc530c8e11346f8c6841b15f6ce4183",
+  "sourceSha": "153dc3617a92356697f29af6d0af36169454d17b",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -43,8 +43,8 @@
     "packages/companion/bootstrap/recovery-policy.cjs": "6ed239ef8ea47be33cffcd83f69368ec572208e1",
     "packages/companion/bootstrap/recovery-probe.cjs": "a2b211ef8ad4647f40e202ecc3ae8c4d5e605e48",
     "packages/companion/bootstrap/recovery-progress.cjs": "8d47dac71bcd79abb6b9640d972b7d21d26a6063",
-    "packages/companion/bootstrap/recovery-readiness.cjs": "ecaf61bb3060f4cc229912ff2cecd69748f840c0",
-    "packages/companion/bootstrap/recovery-runner.cjs": "8d7305517bc455541649bf028fdda25e3bf86623",
+    "packages/companion/bootstrap/recovery-readiness.cjs": "7d145f6be71158ab7323c7050dddb568d7fc2225",
+    "packages/companion/bootstrap/recovery-runner.cjs": "a72bb919b4f184f5742bff1ee763e74fcca9c3e7",
     "packages/companion/bootstrap/recovery-schedule-handover.cjs": "1b0baeab7aaf2f6bb8dc9d9201ae12740d9fd5b6",
     "packages/companion/bootstrap/recovery-transaction.cjs": "ea675eb40bc4fa5a2482e215782da0f6255ef22e",
     "packages/companion/bootstrap/relay-background-install.cjs": "bfb019d37371f724eccd63a44419b18bc39e9b34",

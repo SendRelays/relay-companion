@@ -26,6 +26,15 @@ const PROBE_TIMEOUT_MS = 10_000;
 // must not vouch for a runtime it did not watch continuously.
 const SAMPLE_GAP_MAX_MS = 5000;
 const SAMPLE_MAX_MS = 30_000;
+// A Mac with its lid closed wakes for a moment every 9-17 minutes. A check
+// that began in one wake finished in the next, with its whole time limit
+// already spent asleep, so it took one look and blamed the daemon
+// ("daemon-loop-not-advancing", most of the failures of four Macs in
+// 2026-12). A freeze this long therefore gives the check its time limit again,
+// a few times at most. On Windows a sample this slow is usually the process
+// query on a loaded machine, not sleep, so only time between samples counts.
+const FREEZE_MS = 15_000;
+const MAX_RESUMES = 3;
 
 async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process.platform,
   target = null, after = 0, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -52,6 +61,9 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
   // Why the last sample did not count, for the log line a failed proof leaves.
   let block = null, samples = 0, slowestSampleMs = 0;
   let observationInvalid = false;
+  // The first time the watch was broken, which later samples must not hide,
+  // and whether that was a freeze rather than a slow sample.
+  let broken = null, interrupted = false, resumes = 0, windowStart = started;
   const reset = (key) => { since = null; firstBeat = null; identity = key; probeSeen = false; probeIdentity = null; legacy = false; firstProgress = null; firstProgressAt = null; progressAdvanced = false; watched = null; };
   const healthSummary = (value) => value ? JSON.stringify({ daemon: value.daemon, pill: value.pill, daemonCount: value.daemonCount, pillCount: value.pillCount, oldDaemon: value.oldDaemon, oldPill: value.oldPill, oldBroker: value.oldBroker }) : "null";
   const probeSummary = (value) => value?.reason || [value?.daemon?.reason, value?.pill?.reason].filter(Boolean).join(",") || "answer-did-not-match-the-live-processes";
@@ -65,7 +77,7 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
   // "daemon-loop-not-advancing" behind, and the daemon is not what was slow.
   let windowSilent = false, windowOnly = false;
   // The attempt bound also terminates a faulty/frozen clock in injected hosts.
-  for (let attempt = 0; attempt <= Math.ceil(timeoutMs / 1000); attempt++) {
+  for (let attempt = 0; attempt <= Math.ceil(timeoutMs / 1000) * (resumes + 1); attempt++) {
     const at = now(), current = readCurrent(), beat = readHeartbeat();
     const gap = at - lastSampleEnd;
     const targeted = current?.active === true && current.packageRoot && (!target ||
@@ -92,6 +104,11 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
     const alive = Boolean(live?.ok) && jobsReady && fresh;
     const probeIdentityNow = probeMatches && !responsive.legacy ? responsive.identity || null : null;
     const suspended = gap < 0 || gap > SAMPLE_GAP_MAX_MS || sampleMs > SAMPLE_MAX_MS;
+    if (suspended) broken ||= `not-watched-continuously:gap=${gap}ms,sample=${sampleMs}ms`;
+    if (gap >= FREEZE_MS || (platform !== "win32" && sampleMs > SAMPLE_MAX_MS)) {
+      interrupted = true;
+      if (resumes < MAX_RESUMES) { resumes += 1; windowStart = sampled; }
+    }
     if (alive && responsive.pill && responsive.pill.ok !== true) windowSilent = true;
     windowOnly = windowSilent && alive && !suspended && responsive.daemon?.ok === true && responsive.daemon.pid === beat?.pid;
     // Incomplete observation is neither proof of a hung application nor a
@@ -153,10 +170,15 @@ async function waitForRecoveryReady({ homeDir = os.homedir(), platform = process
     }
     lastAlive = alive;
     lastSampleEnd = sampled;
-    if (at - started >= timeoutMs) break;
+    if (at - windowStart >= timeoutMs) break;
     await sleep(1000);
   }
-  return { ok: false, reason: "runtime-did-not-stay-responsive", observationInvalid, probeFailure, windowOnly,
-    detail: `${block || "no-sample"}; samples=${samples} slowestSampleMs=${slowestSampleMs} probeSeen=${probeSeen}` };
+  // An interrupted check stays invalid even if the window after it failed too:
+  // a computer that just woke is slow, and the next check, a minute later,
+  // judges it without a freeze in the middle.
+  const last = block || "no-sample";
+  const why = !broken || last.startsWith("not-watched-continuously") ? last : `${broken}; last=${last}`;
+  return { ok: false, reason: "runtime-did-not-stay-responsive", observationInvalid, interrupted, probeFailure, windowOnly,
+    detail: `${why}; samples=${samples} slowestSampleMs=${slowestSampleMs} probeSeen=${probeSeen}` };
 }
 module.exports = { waitForRecoveryReady, HEARTBEAT_FRESH_MS, PROBE_TIMEOUT_MS, SAMPLE_GAP_MAX_MS, SAMPLE_MAX_MS };

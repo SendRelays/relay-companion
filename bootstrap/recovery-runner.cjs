@@ -438,6 +438,9 @@ async function recoverLocked({ homeDir = os.homedir(), env = process.env, now = 
         live.ok = false; policy.interrupt();
         if (observed.observationInvalid) {
           progress.clearObservation();
+          // The computer slept through the check: nothing failed, and the next
+          // check looks again. Recorded as deferred, with what was seen.
+          if (observed.interrupted) return status({ ok: true, status: "observation-unavailable", runtimeHealthy: false, version: current.version, interruption: observed.detail || observed.reason });
           return status({ ok: false, status: "observation-unavailable", runtimeHealthy: false, lastError: observed.detail || observed.reason });
         }
         if (waitingOnNetwork(observed, read(path.join(root, "recovery", "daemon.json")) || heartbeat, now())) {

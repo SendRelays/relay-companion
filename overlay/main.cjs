@@ -278,6 +278,12 @@ let tray = null;
 let trayPositionPreparation = { prepared: false, reason: "not-created" };
 let trayPositionPreservedForExit = false;
 let trayAvailable = false;
+// Set for good once Quit Relay starts (quitRelayCompletely). The pill lives on
+// for some seconds after that, hidden and without its tray icon, and a pill
+// with no tray icon otherwise never stays hidden: a message arriving then
+// showed it again and saved it as open, so it opened after the next restart.
+// While this is set nothing shows the window or saves it as open.
+let quittingRelay = false;
 let hostRunning = false; // Claude or Codex desktop app is running (either)
 let claudeRunning = false; // Claude Desktop process is running (any macOS Space)
 let codexRunning = false; // Codex process is running (any macOS Space)
@@ -589,7 +595,7 @@ function writeOverlayPrefs() {
     }
     const prefs = attention.saveQueue(attentionQueue, {
       ...foreign,
-      dismissed,
+      dismissed: dismissed || quittingRelay,
       minimizedAway,
       attentionLatched,
       pillHidden,
@@ -620,7 +626,7 @@ function writeOverlayPrefs() {
 // recovered stack is rendered must still leave those ids eligible for replay.
 if (recoveredAttentionPrefs.interruptedAttentionIds.length) writeOverlayPrefs();
 function setDismissed(value) {
-  dismissed = Boolean(value);
+  dismissed = Boolean(value) || quittingRelay;
   writeOverlayPrefs();
 }
 
@@ -3341,6 +3347,7 @@ function withdrawHeldShow() {
 // prebuiltPayload lets pushInboxNow hand over the payload it just derived, so
 // the hot pump path never parses state.json a second time per tick.
 function pumpAttention(prebuiltPayload = null) {
+  if (quittingRelay) return false; // still queued for the next start
   if (!win || win.isDestroyed() || !pillReady || !rendererListening) return false;
   // A banner waiting for the person takes newer arrivals into itself, even
   // while they are away: it is already on screen, so the away gate below does
@@ -6369,7 +6376,7 @@ function followAgentOnboardingPlacement() {
 // Show the overlay window. It remains an ordinary focusable window over the
 // visible card; the transparent remainder is made click-through below.
 function showOverlayWindow({ force = false, reposition = true, userInitiated = false } = {}) {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || quittingRelay) return;
   // A minimised full app stays in the Dock or taskbar until the person brings
   // it back. The periodic and display-change re-shows would otherwise restore
   // it (showInactive), and on macOS, where a minimised window reads as not
@@ -9288,6 +9295,7 @@ function showFromTray(reopenNonce = "", mode = "mini") {
 // an explicit "Show Relay" action: revoke any old dismissal, open the full card, and
 // acknowledge the caller only after the OS window reports visible.
 function requestExternalReopen(reopenNonce = "", { mode = "mini" } = {}) {
+  if (quittingRelay) return false;
   if (reopenNonce) {
     pendingReopens.add(String(reopenNonce));
     pendingReopenNonce = String(reopenNonce);
@@ -9306,6 +9314,7 @@ function requestExternalReopen(reopenNonce = "", { mode = "mini" } = {}) {
 // Expand and come to the front. The renderer unfolds the card first if it
 // was folded, then switches the app to Expand (inbox.html onExpandApp).
 function requestAppExpand() {
+  if (quittingRelay) return false;
   if (currentProductFeatures().fullAppExpand !== true) { pendingAppExpand = false; return false; }
   if (!pillReady || !win || win.isDestroyed()) { pendingAppExpand = true; return false; }
   pendingAppExpand = false;
@@ -9396,7 +9405,6 @@ function syncTray() {
 // Relay disappear at once; the pill stays alive, hidden, until the background
 // service is confirmed gone, then stops its own service, and every way out of
 // this process exits 0 so neither launchd nor systemd starts it again.
-let quittingRelay = false;
 const QUIT_OWN_SERVICE_GRACE_MS = 10_000;
 function quitLog(message) {
   console.error(`[overlay] ${new Date().toISOString()} Quit Relay: ${message}`);
@@ -9424,6 +9432,13 @@ async function quitRelayCompletely() {
   const quit = require("./quit-relay.cjs");
   const platform = process.platform;
   const uid = typeof process.getuid === "function" ? process.getuid() : 501;
+  // An installer's setup runs inside Relay.app: closing it then would cut the
+  // setup off. Read before the Quit's own mark replaces the setup's.
+  let setupRunning = false;
+  try {
+    const intent = require("../bootstrap/recovery-intent.cjs");
+    setupRunning = intent.stopped() && intent.describe().by === "setup";
+  } catch {}
   try {
     // Recorded first, so recovery and the updater leave the services alone
     // while they are being stopped.
@@ -9435,6 +9450,8 @@ async function quitRelayCompletely() {
   try { for (const window of BaseWindow.getAllWindows()) { if (!window.isDestroyed()) window.hide(); } } catch {}
   try { preserveMacTrayPositionForExit(); } catch {}
   try { if (tray) { tray.destroy(); tray = null; trayAvailable = false; } } catch {}
+  if (setupRunning) quitLog("leaving Relay.app open: it is running a setup");
+  else await quit.stopRelayApplication({ platform, run: runForQuit, log: quitLog });
   try {
     const stopped = await quit.stopBackgroundService({ platform, uid, run: runForQuit, log: quitLog });
     if (!stopped.ok) {

@@ -10,6 +10,7 @@
 // a dead background service and stopped every diagnostics upload.
 //
 // So the pill now hides at once but stays alive until the work is done:
+//   0. on a Mac, close Relay.app, which holds Relay's Dock icon;
 //   1. stop the background service, check it is really gone, retry until it is;
 //   2. only then stop the pill's own service, which ends this process; and
 //   3. leave with exit 0 whatever happens, which launchd's KeepAlive
@@ -103,4 +104,48 @@ async function stopBackgroundService({
   return { ok: false, attempts, detail };
 }
 
-module.exports = { DAEMON, PILL, serviceName, stopServiceCommand, backgroundServiceGone, stopBackgroundService, WINDOWS_STOP_DAEMON };
+// Relay.app (tools/relay-application) stays running on a Mac as Relay's Dock
+// icon. Left open by a Quit, macOS can open it again after a restart ("Reopen
+// windows when logging back in"), and opening it opens the pill.
+const RELAY_APPLICATION_ID = "work.relay.application";
+
+/** Pids of the running Relay.app in `lsappinfo list` output. */
+function relayApplicationPids(text) {
+  return String(text || "").split(/^\s*\d+\)\s/m)
+    .filter((entry) => entry.match(/\bbundleID="([^"]+)"/)?.[1] === RELAY_APPLICATION_ID)
+    .map((entry) => Number(entry.match(/\bpid = (\d+)\b/)?.[1]))
+    .filter((pid) => pid > 0);
+}
+
+/**
+ * Close Relay.app on a Mac. A signal, not an AppleScript "quit", which would
+ * ask the person for permission to control another app. Never throws.
+ * Resolves the pids it closed.
+ */
+async function stopRelayApplication({
+  platform = process.platform,
+  run,
+  kill = (pid, signal) => process.kill(pid, signal),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  polls = 15,
+  pollMs = 200,
+  log = () => {},
+} = {}) {
+  if (platform !== "darwin") return [];
+  const alive = (pid) => { try { kill(pid, 0); return true; } catch { return false; } };
+  try {
+    const listed = await run("/usr/bin/lsappinfo", ["list"]);
+    if (!ok(listed)) { log("could not look for Relay.app: lsappinfo failed"); return []; }
+    const pids = relayApplicationPids(listed.stdout);
+    for (const pid of pids) { try { kill(pid, "SIGTERM"); } catch {} }
+    for (let poll = 0; poll < polls && pids.some(alive); poll += 1) await sleep(pollMs);
+    for (const pid of pids.filter(alive)) { try { kill(pid, "SIGKILL"); } catch {} }
+    if (pids.length) log(`closed Relay.app (pid ${pids.join(", ")})`);
+    return pids;
+  } catch (error) {
+    log(`closing Relay.app failed: ${error?.message || error}`);
+    return [];
+  }
+}
+
+module.exports = { relayApplicationPids, stopRelayApplication, DAEMON, PILL, serviceName, stopServiceCommand, backgroundServiceGone, stopBackgroundService, WINDOWS_STOP_DAEMON };

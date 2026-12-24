@@ -170,6 +170,21 @@ test("interrupted or unavailable readiness cannot become evidence authorizing a 
   assert.equal(read(path.join(f.root, "recovery", "repair-progress.json")).observation, undefined);
 });
 
+test("a check the computer slept through is recorded as deferred, and restarts nothing", async t => {
+  const f = fixture(t);
+  write(path.join(f.root, "config.json"), { updateChannel: "dev", user: { id: "usr_test" }, deviceId: "dev_test" });
+  const detail = "not-watched-continuously:gap=900000ms,sample=300ms; samples=9 slowestSampleMs=300 probeSeen=true";
+  const result = await recover({ ...f.options, health: () => ({ ok: true, known: true }),
+    verifyReady: async () => ({ ok: false, observationInvalid: true, interrupted: true, detail }) });
+  assert.equal(result.ok, true); assert.equal(result.status, "observation-unavailable"); assert.equal(result.runtimeHealthy, false);
+  assert.equal(repairProgress(f.homeDir).count(`restart:${f.target.packageRoot}`), 0);
+  assert.equal(read(path.join(f.root, "recovery", "repair-progress.json")).observation, undefined);
+  const diagnostics = require("../bootstrap/diagnostics.cjs");
+  const health = diagnostics.events(f.homeDir, diagnostics.configIdentity(f.homeDir).scope).map(item => item.value).filter(item => item.stage === "health");
+  assert.deepEqual(health.map(item => item.outcome), ["deferred"]);
+  assert.equal(health[0].evidence.interruption, detail);
+});
+
 test("process death after remote acceptance preserves the same send identity on recovery", async t => {
   const f = fixture(t), file = path.join(f.homeDir, "outbox.json"), accepted = path.join(f.homeDir, "accepted.json");
   const modulePath = fileURLToPath(new URL("../src/outbox.cjs", import.meta.url));

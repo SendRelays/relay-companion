@@ -225,3 +225,41 @@ for (const [name, windowOnly, answer] of [
   assert.equal(result.ok, false);
   assert.equal(result.windowOnly, windowOnly, result.detail);
 });
+
+// A closed Mac wakes for a moment every few minutes, so a check starts in one
+// wake and carries on in the next. Four Macs reported a stuck service for this.
+const working = now => ({ ok: true, daemon: { ok: true, pid: 12, progress: { sequence: Math.floor(now() / 1000), at: now(), phase: "running" } }, pill: { ok: true, pid: 13 }, identity: "daemon:renderer" });
+const sleepsAt = (advance, ...naps) => { let calls = 0; return async ms => { advance(ms); if (naps.includes(++calls)) advance(15 * 60_000); }; };
+
+test("a check the computer slept through finishes after it wakes", async () => {
+  for (const naps of [[1], [5], [3, 9, 14]]) {
+    const result = await probe(({ now, advance }) => ({ requireProgress: true, sleep: sleepsAt(advance, ...naps), probe: async () => working(now) }));
+    assert.equal(result.ok, true, `${naps}: ${result.detail}`);
+  }
+  let calls = 0;
+  const midSample = await probe(({ now, advance }) => ({ requireProgress: true, probe: async () => { if (++calls === 3) advance(15 * 60_000); return working(now); } }));
+  assert.equal(midSample.ok, true, midSample.detail);
+});
+
+test("a computer that keeps falling asleep ends the check as interrupted, not as a stuck service", async () => {
+  let samples = 0;
+  const result = await probe(({ now, advance }) => ({ requireProgress: true, sleep: async ms => advance(ms + 15 * 60_000), probe: async () => { samples++; return working(now); } }));
+  assert.equal(result.ok, false); assert.equal(result.interrupted, true); assert.equal(result.observationInvalid, true);
+  assert.match(result.detail, /^not-watched-continuously:gap=901000ms/);
+  assert.ok(samples <= 6, `the check must not go on for ever, took ${samples} samples`);
+});
+
+test("a service stuck after a wake is not passed, and one stuck without a sleep is still blamed", async () => {
+  const stuck = now => ({ ...working(now), daemon: { ok: true, pid: 12, progress: { sequence: 7, at: now(), phase: "running" } } });
+  const woken = await probe(({ now, advance }) => ({ requireProgress: true, sleep: sleepsAt(advance, 2), probe: async () => stuck(now) }));
+  assert.equal(woken.ok, false); assert.equal(woken.interrupted, true);
+  assert.match(woken.detail, /^not-watched-continuously:.*; last=daemon-loop-not-advancing;/);
+  const awake = await probe(({ now }) => ({ requireProgress: true, probe: async () => stuck(now) }));
+  assert.equal(awake.ok, false); assert.equal(awake.interrupted, false); assert.equal(awake.observationInvalid, false);
+  assert.match(awake.detail, /^daemon-loop-not-advancing;/);
+});
+
+test("slow process queries on Windows are not mistaken for sleep", async () => {
+  const result = await probe(({ now, advance }) => ({ platform: "win32", requireProgress: true, health: () => { advance(40_000); return { ok: true }; }, probe: async () => working(now) }));
+  assert.equal(result.ok, false); assert.equal(result.interrupted, false);
+});

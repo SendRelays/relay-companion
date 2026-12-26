@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { toolsForAccount, startupInstructionsFor, RELAY_MCP_INSTRUCTIONS, REQUESTS_DISABLED_INSTRUCTIONS } from "../src/mcp.js";
 
 const require = createRequire(import.meta.url);
+// The receipt key is kept in Relay's folder: never this computer's own one.
+process.env.RELAY_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "relay-guide-key-"));
+test.after(() => fs.rmSync(process.env.RELAY_CONFIG_DIR, { recursive: true, force: true }));
 const GUIDES = require("../src/guide-receipts.cjs");
 
 // Hosts cut what runs past these and say nothing: Claude shows 2,048 bytes of
@@ -77,6 +84,53 @@ test("a reading call runs without a receipt and carries the general guide until 
   const receipt = /guideReceipt: (\S+)/.exec(first.content[1].text)[1];
   const next = await GUIDES.callWithGuides("relay_inbox_list", { guideReceipt: receipt }, run, { developer: true });
   assert.equal(next.content.length, 1);
+});
+
+test("a session board result without a receipt points to relay_guide and stays short", async () => {
+  const run = (value) => async () => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+  for (const [name, args, value] of [
+    ["relay_board", { action: "read" }, { boards: [] }],
+    ["relay_board", { action: "commit_check" }, { clear: true }],
+    ["relay_session_updates", {}, { relays: [], sessionBoard: { boards: [] } }],
+  ]) {
+    const result = await GUIDES.callWithGuides(name, args, run(value), { developer: true });
+    const added = result.content.slice(1).map((item) => item.text).join("\n");
+    assert.ok(added.includes(GUIDES.CONTRACT.pointerText), name);
+    assert.ok(added.length < 700, `${name}: ${added.length} characters`);
+    assert.doesNotMatch(added, /guideReceipt: \S/, "a pointer mints no guide receipt");
+  }
+  const noBoard = await GUIDES.callWithGuides("relay_session_updates", {}, run({ relays: [{ title: '"sessionBoard":' }] }), { developer: true });
+  assert.ok(noBoard.content.at(-1).text.includes(GUIDES.CONTRACT.texts.dev.reading));
+});
+
+const child = (dir, code) => new Promise((resolve, reject) => {
+  const proc = spawn(process.execPath, ["-e", `const G=require(${JSON.stringify(require.resolve("../src/guide-receipts.cjs"))});${code}`], { env: { ...process.env, RELAY_CONFIG_DIR: dir } });
+  let out = "";
+  proc.stdout.on("data", (chunk) => { out += chunk; });
+  proc.on("error", reject);
+  proc.on("close", () => resolve(out.trim()));
+});
+const mint = 'process.stdout.write(G.mintGuideReceipt(["boards"])+" "+G.mintBoardReadReceipt())';
+const check = (minted) => { const [guide, board] = minted.split(" "); return `process.stdout.write(JSON.stringify([G.verifiedGuideTopics("${guide}"),G.boardReadRefusal("${board}")]))`; };
+
+test("receipts outlive a restart, and servers starting together share one key", async () => {
+  const dir = path.join(process.env.RELAY_CONFIG_DIR, "fresh");
+  const minted = await Promise.all(Array.from({ length: 6 }, () => child(dir, mint)));
+  for (const pair of minted) assert.equal(await child(dir, check(pair)), '[["boards"],null]');
+  assert.deepEqual(fs.readdirSync(dir), ["guide-receipt-key"], "no drafts are left");
+  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(dir, "guide-receipt-key")).mode & 0o777, 0o600);
+  const elsewhere = path.join(process.env.RELAY_CONFIG_DIR, "other");
+  assert.equal(await child(elsewhere, check(minted[0])), '[null,"invalid"]', "another computer's receipt is still refused");
+});
+
+test("a damaged key is replaced, and a folder that cannot hold one still gives working receipts", async () => {
+  const dir = path.join(process.env.RELAY_CONFIG_DIR, "damaged");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "guide-receipt-key"), "half");
+  assert.equal(await child(dir, check(await child(dir, mint))), '[["boards"],null]');
+  const blocked = path.join(process.env.RELAY_CONFIG_DIR, "file");
+  fs.writeFileSync(blocked, "");
+  assert.equal(await child(blocked, 'process.stdout.write(JSON.stringify(G.verifiedGuideTopics(G.mintGuideReceipt(["boards"]))))'), '["boards"]');
 });
 
 test("receipts expire, carry signed topics and name the guide version", () => {

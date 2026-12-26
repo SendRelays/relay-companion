@@ -170,12 +170,13 @@ module.exports = {
   },
   "guideReceiptProperty": {
     "type": "string",
-    "description": "The guideReceipt relay_guide returned. Sending and posting tools refuse without one covering the guide they need, and say which guide to fetch; other tools attach Relay's general guide when it is missing."
+    "description": "The guideReceipt relay_guide returned. Sending and posting tools refuse without one covering the guide they need, and say which guide to fetch; most other tools attach Relay's general guide when it is missing."
   },
   "boardReadReceiptProperty": {
     "type": "string",
     "description": "The boardReadReceipt your latest relay_board action read returned. Required: read the board before you post to it."
   },
+  "pointerText": "This call carried no guideReceipt that works here. Before you post to a session board or send a note, call relay_guide with topics [\"boards\"], read what it returns, and pass its guideReceipt on every later Relay call in this conversation. For anything else with Relay, call relay_guide with no topics first.",
   "refusalTemplate": "Relay did not run {name}: it needs Relay's {missing} guide first, and {why}. Nothing was sent or changed. Call relay_guide with topics {topics}, passing any guideReceipt you already hold so the new receipt keeps its parts, and read everything it returns. Then retry this exact call with guideReceipt set to the receipt relay_guide returned, and pass that receipt on every later Relay call in this conversation. (reason: {code})",
   "refusalReasons": {
     "missing": {
@@ -191,7 +192,7 @@ module.exports = {
     "foreign": {
       "code": "guide_receipt_foreign",
       "hosted": "the guideReceipt this call carried was not issued by this Relay connector; a receipt from the Relay app on a computer, or from another account, does not work here",
-      "local": "the guideReceipt this call carried was not issued by this computer's Relay app since it last started; a receipt from the hosted Relay connector, another computer or an earlier start of the Relay app does not work here"
+      "local": "the guideReceipt this call carried was not issued by this computer's Relay app; a receipt from the hosted Relay connector or another computer does not work here"
     },
     "outdated": {
       "code": "guide_receipt_outdated",

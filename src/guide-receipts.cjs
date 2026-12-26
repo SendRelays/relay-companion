@@ -5,22 +5,80 @@
 // (packages/shared/src/guide-topics.ts, apps/api/src/mcp/guide-receipts.ts),
 // so an agent on this computer and one on the connector read identical rules.
 //
-// The key lives only in this process. A host keeps one MCP server process
-// for a session, so a receipt holds for the conversation; after a restart the
-// next composing call is refused once, naming the relay_guide call to make.
+// The key is kept in Relay's folder on this computer, so a receipt outlives a
+// restart: with a key per process, every Companion update refused the next
+// post of every open conversation once (2026-12-24). A receipt still ends after
+// a day, or when the guides change. The key guards no data: it only proves
+// that a guide was fetched. When it cannot be kept, this process uses its own.
 // Receipts are checked on the MCP surface only. The skill's helper is the
 // backup for when the tools fail, and the skill carries the same guides.
 
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { atomicWriteFileSync } = require("./atomic-json.cjs");
 const CONTRACT = require("./guide-contract.cjs");
 const READING = require("./agent-reading.cjs");
 
-const KEY = crypto.randomBytes(32);
+const KEY_FILE = "guide-receipt-key";
+let signingKey = null;
 const LETTER = Object.fromEntries(CONTRACT.topics.map((topic) => [topic.id, topic.letter]));
 const BY_LETTER = Object.fromEntries(CONTRACT.topics.map((topic) => [topic.letter, topic.id]));
 
+function readKey(file) {
+  const text = fs.readFileSync(file, "utf8").trim();
+  return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : null;
+}
+
+/** The key kept in dir, made there when there is none. */
+function keptKey(dir) {
+  const file = path.join(dir, KEY_FILE);
+  let exists = true;
+  try {
+    const kept = readKey(file);
+    if (kept) return kept;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    exists = false;
+  }
+  const made = crypto.randomBytes(32);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (exists) {
+    // Damaged: replace it, or no receipt would ever outlive a restart again.
+    atomicWriteFileSync(file, made.toString("hex"), { mode: 0o600 });
+    return readKey(file) || made;
+  }
+  // Two servers can start at once. Linking a finished file fails when the
+  // other was first, so both end up reading the same whole key.
+  const draft = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(draft, made.toString("hex"), { mode: 0o600, flag: "wx" });
+    try {
+      fs.linkSync(draft, file);
+    } catch (error) {
+      // A disk without hard links: whoever renames last wins.
+      if (error?.code !== "EEXIST") atomicWriteFileSync(file, made.toString("hex"), { mode: 0o600 });
+    }
+  } finally {
+    fs.rmSync(draft, { force: true });
+  }
+  return readKey(file) || made;
+}
+
+function key() {
+  if (!signingKey) {
+    try {
+      signingKey = keptKey(process.env.RELAY_CONFIG_DIR || path.join(os.homedir(), ".relay"));
+    } catch {
+      signingKey = crypto.randomBytes(32);
+    }
+  }
+  return signingKey;
+}
+
 function sign(payload) {
-  return crypto.createHmac("sha256", KEY).update(payload).digest("base64url").slice(0, 22);
+  return crypto.createHmac("sha256", key()).update(payload).digest("base64url").slice(0, 22);
 }
 
 function matches(expected, supplied) {
@@ -141,7 +199,8 @@ function unread(items, now) {
  * Runs one MCP tool call under the receipt rules: relay_guide is answered, a
  * composing call without the guide it needs is refused with the relay_guide
  * call that fetches it, a board post needs a recent board read, and any other call
- * without a receipt gets the general guide attached.
+ * without a receipt gets the general guide attached, or on a session board
+ * result a short pointer to it.
  */
 async function callWithGuides(name, args, run, { developer, now = Date.now(), reading = async () => [] } = {}) {
   const channel = developer ? "dev" : "prod";
@@ -168,7 +227,12 @@ async function callWithGuides(name, args, run, { developer, now = Date.now(), re
   if (name === "relay_board" && String(toolArgs.action || "read") === "read") {
     extra.push(`boardReadReceipt: ${mintBoardReadReceipt(now)}\n\nPass it to relay_board_post; it lasts two hours.`);
   }
-  if (!held) {
+  // An unescaped "sessionBoard" key: relay_session_updates brought a board too.
+  const boardResult = name === "relay_board"
+    || (name === "relay_session_updates" && result.content.some((item) => String(item?.text || "").includes('"sessionBoard":')));
+  if (!held && boardResult) {
+    extra.push(CONTRACT.pointerText);
+  } else if (!held) {
     extra.push([
       `Relay's general guide follows, because this call carried no guideReceipt. Read it before acting on the result. Pass guideReceipt: ${mintGuideReceipt(CONTRACT.softTopics, now)} on every later Relay call in this conversation, and the guide will not be attached again. Call relay_guide with topics ["writing"] before composing a Relay.`,
       documentFor(CONTRACT.softTopics, channel),

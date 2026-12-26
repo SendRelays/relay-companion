@@ -105,12 +105,15 @@ try {
 
   // A replacement with different height must keep the total extent stable.
   await scroll(450); await hidden();
+  const beforeGrowth = await state();
   await page.evaluate(() => {
     // The status box no longer carries a helper sentence (#610); grow it
     // with a taller line instead, which is what this step is about.
     document.querySelector(".tk-status").insertAdjacentHTML("beforeend", '<div class="tk-test-grow" style="height:96px"></div>');
   });
-  await page.waitForTimeout(100);
+  // The panel re-measures from a ResizeObserver, which a busy machine can take
+  // longer than any fixed wait to deliver.
+  await page.waitForFunction(extent => scrollEl.scrollHeight === extent, beforeGrowth.extent + 96);
   const resized = await state();
   await scroll(400); await shown();
   assert.equal((await state()).extent, resized.extent, "resizing a hidden panel updates its compensation");

@@ -10126,7 +10126,18 @@ async function startCloudSetup(repositories) {
 }
 app.on("will-quit", stopCloudSetup);
 // Steps the person is in the middle of are shown even when the pill was put away.
-ipcMain.on("relay:guideShow", (event) => { if (fromRelayWindow(event) && win && !win.isDestroyed() && !win.isVisible()) showOverlayWindow({ force: true, reposition: false }); });
+// That undoes the putting away, or the next maybeShow() hides them again. "Keep
+// Relay hidden" is a setting, and stands.
+function showForGuide() {
+  if (!win || win.isDestroyed() || quittingRelay || (pillHidden && !explicitlyOpened)) return;
+  if (win.isVisible() && !dismissed) return;
+  setDismissed(false);
+  ghostActive = false;
+  maybeShow({ force: true, reposition: false });
+  syncTray();
+  writePillStatus();
+}
+ipcMain.on("relay:guideShow", (event) => { if (fromRelayWindow(event)) showForGuide(); });
 ipcMain.handle("relay:cloud", async (event, method, ...args) => {
   if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
   const name = String(method || "");

@@ -132,7 +132,7 @@ export function wordReview(task) {
   return { level, summary, risks };
 }
 
-function cleanEnv() {
+export function cleanEnv() {
   const env = { ...process.env };
   // A Companion started from an agent must not look like that agent's session.
   for (const key of Object.keys(env)) if (/^CLAUDE(CODE|_CODE_)|^CODEX_(THREAD|SESSION|INTERNAL)/.test(key)) delete env[key];

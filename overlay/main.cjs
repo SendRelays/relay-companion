@@ -2618,6 +2618,7 @@ function startSentLiveWakeForAccount() {
         // refreshSent() logs its own failures and returns the old cache; the
         // commit counter is what proves the server answered. An unanswered
         // wake keeps its cursor so the change is asked for again.
+        sayGuide(); // an agent's steps and Cloud's setup ride the same cursor
         const committedBefore = sentRefreshCommitted;
         await sentLiveRefresh();
         if (sentRefreshCommitted === committedBefore) throw new Error("Sent list not refreshed");
@@ -10092,6 +10093,48 @@ ipcMain.handle("relay:autoExecute", async (event, method, ...args) => {
   const result = await autoExecuteCall(name, args.slice(0, 2));
   if (result.ok && AUTO_EXECUTE_WRITES.has(name)) void pushInbox(true).catch(() => {});
   return result;
+});
+// Cloud and guided steps (docs/AUTO_EXECUTE.md, "Cloud"). Guided steps are for
+// every account, Cloud for those with Auto-execute. Setting Cloud up starts the
+// person's own Claude Code here (src/cloud-setup.js); the token goes from the
+// pill's field to the API and is kept and logged nowhere on this computer.
+const CLOUD_CALLS = new Set(["cloud", "cloudSetup", "cloudCancel", "cloudReport", "cloudToken", "cloudReplaceToken", "cloudTest", "cloudOff"]);
+const GUIDE_CALLS = new Set(["guidedSteps", "guidedStepsMove"]);
+let cloudSetupRun = null;
+let cloudTaskId = ""; // made by a setup that then stopped: the next one goes on with it
+function sayGuide() { if (win && !win.isDestroyed()) win.webContents.send("guide"); }
+function stopCloudSetup() { cloudSetupRun?.stop(); cloudSetupRun = null; }
+async function startCloudSetup(repositories) {
+  stopCloudSetup();
+  const started = await autoExecuteCall("cloudSetup", [repositories]);
+  if (!started.ok) return started;
+  const { runCloudSetup } = await import(pathToFileURL(path.join(__dirname, "..", "src", "cloud-setup.js")).href);
+  let reports = Promise.resolve();
+  const run = runCloudSetup({
+    repositories: started.result.repositories, relayUrl: `${webBase()}/mcp`,
+    triggerId: String(started.result.taskUrl || "").split("/").pop() || cloudTaskId,
+    report: (report) => { reports = reports.then(async () => {
+      if (cloudSetupRun !== run) return;
+      const result = await autoExecuteCall("cloudReport", [report]);
+      if (!result.ok) console.error("[overlay] cloud setup report failed:", result.code || result.error);
+      sayGuide();
+    }); },
+  });
+  cloudSetupRun = run;
+  void run.done.then((id) => { cloudTaskId = id; return reports; }).finally(() => { if (cloudSetupRun === run) { cloudSetupRun = null; sayGuide(); } });
+  return { ...started, running: true };
+}
+app.on("will-quit", stopCloudSetup);
+// Steps the person is in the middle of are shown even when the pill was put away.
+ipcMain.on("relay:guideShow", (event) => { if (fromRelayWindow(event) && win && !win.isDestroyed() && !win.isVisible()) showOverlayWindow({ force: true, reposition: false }); });
+ipcMain.handle("relay:cloud", async (event, method, ...args) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  const name = String(method || "");
+  if (GUIDE_CALLS.has(name)) return relayClientCall(name, args.slice(0, 2), "guided steps");
+  if (!CLOUD_CALLS.has(name)) return { ok: false, error: "Unknown Cloud call." };
+  if (name === "cloudSetup") return startCloudSetup(args[0]).catch((error) => ({ ok: false, error: error.message }));
+  if (name === "cloudCancel" || name === "cloudOff") stopCloudSetup();
+  return { ...await autoExecuteCall(name, args.slice(0, 1)), running: Boolean(cloudSetupRun) };
 });
 // What an agent is told about a Task (docs/TASK_INSTRUCTIONS.md). Every account
 // has it, whether or not this computer may run Tasks by itself.

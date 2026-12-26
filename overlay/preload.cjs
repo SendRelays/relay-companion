@@ -55,6 +55,10 @@ contextBridge.exposeInMainWorld("relay", {
   // Auto-execute (docs/AUTO_EXECUTE.md): the account's permissions, runs and
   // usage; Run Tasks on this computer; a run's own session; usage on the web.
   autoExecute: (method, ...args) => ipcRenderer.invoke("relay:autoExecute", String(method || ""), ...args.slice(0, 2)),
+  // Cloud's setup and the steps an agent shows the person (docs/AUTO_EXECUTE.md, "Cloud").
+  cloud: (method, ...args) => ipcRenderer.invoke("relay:cloud", String(method || ""), ...args.slice(0, 2)),
+  guideShow: () => ipcRenderer.send("relay:guideShow"),
+  onGuide: (cb) => ipcRenderer.on("guide", () => cb()),
   // Agent chat (docs/AUTO_EXECUTE.md, "Chat"): the chats people you cover have with your agent.
   agentChat: (method, ...args) => ipcRenderer.invoke("relay:agentChat", String(method || ""), ...args.slice(0, 2)),
   // Instructions for Tasks (docs/TASK_INSTRUCTIONS.md): the person's own, for every account.

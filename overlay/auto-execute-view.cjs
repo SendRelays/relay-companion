@@ -170,6 +170,8 @@
     pause: () => svg(11, '<path d="M5.5 3.5v9M10.5 3.5v9"/>', 1.7),
     play: () => svg(11, '<path d="M5 3.2l7.5 4.8L5 12.8z"/>'),
     stop: () => svg(11, '<rect x="4" y="4" width="8" height="8" rx="1.2"/>'),
+    cloud: (size = 12) => svg(size, '<path d="M4.6 12.5h6.9a2.7 2.7 0 00.4-5.4 4 4 0 00-7.7-.6 3 3 0 00.4 6z"/>'),
+    plus: (size = 14) => svg(size, '<path d="M8 3.5v9M3.5 8h9"/>', 1.5),
     out: () => svg(11, '<path d="M6 3.5h6.5V10M12.5 3.5l-8 8"/>', 1.5),
     board: () => svg(12, '<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M2 6h12M6 6v7.5"/>'),
   };
@@ -195,7 +197,7 @@
 
   // --- 4a–4f: a received Task's run --------------------------------------------------
 
-  const RUN_TONE = { running: "green", held_risk: "amber", held_folder: "amber", waiting_trust: "amber", needs_you: "amber", checking: "muted", limit: "red", stopped: "red", failed: "red", done: "done" };
+  const RUN_TONE = { running: "green", held_risk: "amber", held_folder: "amber", held_cloud: "amber", waiting_trust: "amber", needs_you: "amber", checking: "muted", limit: "red", stopped: "red", failed: "red", done: "done" };
   function stepRowHtml(text, { mark = "check", at = "", strong = "" } = {}) {
     const icon = mark === "live" ? '<span class="ae-live-dot"></span>'
       : mark === "cross" ? `<span class="ae-mark red">${ICON.cross()}</span>`
@@ -225,9 +227,10 @@
   function statusLineHtml(tone, text, end = "") {
     return `<div class="ae-status ${tone}"><span class="ae-status-dot"></span><span class="ae-status-text">${esc(text)}</span>${end}</div>`;
   }
+  const inCloud = (run) => run?.place === "cloud";
   function runHeadHtml(run) {
     const name = run.permissionName ? `Auto-execute: ${run.permissionName}` : run.trigger === "phone" ? "Run from your phone" : "Auto-execute";
-    return `<div class="ae-run-head"><span class="ae-bolt">${ICON.bolt()}</span><span class="ae-run-name">${esc(name)}</span><span class="ae-run-mode">· ${esc(modeShort(run.provider, run.permissionMode))}</span></div>`;
+    return `<div class="ae-run-head"><span class="ae-bolt">${ICON.bolt()}</span><span class="ae-run-name">${esc(name)}</span><span class="ae-run-mode${inCloud(run) ? " cloud" : ""}">· ${inCloud(run) ? `${ICON.cloud()} Cloud` : esc(modeShort(run.provider, run.permissionMode))}</span></div>`;
   }
   function usageLineHtml(run, { live }) {
     const tokens = totalTokens(run.usage);
@@ -252,7 +255,8 @@
     const id = run.id;
     const busy = Boolean(ctx.busy);
     const answer = (kind, label, cls, extra = {}, opts = {}) => btn(label, cls, { "data-ae-answer": kind, "data-ae-run": id, ...extra }, { disabled: busy, ...opts });
-    const openSession = btn("Open session", "line", { "data-ae-session": run.relayId }, { disabled: busy });
+    const cloud = inCloud(run);
+    const openSession = cloud ? (run.sessionUrl ? btn(`Open in Claude${ICON.out()}`, "line", { "data-ae-session": run.relayId }) : "") : btn("Open session", "line", { "data-ae-session": run.relayId }, { disabled: busy });
     const hold = run.hold || {};
     const app = appLabel(run.provider);
     const tone = RUN_TONE[run.state] || "muted";
@@ -265,6 +269,11 @@
         body += `<div class="ae-steps">${stepsHtml(run.steps)}${activity ? stepRowHtml(activity, { mark: "live", at: "now" }) : ""}</div>`;
         body += usageLineHtml(run, { live: true });
         body += ctx.followsHtml || "";
+        if (cloud) {
+          body += '<span class="ae-note">It keeps going with your computer off. To stop it, open it in Claude.</span>';
+          body += ctx.asking ? ctx.verbsHtml || "" : `<div class="ae-actions">${openSession}<span class="ae-grow"></span>${ctx.doneHtml || ""}</div>`;
+          break;
+        }
         body += ctx.asking ? ctx.verbsHtml || "" : `<div class="ae-actions">${btn("Stop", ctx.whyHtml ? "line" : "danger", { "data-ae-answer": "stop", "data-ae-run": id }, { icon: ctx.whyHtml ? "" : ICON.stop(), disabled: busy })}${openSession}<span class="ae-grow"></span>${ctx.doneHtml || ""}</div>`;
         break;
       }
@@ -275,10 +284,26 @@
       case "held_risk":
         body += statusLineHtml("amber", "Held for you: the risk check said high");
         body += `<span class="ae-text muted">${esc(`This permission holds high-risk Tasks. Nothing has run. ${waitingOn}`)}</span>`;
-        body += `<label class="ae-own"><span class="ae-own-label">Your instructions for this run <span>· added to the permission’s</span></span><textarea rows="2" maxlength="4000" data-ae-run-instructions="${esc(id)}" aria-label="Your instructions for this run"${busy ? " disabled" : ""}></textarea></label>`;
+        // Claude's cloud is handed the Task and nothing else.
+        if (!cloud) body += `<label class="ae-own"><span class="ae-own-label">Your instructions for this run <span>· added to the permission’s</span></span><textarea rows="2" maxlength="4000" data-ae-run-instructions="${esc(id)}" aria-label="Your instructions for this run"${busy ? " disabled" : ""}></textarea></label>`;
         body += `<div class="ae-actions">${answer("run_anyway", "Run anyway", "amber", {}, { icon: ICON.play() })}${answer("not_now", "Not now", "line")}</div>`;
         body += `<span class="ae-note">Not now leaves it as an ordinary Task: Execute it later, or Reject it.</span>`;
         break;
+      case "held_cloud": {
+        const at = clock(run.heldSince || run.updatedAt);
+        const [head, missed, why] = {
+          refused: ["Waiting for you: Claude didn’t start it", "Claude refused to start it", "Claude may have removed or changed what Relay starts there. The Task hasn’t started."],
+          limit: ["Waiting for you: your Claude plan is at its limit", "Claude won’t start more cloud sessions now", "Cloud tries this Task again by itself."],
+          quiet: ["Waiting for you: nothing has come back", "Nothing heard from it for hours", "It opened the Task and then went quiet. Open it in Claude to see where it stopped."],
+        }[hold.reason] || ["Waiting for you: Cloud didn’t start it", "Didn’t open the Task in 3 minutes", "Claude is probably asking before it uses Relay. The Task hasn’t started."];
+        body += statusLineHtml("amber", head);
+        body += `<div class="ae-steps">${stepsHtml(run.steps)}${list(run.steps).some((entry) => entry.text === missed) ? "" : stepRowHtml(missed, { mark: "cross", at })}</div>`;
+        body += `<span class="ae-note">${esc(`${why} ${waitingOn}`)}</span>`;
+        const first = hold.reason === "quiet" && openSession ? openSession.replace("ae-btn line", "ae-btn amber")
+          : ctx.cloudReady || hold.reason === "limit" ? answer("carry_on", "Try Cloud again", "amber") : btn("Fix Cloud", "amber", { "data-ae-cloud": "fix" }, { disabled: busy });
+        body += `<div class="ae-actions wrap">${first}${hold.reason === "quiet" ? "" : btn("Run on this computer", "line", { "data-ae-cloud": "here", "data-ae-run": id, "data-ae-task": run.relayId }, { disabled: busy })}${answer("not_now", "Not now", "line")}</div>`;
+        break;
+      }
       case "held_folder":
       case "waiting_trust": {
         const folder = displayFolder(hold.folder || run.folder);
@@ -300,7 +325,11 @@
       case "needs_you": {
         body += statusLineHtml("amber", `Needs you since ${clockAmPm(run.heldSince || run.updatedAt)}`);
         if (hold.kind === "question") {
-          body += `<div class="ae-ask-box"><span class="ae-ask-title">${esc(app)} asks you</span><span class="ae-text">${esc(`“${hold.text || ""}”`)}</span>${ctx.answerHtml || ""}</div>`;
+          body += `<div class="ae-ask-box"><span class="ae-ask-title">${esc(app)} asks you</span><span class="ae-text">${esc(`“${hold.text || ""}”`)}</span>${cloud ? "" : ctx.answerHtml || ""}</div>`;
+          if (cloud) {
+            body += `<div class="ae-actions">${openSession}</div><span class="ae-note">${esc(`It runs in the cloud, so you answer it in Claude. ${waitingOn}`)}</span>`;
+            break;
+          }
           body += `<div class="ae-actions">${answer("answer", "Send answer", "primary")}<span class="ae-grow"></span>${openSession}</div>`;
         } else {
           const title = hold.command ? `${app} asks to run a command` : hold.title ? `${app} asks: ${hold.title}` : `${app} asks for permission`;
@@ -388,9 +417,9 @@
   // --- 3a, 1d: permissions -----------------------------------------------------------
 
   /** Agents' Needs you and Working now rows for runs (3a, 5d). */
-  const NEEDS_WORDS = { held_risk: "held: high risk", held_folder: "wants another folder", waiting_trust: "waits for a trusted folder", limit: "stopped at your usage limit" };
+  const NEEDS_WORDS = { held_risk: "held: high risk", held_folder: "wants another folder", held_cloud: "Cloud didn’t start it", waiting_trust: "waits for a trusted folder", limit: "stopped at your usage limit" };
   function agentsAsks(overview, { boardId = "", now = Date.now() } = {}) {
-    return list(overview?.runs).filter((run) => ["held_risk", "held_folder", "waiting_trust", "needs_you", "limit"].includes(run.state) && (!boardId || run.boardId === boardId))
+    return list(overview?.runs).filter((run) => ["held_risk", "held_folder", "held_cloud", "waiting_trust", "needs_you", "limit"].includes(run.state) && (!boardId || run.boardId === boardId))
       .map((run) => {
         const what = run.state === "needs_you"
           ? (run.hold?.kind === "question" ? "asks you a question" : run.hold?.command ? "asks to run a command" : "asks for permission")
@@ -418,6 +447,7 @@
       html += `<h2 class="ae-sec">Your agent</h2>${ctx.permissions.map((entry) => row(entry.label, "Task permission", select(entry))).join("")}`;
     }
     html += `<h2 class="ae-sec">This computer</h2>${row("Run Tasks on this computer", "Lets Execute, your phone and Auto-execute start work here.", switchHtml(ctx.runTasks, { "data-ae-run-tasks": ctx.runTasks ? "off" : "on", disabled: ctx.runTasksBusy }, "Run Tasks on this computer"))}`;
+    if (ctx.cloud) html += `<button type="button" class="ae-set-row ae-set-open" data-ae-cloud="page"><span class="ae-set-copy"><span class="ae-set-name">Cloud</span><span class="ae-set-sub">${esc(ctx.cloud === "Off" ? "Run Tasks while your computers are off" : ctx.cloud)}</span></span>${ICON.chevRight()}</button>`;
     if (ctx.runTasksError) html += `<p class="ae-error pad">${esc(ctx.runTasksError)}</p>`;
     return `<div class="ae-page" data-stop="1">${html}</div>`;
   }

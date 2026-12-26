@@ -1262,6 +1262,7 @@ export const ORDINARY_RELAY_TOOL_NAMES = new Set([
   "relay_mark_read",
   // Invisible Relay: the inbox's and the contact book's own actions, for every account.
   "relay_people_manage",
+  "relay_walkthrough",
   "relay_messages_manage",
 ]);
 

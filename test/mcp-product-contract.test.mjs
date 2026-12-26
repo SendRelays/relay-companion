@@ -20,7 +20,7 @@ const SEND_GATE = "Only send a Relay to a person or channel when the user asks."
 const EXPECTED_TOOLS = [
   "relay_board_post", "relay_board",
   // Invisible Relay (2026-12-14): what the person does in the app.
-  "relay_auto_execute", "relay_board_manage", "relay_task_manage", "relay_people_manage", "relay_messages_manage",
+  "relay_walkthrough", "relay_auto_execute", "relay_board_manage", "relay_task_manage", "relay_people_manage", "relay_messages_manage",
   "relay_ai_sessions",
   "relay_ai_session",
   "relay_agent_progress",

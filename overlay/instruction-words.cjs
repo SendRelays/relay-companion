@@ -131,7 +131,8 @@ function allowingLines(input) {
     const riskPart = limits.risk === "low" ? strong("low") : strong("low or medium");
     const time = limits.hours ? hoursWords(limits.hours) : "at any time";
     const cap = limits.perDay ? [plain(", and no more than "), strong(`${limits.perDay} a day`)] : [];
-    const folders = input.folders.flatMap((folder, index) => [...(index ? [plain(index === input.folders.length - 1 ? " and " : ", ")] : []), { text: folder, code: true }]);
+    const codes = (texts) => texts.flatMap((text, index) => [...(index ? [plain(index === texts.length - 1 ? " and " : ", ")] : []), { text, code: true }]);
+    const folders = codes(input.folders);
     const told = anyone ? `this board and for whoever sent the Task`
         : board ? `this board and for ${listWords(names.map(firstNameOf))}` : `${listWords(names.map(firstNameOf))}`;
     return [
@@ -140,11 +141,14 @@ function allowingLines(input) {
                 ...(limits.risk === "any" ? [plain("Whatever the risk check says, "), plain(time)] : [plain("Only if the risk check says "), riskPart, plain(`, ${time}`)]),
                 ...cap, plain(". Any other Task waits for you and says why."),
             ] },
-        { lead: "Where.", parts: [plain("On "), strong(input.computer), ...(folders.length ? [plain(", in "), ...folders, plain(" only. Another folder waits for your yes.")] : [plain(". Each folder waits for your yes the first time.")])] },
-        { lead: "How.", parts: [plain("In "), strong(input.app === "codex" ? "Codex" : "Claude Code"), plain(" with "), strong(input.modeLabel), plain(`: ${HOW[input.mode] || ""}`)] },
+        { lead: "Where.", parts: input.cloud ? [
+                plain("In "), strong("the cloud"), plain(", in your Claude account, even when your computers are off. It works in "), ...codes(input.cloud.repos),
+                ...(input.cloud.others.length ? [plain(", but Relay Tasks can also reach "), ...codes(input.cloud.others)] : []), plain("."),
+            ] : [plain("On "), strong(input.computer), ...(folders.length ? [plain(", in "), ...folders, plain(" only. Another folder waits for your yes.")] : [plain(". Each folder waits for your yes the first time.")])] },
+        { lead: "How.", parts: input.cloud ? [plain("In "), strong("Claude Code"), plain(" with "), strong("Auto"), plain(": Claude decides which steps are safe. It’s told to push changes to a new branch, never to main.")] : [plain("In "), strong(input.app === "codex" ? "Codex" : "Claude Code"), plain(" with "), strong(input.modeLabel), plain(`: ${HOW[input.mode] || ""}`)] },
         { lead: "Told to.", parts: [plain(`Follow your custom instructions for ${told}. They guide your agent; Relay can’t block a step that breaks one.`)] },
         { lead: "Paid by.", parts: [plain("Your "), strong(input.app === "codex" ? "ChatGPT subscription" : "Claude subscription"), plain(". Runs count against your usage limits.")] },
-        { lead: "Seen by.", parts: [plain(`You see every run and can stop it or pause this at any time. ${oneFirst || "The sender"} sees progress and the result, never your instructions.`)] },
+        { lead: "Seen by.", parts: [plain(`${input.cloud ? "You see every run and can pause this at any time. To stop a run that has started, you open it in Claude." : "You see every run and can stop it or pause this at any time."} ${oneFirst || "The sender"} sees progress and the result, never your instructions.`)] },
     ];
 }
 exports.ALLOWING_FOOT = "Only you, in the Relay app, can turn this on, loosen it or resume it. An agent, a Relay or a board post never can.";
@@ -173,7 +177,7 @@ function autoStartWords(auto, { ran = "", instructions = true } = {}) {
     if (auto.state === "started")
         return { title: `Started by itself${ran ? ` · ${ran}` : ""}` };
     if (auto.state === "starting")
-        return { title: auto.risk && !auto.risk.level ? "Checking its risk before it starts" : "Starts by itself once your computer picks it up" };
+        return { title: auto.risk && !auto.risk.level ? "Checking its risk before it starts" : auto.place === "cloud_stopped" ? "Starts by itself once Cloud works again" : auto.place ? "Starts by itself in the cloud in a moment" : "Starts by itself once your computer picks it up" };
     if (auto.state === "paused")
         return { title: "Waiting for you", text: `Auto-execute is paused for ${who}, so this starts when you press Execute.${still}` };
     if (auto.state === "off")

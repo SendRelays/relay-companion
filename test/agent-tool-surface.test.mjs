@@ -20,6 +20,7 @@ const cases = {
   relay_task_progress: [{ taskRelayId: 'relay_test', highlight: 'Found the fix', text: 'The reminder read the wrong clock.', idempotencyKey: key }, 'taskProgress'],
   relay_task_unclaim: [{ taskRelayId: 'relay_test', idempotencyKey: key }, 'taskUnclaimed'],
   // Invisible Relay: one planner, one agent-named request (manage-tool-contract.cjs).
+  relay_walkthrough: [{ action: 'read' }, 'agentManageRequest'],
   relay_auto_execute: [{ action: 'overview' }, 'agentManageRequest'],
   relay_board_manage: [{ action: 'rename', boardId: 'sb_test', name: 'Plantpal' }, 'agentManageRequest'],
   relay_task_manage: [{ action: 'reject', taskRelayId: 'relay_test', note: 'Not this week', idempotencyKey: key }, 'agentManageRequest'],

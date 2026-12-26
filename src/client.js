@@ -1263,6 +1263,18 @@ export class RelayClient {
     return this.#req("POST", `/v1/auto-execute/computers/${encodeURIComponent(deviceId)}/off`, {});
   }
 
+  // Cloud and guided steps (docs/AUTO_EXECUTE.md, "Cloud").
+  cloud() { return this.#req("GET", "/v1/cloud"); }
+  cloudSetup(repositories) { return this.#req("POST", "/v1/cloud/setup", { repositories }); }
+  cloudReport(report) { return this.#req("PATCH", "/v1/cloud/setup", report); }
+  cloudCancel() { return this.#req("POST", "/v1/cloud/setup/cancel", {}); }
+  cloudToken(token) { return this.#req("POST", "/v1/cloud/token", { token }); }
+  cloudReplaceToken() { return this.#req("POST", "/v1/cloud/token/replace", {}); }
+  cloudTest() { return this.#req("POST", "/v1/cloud/test", {}); }
+  cloudOff() { return this.#req("POST", "/v1/cloud/off", {}); }
+  guidedSteps() { return this.#req("GET", "/v1/guided-steps"); }
+  guidedStepsMove(id, patch) { return this.#req("PATCH", `/v1/guided-steps/${encodeURIComponent(id)}`, patch); }
+
   autoExecuteUsage(query = {}) {
     const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
     return this.#req("GET", `/v1/auto-execute/usage${params.size ? `?${params}` : ""}`);

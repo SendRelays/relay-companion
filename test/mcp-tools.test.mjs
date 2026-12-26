@@ -1599,7 +1599,7 @@ test("obsolete coordination protocol is absent and rejected before any API call"
   // relay_task_progress joined on 2026-12-14 (Auto-execute).
   // The five invisible-Relay tools joined on 2026-12-14: Auto-execute, board
   // management, Task actions, people and the inbox's own actions.
-  assert.equal(TOOLS.length, 51, "the full model catalog contains only current product tools");
+  assert.equal(TOOLS.length, 52, "the full model catalog contains only current product tools");
 
   const client = new Proxy({}, {
     get() { throw new Error("removed tool must not touch the API client"); },

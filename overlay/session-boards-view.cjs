@@ -2308,14 +2308,15 @@
   /** The small card's Agents tab: { body, foot, menu } for the screen it is on. */
   function compactHtml(overview, ctx) {
     const boards = list(overview?.boards);
-    if (!boards.length && !list(overview?.invites).length) return { body: compactFirstHtml(), foot: "", menu: "" };
     const screen = String(ctx?.compact?.screen || "");
+    // Auto-execute’s own pages need no board.
+    if (screen.startsWith("ae:") && ctx?.autoExecute?.screenHtml) return { body: ctx.autoExecute.screenHtml, foot: "", menu: "" };
+    if (!boards.length && !list(overview?.invites).length) return { body: compactFirstHtml(), foot: "", menu: "" };
     if (screen.startsWith("session:")) return { body: compactSessionHtml(overview, ctx, screen.slice(8)), foot: "", menu: "" };
     if (screen.startsWith("change:")) { const [, boardId, changeId] = screen.split(":"); return { body: compactChangeHtml(overview, ctx, boardId, changeId), foot: "", menu: "" }; }
     if (screen.startsWith("invite:")) return { body: compactInviteHtml(overview, ctx, screen.slice(7)), foot: "", menu: "" };
     if (screen.startsWith("about:")) return { body: compactAboutHtml(overview, ctx, screen.slice(6)), foot: "", menu: "" };
     if (screen.startsWith("note:")) return { body: compactNoteHtml(overview, ctx, screen.slice(5)), foot: "", menu: "" };
-    if (screen.startsWith("ae:") && ctx?.autoExecute?.screenHtml) return { body: ctx.autoExecute.screenHtml, foot: "", menu: "" };
     return compactHomeHtml(overview, ctx);
   }
 

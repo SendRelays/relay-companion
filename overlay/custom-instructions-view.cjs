@@ -2,10 +2,11 @@
   const node = typeof module === "object" && module.exports;
   const base = node ? require("./auto-execute-view.cjs") : root.RelayAutoExecuteView;
   const words = node ? require("./instruction-words.cjs") : root.RelayInstructionWords;
-  const api = factory(base, words);
+  const cloud = node ? require("./cloud-words.cjs") : root.RelayCloudWords;
+  const api = factory(base, words, cloud);
   if (node) module.exports = api;
   root.RelayCustomInstructionsView = api;
-})(globalThis, function (base, W) {
+})(globalThis, function (base, W, CLOUD) {
   "use strict";
   // Custom instructions and bios in the desktop app (docs/CUSTOM_INSTRUCTIONS.md).
   // The approved canvas "Custom instructions and bios" (2026-12-21) is the spec:
@@ -173,6 +174,7 @@
     if (edit.subject.kind === "board" && edit.from !== "anyone" && !list(edit.from).length) return "Choose whose Tasks may start.";
     if (edit.hoursOn && (!edit.hours?.from || !edit.hours?.to)) return "Choose both times.";
     if (edit.hoursOn && edit.hours.from === edit.hours.to) return "Choose two different times.";
+    if (inCloud(edit)) return list(edit.folders).length ? "" : "Choose a repository.";
     if (!computersOf(edit).length) return "None of your computers can run Tasks yet. Open Relay on the one that should.";
     if (!computerOf(edit) || !list(edit.folders).length) return "Choose a folder.";
     return "";
@@ -181,22 +183,34 @@
   const row = (label, inner, cls = "") => `<div class="cu-row${cls ? ` ${cls}` : ""}"><span class="cu-row-name">${esc(label)}</span>${inner}</div>`;
   const pick = (label, on, data, disabled = false) => `<button type="button" class="cu-pick" aria-pressed="${on ? "true" : "false"}"${attrs(data)}${disabled ? " disabled" : ""}>${esc(label)}</button>`;
 
-  /** Each folder the computers report, this computer's first; the saved ones stay on offer. */
-  function folderSelectHtml(edit, ctx) {
-    const thisId = ctx.thisDeviceId;
-    const chosen = list(edit.folders);
+  /**
+   * Where it runs: this computer's folders, the others', then Cloud (the
+   * approved canvas "Relay Cloud", 2a and 2b). `data-cu-place` holds
+   * [deviceId, ...folders], or what else a row does.
+   */
+  const inCloud = (edit) => edit.deviceId === CLOUD.CLOUD_DEVICE_ID;
+  function whereHtml(edit, ctx) {
+    const thisId = ctx.thisDeviceId, chosen = list(edit.folders), { ICON } = base;
     const value = edit.deviceId && chosen.length ? JSON.stringify([edit.deviceId, ...chosen]) : "";
-    const options = [];
     const computers = computersOf(edit).slice().sort((a, b) => Number(b.deviceId === thisId) - Number(a.deviceId === thisId));
+    const options = [];
     for (const computer of computers) {
       const { folders } = base.formFolders(edit.form, { deviceId: computer.deviceId, principals: [], boardId: edit.subject.boardId || "", addedFolders: computer.deviceId === thisId ? edit.addedFolders : [] });
-      for (const folder of folders) options.push([JSON.stringify([computer.deviceId, folder.path]), `${computerWords(edit, computer, thisId)} · ${displayFolder(folder.path)}`]);
+      for (const folder of folders) options.push({ id: JSON.stringify([computer.deviceId, folder.path]), icon: ICON.computer(), words: `${computerWords(edit, computer, thisId)} · ${displayFolder(folder.path)}` });
     }
-    if (value && !options.some(([id]) => id === value)) {
-      const where = computerOf(edit) ? computerWords(edit, computerOf(edit), thisId) : edit.deviceName || "Another computer";
-      options.unshift([value, `${where} · ${displayFolder(chosen[0])}${chosen.length > 1 ? ` and ${chosen.length - 1} more` : ""}`]);
+    const repos = ctx.cloud && ["ready", "testing", "needs_you"].includes(ctx.cloud.state) ? list(ctx.cloud.repositories) : [];
+    for (const repo of repos) options.push({ id: JSON.stringify([CLOUD.CLOUD_DEVICE_ID, CLOUD.cloudFolder(repo)]), icon: ICON.cloud(14), words: `Cloud · ${CLOUD.cloudFolder(repo)}` });
+    if (value && !options.some((option) => option.id === value)) {
+      const where = inCloud(edit) ? "Cloud" : computerOf(edit) ? computerWords(edit, computerOf(edit), thisId) : edit.deviceName || "Another computer";
+      options.unshift({ id: value, icon: inCloud(edit) ? ICON.cloud(14) : ICON.computer(), words: `${where} · ${displayFolder(chosen[0])}${chosen.length > 1 ? ` and ${chosen.length - 1} more` : ""}` });
     }
-    return `<select class="cu-select" aria-label="Folder" data-cu-folder="1">${value ? "" : '<option value="" selected>Choose a folder…</option>'}${options.map(([id, label]) => `<option value="${esc(id)}"${id === value ? " selected" : ""}>${esc(label)}</option>`).join("")}${computers.some((computer) => computer.deviceId === thisId) ? '<option value="browse">Another folder…</option>' : ""}</select>`;
+    if (!repos.length) options.push({ id: "cloud", icon: ICON.cloud(14), words: `Cloud · ${ctx.cloud?.state === "setup" ? "finish setting it up" : "set it up"}`, sub: "Runs even when your computers are off" });
+    const now = options.find((option) => option.id === value);
+    const face = `<button type="button" class="cu-where-face" aria-haspopup="listbox" aria-expanded="${edit.whereOpen ? "true" : "false"}" aria-label="${esc(`Where: ${now?.words || "choose a folder"}`)}" data-cu-where="1">${now?.icon || ICON.folder()}<span>${esc(now?.words || "Choose a folder…")}</span>${ICON.chevDown()}</button>`;
+    if (!edit.whereOpen) return `<div class="cu-where">${face}</div>`;
+    const item = (option) => `<button type="button" role="option" aria-selected="${option.id === value ? "true" : "false"}" data-cu-place="${esc(option.id)}">${option.icon}<span>${esc(option.words)}${option.sub ? ` <em>${esc(option.sub)}</em>` : ""}</span>${option.id === value ? ICON.check(13) : ""}</button>`;
+    const browse = computers.some((computer) => computer.deviceId === thisId) ? `<hr>${item({ id: "browse", icon: ICON.plus(), words: "Another folder…" })}` : "";
+    return `<div class="cu-where">${face}<div class="cu-where-list" role="listbox" aria-label="Where">${options.map(item).join("")}${browse}</div></div>`;
   }
 
   function autoFormHtml(edit, ctx) {
@@ -213,10 +227,12 @@
     const untrusted = edit.provider === "claude" && folder && folder.trusted === false;
     const trust = untrusted ? `<p class="cu-trust">Claude Code doesn’t trust this folder yet, so a Task will wait. Open a terminal there, type <code>claude</code> and choose Yes, proceed.</p>` : "";
     return `<div class="cu-form"><p class="cu-form-head">Start a Task when all of these are true</p>${whose}${risk}${arrives}${most}`
-      + `<p class="cu-form-head gap">How it runs</p>${row("Folder", folderSelectHtml(edit, ctx))}${trust}`
-      + row("App", `<span class="cu-picks">${pick("Claude Code", edit.provider !== "codex", { "data-cu-app": "claude" }, !apps.includes("claude"))}${pick("Codex", edit.provider === "codex", { "data-cu-app": "codex" }, !apps.includes("codex"))}</span>`)
+      + `<p class="cu-form-head gap">How it runs</p>${row("Where", whereHtml(edit, ctx), "top")}${trust}`
+      + (inCloud(edit) ? row("App", `<span class="cu-picks">${pick("Claude Code", true, {})}<span class="cu-pick-note">Codex runs on your computers only.</span></span>`)
+        + row("Permission", `<span class="cu-mode"><span class="cu-picks">${pick("Auto", true, {})}</span><span class="cu-mode-words">The only one for Cloud. Claude Code decides which steps are safe. If it needs an answer, the Task waits for you.</span></span>`, "top")
+        : row("App", `<span class="cu-picks">${pick("Claude Code", edit.provider !== "codex", { "data-cu-app": "claude" }, !apps.includes("claude"))}${pick("Codex", edit.provider === "codex", { "data-cu-app": "codex" }, !apps.includes("codex"))}</span>`)
       + row("Permission", `<span class="cu-mode"><span class="cu-picks">${modes.map((mode) => pick(mode.label, edit.mode === mode.id, { "data-cu-mode": mode.id })).join("")}</span><span class="cu-mode-words${W.modeNeverAsks(edit.mode) ? " red" : ""}">${esc(W.MODE_WORDS[edit.mode] || "")}</span></span>`, "top")
-      + chatHtml(edit) + "</div>";
+      + chatHtml(edit)) + "</div>";
   }
 
   /** "Let them chat to your agent" (the approved canvas "Chat to my agent", frame 4a): the same permission carries it. */
@@ -248,12 +264,14 @@
   function allowHtml(edit, ctx = {}) {
     const computer = computerOf(edit);
     const mode = MODES[edit.provider === "codex" ? "codex" : "claude"].find((entry) => entry.id === edit.mode);
+    const repos = inCloud(edit) ? list(edit.folders).map(CLOUD.cloudRepo) : [];
     const lines = W.allowingLines({
+      ...(repos.length ? { cloud: { repos, others: list(ctx.cloud?.repositories).filter((repo) => !repos.includes(repo)) } } : {}),
       subject: edit.subject, limits: limitsFromEdit(edit),
       computer: computer?.deviceId === ctx.thisDeviceId ? "this computer" : computer?.name || edit.deviceName || "another computer",
       folders: list(edit.folders).map(displayFolder), app: edit.provider === "codex" ? "codex" : "claude", modeLabel: mode?.label || edit.mode, mode: edit.mode,
     });
-    if (edit.chat) {
+    if (edit.chat && !inCloud(edit)) {
       const names = fromNames(edit);
       const who = names === "anyone" ? `anyone on ${edit.subject.name}` : W.listWords(names);
       lines.splice(2, 0, { lead: "Chat.", parts: [{ text: W.capitalised(who), strong: true }, { text: " can also type to your agent at any time, and it starts on each message without asking you or checking its risk. You can read every chat." }] });

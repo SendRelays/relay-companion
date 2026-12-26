@@ -183,9 +183,11 @@
     padding:0 18px; cursor:pointer;
   }
   .mark { display:block; flex:none; }
-  /* The app icon beside the name, as in the logo: a gap of .21 of the name's size. */
-  .lockup .mark { margin-right:-5px; }
-  .card.peek .lockup .mark { margin-right:0; }
+  /* The header shows the three plain squares, not the app icon's tile. */
+  .lockup .mark rect { transition:fill var(--t-base) var(--settle); }
+  .lockup .mark rect:nth-child(1) { fill:var(--brand-anthropic); }
+  .lockup .mark rect:nth-child(2) { fill:var(--ink); }
+  .lockup .mark rect:nth-child(3) { fill:url(#relayCodexGradient); }
   .word { font-family:var(--serif); font-size:19px; font-weight:500; letter-spacing:-.01em; color:var(--ink); line-height:1; }
   .spacer { flex:1 1 auto; }
   /* The Sessions tab's "Updated … · Refresh now", in the window's top row. */
@@ -2995,7 +2997,7 @@
     --agc-green:#8FD398; --agc-purple:#C9B2E8; --agc-field:#221F1C; --agc-av-text:#ECE6DD;
   }
   .scroll:has(#sessionsView:not(.hidden) .agc) { display:flex; flex-direction:column; padding-bottom:0; }
-  #sessionsView:has(.agc), #sessionsBody:has(.agc) { flex:1 0 auto; display:flex; flex-direction:column; }
+  #sessionsView:not(.hidden):has(.agc), #sessionsBody:has(.agc) { flex:1 0 auto; display:flex; flex-direction:column; }
   .agc { position:relative; flex:1 0 auto; display:flex; flex-direction:column; color:var(--ink); font:13px/normal var(--sans); }
   .agc button { cursor:pointer; }
   .agc button:disabled { opacity:.5; cursor:not-allowed; }
@@ -5138,6 +5140,7 @@
 <link rel="stylesheet" href="./first-relay-tutorial.css" />
 <link rel="stylesheet" href="./link-chats.css" />
 <link rel="stylesheet" href="./custom-instructions.css" />
+<link rel="stylesheet" href="./cloud.css" />
 </head>
 <body>
   <svg width="0" height="0" viewBox="0 0 0 0" aria-hidden="true" focusable="false">
@@ -5169,8 +5172,13 @@
     <div class="card-resize" data-resize="sw" aria-hidden="true"><span class="card-grip"></span></div>
     <div class="card-surface">
     <div class="lockup" id="lockup">
-      <svg class="mark" width="17" height="17" aria-hidden="true"><use href="#relayMark"/></svg>
+      <svg class="mark" width="17" height="17" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="0" y="6" width="4" height="4"/>
+        <rect x="6" y="6" width="4" height="4"/>
+        <rect x="12" y="6" width="4" height="4"/>
+      </svg>
       <span class="word">relay</span>
+      <span class="cl-fold" id="guideFold"></span>
       <span class="spacer"></span>
       <span class="lockup-fresh gone" id="sessionsFresh" aria-live="polite"></span>
       <button class="winbtn theme-toggle" id="themeToggle" type="button" aria-label="Switch between light and dark mode" title="Light / dark">
@@ -5231,6 +5239,7 @@
     <div id="agentsLayer" hidden></div>
     <!-- Custom instructions (custom-instructions.js): the editor, over whichever page it was opened from. -->
     <div id="customLayer" hidden></div>
+    <div id="guideLayer" role="region" aria-label="Steps" hidden></div>
     <!-- The expanded app's sidebar: the list you know from the small card,
          beside whatever you open. Empty in the small card; its pieces are
          moved here, not copied, so there is only ever one of each. -->
@@ -5455,7 +5464,10 @@
 <script src="./link-tooltip.js"></script>
 <script src="./link-chats.js"></script>
 <script src="./session-boards-view.cjs"></script>
+<script src="./cloud-words.cjs"></script>
 <script src="./auto-execute-view.cjs"></script>
+<script src="./cloud-view.cjs"></script>
+<script src="./cloud.js"></script>
 <script src="./agent-chat-view.cjs"></script>
 <script src="./instruction-words.cjs"></script>
 <script src="./custom-instructions-view.cjs"></script>
@@ -5743,11 +5755,17 @@
   function openFrameSize(readerOpen = readerOpenNow) {
     // Sign-up and onboarding are the small card's designed size, whatever the mode.
     if (cardEl.classList.contains("signup")) return EXPANDED;
+    // Steps are read beside a browser: the small card, tall enough for them.
+    if (guide?.shown() && !appExpanded) { const small = smallSize(); return { w:small.w, h:Math.max(small.h, GUIDE_H) }; }
     const mode = openFrameMode(readerOpen);
     return mode === "wide" ? wideSize() : frameSize(mode);
   }
   const PILL = { w: 244, h: 44 }; // wide enough for mark + word + "N unread" + ✕
   const PEEK = { w: 400, h: 118 };
+  const GUIDE_H = 600;
+  let guide = null; // Cloud’s setup and an agent’s steps (cloud.js), made with the Task card’s parts
+  // Folded, the pill says where the person's steps are, and is wider for it.
+  function pillSize() { return guide?.noted() ? { w:EXPANDED.w, h:PILL.h } : PILL; }
 
   // ---------- sound (warmed away from the first interaction) ----------
   // ONE sound, and it means one thing: someone wrote to you (ao1 feedback,
@@ -6315,7 +6333,7 @@
     cardEl.classList.toggle("collapsed", collapsed);
     syncContinuousMotion();
     const openSize = openFrameSize();
-    springTo(collapsed ? PILL.w : openSize.w, collapsed ? PILL.h : openSize.h);
+    springTo(collapsed ? pillSize().w : openSize.w, collapsed ? PILL.h : openSize.h);
     // Your own open and fold are silent: sound is only for arrivals.
     // List rebuilds are deferred while folded; catch up now that the card is visible.
     if (!collapsed) {
@@ -6413,7 +6431,7 @@
     cardEl.classList.add("collapsed");
     syncContinuousMotion();
     refreshCountLabel();
-    springTo(PILL.w, PILL.h);
+    springTo(pillSize().w, PILL.h);
     renderAll();
   }
   // Any real input on the card is interaction evidence.
@@ -13356,7 +13374,7 @@
     return AEView.runBlockHtml(run, {
       now:Date.now(), sender:taskOtherName(row) || run.senderName, host:aeHostName(),
       riskHtml, resultHtml:taskResultLinkHtml(row, st), doneHtml, asking:Boolean(asking) && !st.over, verbsHtml,
-      busy:ae.runBusy.has(run.id), ...aeWhyFor(row, run),
+      busy:ae.runBusy.has(run.id), cloudReady:guide?.cloud()?.state === "ready", ...(run.place === "cloud" ? {} : aeWhyFor(row, run)),
       answerHtml:`<textarea class="ae-answer" rows="2" maxlength="4000" data-ae-answer-text="${esc(run.id)}" aria-label="Your answer" placeholder="Your answer"></textarea>`,
       errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "",
     });
@@ -13421,6 +13439,7 @@
     const id = String(m.id || "");
     const permission = (ae.overview?.permissions || []).find((entry) => entry.id === notice.permissionId) || null;
     const error = ae.noticeErrors.get(id);
+    if (notice.kind === "cloud") return CloudView && guide ? CloudView.noticeHtml(notice, { title:m.title, at:m.at || m.createdAt, ...guide.state(), errorHtml:guide.state().error ? `<span class="ae-error">${esc(guide.state().error)}</span>` : "" }) : "";
     return AEView.noticeHtml(notice, { id, at:m.at || m.createdAt, title:m.title, host:aeHostName(), permission, busy:ae.noticeBusy.has(id),
       errorHtml:error ? `<span class="ae-error">${esc(error)}</span>` : "" });
   }
@@ -13654,12 +13673,13 @@
     return ae.page === "settings" && (aeOn() || cuOn());
   }
   function aePageHtml() {
+    if (ae.page === "cloud") return cloudPageHtml();
     if (ae.page !== "settings") return `<div class="ae-page cu-page-host" data-stop="1">${ae.page === "profile" ? cu.profilePageHtml() : cu.listPageHtml()}</div>`;
     const on = agentAppsSwitchedOn();
     const permissions = PERM_VENDORS.filter((vendor) => on.includes(vendor.key)).map((vendor) => ({
       key:vendor.key, label:vendor.label, value:permMode(vendor.key), options:vendor.modes.map((mode) => [mode.id, mode.name]),
     }));
-    return AEView.settingsPageHtml({ executes:aeOn(), custom:cuOn(), permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError });
+    return AEView.settingsPageHtml({ executes:aeOn(), cloud:aeOn() && guide ? CloudView.STATE[guide.cloud()?.state || "off"][1] : "", custom:cuOn(), permissions, runTasks:payload.nativeExecutionEnabled === true, runTasksBusy:ae.runTasksBusy, runTasksError:ae.runTasksError });
   }
   function aePaintPage(host) {
     const html = aePageHtml();
@@ -13705,6 +13725,7 @@
     },
     repaint:() => { aeRepaint(); if (activeView === "threads") syncAbout(); },
     layer:document.getElementById("customLayer"),
+    cloud:() => guide?.cloud() || null, setUpCloud:() => void guide?.start(),
     openBoard(boardId) { activeView = "sessions"; commitNavigation(); if (wideLayoutActive()) selectSessions(boardId); else compactGo({ board:boardId, screen:null }); },
     openUsage:(boardId) => aeOpenUsage(boardId),
     openList:() => aeOpenPage("custom", { view:"settings" }),
@@ -13712,6 +13733,72 @@
     changed() { tiForget(); void aeLoad({ force:true }); },
     taskRead(id, data) { Object.assign(tiTask(id), { data, at:Date.now() }); },
   });
+
+  // ---------- CLOUD AND GUIDED STEPS (docs/AUTO_EXECUTE.md, "Cloud") ----------
+  // The approved canvas "Relay Cloud: setup and Auto-execute" (2026-12-26) is
+  // the spec. cloud-view.cjs draws, cloud.js keeps the state. Every account has
+  // the steps an agent shows; Cloud itself only where aeOn().
+  const CloudView = globalThis.RelayCloudView || null;
+  let guideWidened = false; // the full app was folded for the steps
+  let cloudFromSettings = false;
+  guide = !CloudView || !globalThis.RelayCloud || typeof window.relay?.cloud !== "function" ? null : globalThis.RelayCloud.create({
+    on:aeOn, layer:document.getElementById("guideLayer"), fold:document.getElementById("guideFold"),
+    async call(method, ...args) {
+      try { return (await window.relay.cloud(method, ...args)) || { ok:false, error:"Relay didn’t answer." }; }
+      catch (error) { return { ok:false, error:(error && error.message) || String(error) }; }
+    },
+    openUrl:(url) => window.relay.openUrl(url),
+    form:async () => (await aeCall("autoExecuteForm", {})).result || null,
+    usedRepos:() => (ae.overview?.permissions || []).flatMap((permission) => (permission.folders || []).map((folder) => folder.repo || "")),
+    used:() => cloudPermissions().length > 0,
+    repaint:aeRepaint,
+    pageBack() { if (cloudFromSettings) { cloudFromSettings = false; aeOpenPage("settings", { view:"settings" }); } else if (ae.page === "cloud") aePage("settings"); else compactGo({ screen:null }); },
+    whose(repo) {
+      if (cu?.isOpen()) { cu.chooseCloud(repo); return; }
+      const [only, ...more] = cloudPermissions();
+      if (only && !more.length) aeEditPermission(only); else aeOpenPage("custom", { view:"settings" });
+    },
+    present() {
+      window.relay.guideShow?.();
+      if (collapsed || peeking || cardEl.classList.contains("offstage") || cardEl.classList.contains("bye")) trayOpen();
+    },
+    changed(shown) {
+      if (shown && appExpanded) { guideWidened = true; setAppExpanded(false); }
+      else if (!shown && guideWidened) { guideWidened = false; if (!collapsed) setAppExpanded(true); }
+      syncCardSize(readerOpenNow);
+    },
+    noteChanged(noted, tone) {
+      cardEl.classList.toggle("cl-noted", noted);
+      cardEl.dataset.guideTone = tone;
+      if (collapsed && !peeking && !ghost && W.t !== pillSize().w) springTo(pillSize().w, PILL.h);
+    },
+  });
+  function cloudPermissions() { return (ae.overview?.permissions || []).filter((permission) => permission.deviceId === globalThis.RelayCloudWords?.CLOUD_DEVICE_ID); }
+  function cloudWhose() {
+    return cloudPermissions().map((permission) => {
+      const limits = CuView.limitsOf(permission);
+      const from = limits.from === "anyone" ? "anyone" : limits.from.join(", ");
+      const risk = { low:"low risk", medium:"low or medium risk", any:"any risk" }[limits.risk];
+      return `${permission.boardName ? `${permission.boardName}: ` : ""}${from}, ${risk}${limits.perDay ? `, ${limits.perDay} a day` : ""}${permission.pausedAt ? " (paused)" : ""}`;
+    }).join("; ");
+  }
+  /** A Task Cloud did not start, run here instead: Execute, as on any Task. */
+  async function runCloudTaskHere(id) {
+    taskRunPlans.delete(id);
+    await loadTaskRunPlan(id, () => aeRepaint());
+    if (taskRunPlans.get(id)) taskRunTap(id, "claude", () => aeRepaint());
+    aeRepaint();
+  }
+  function cloudPageHtml() { return CloudView && guide ? CloudView.pageHtml(guide.cloud(), { ...guide.state(), whose:cloudWhose() }) : ""; }
+  // Its page is an Agents page on the small card (frame 2f), a Settings page in the full app.
+  function openCloudPage() {
+    void aeLoad(); void guide?.refresh();
+    if (wideLayoutActive()) { aeOpenPage("cloud", { view:"settings" }); return; }
+    cloudFromSettings = true;
+    if (activeView !== "sessions") { activeView = "sessions"; commitNavigation(); }
+    compactGo({ screen:"ae:cloud" });
+  }
+  if (guide) { window.relay.onGuide?.(() => guide.refresh()); setTimeout(() => guide.refresh(), 1200); }
 
   // Beside a person's chat in Contacts (frame 2). Open until it is hidden;
   // on a window too narrow for three columns it starts closed.
@@ -13776,6 +13863,7 @@
       const usageBoard = boards.find((entry) => entry.boardId === ae.usageBoard);
       out.screenHtml = AEView.usageHtml(ae.usage, { boardName:usageBoard?.name || "", period:ae.usagePeriod, all:ae.usageAll, person:ae.usagePerson, error:ae.usageError, now });
     }
+    if (screen === "ae:cloud") out.screenHtml = cloudPageHtml();
     return out;
   }
   async function aeLoadUsage() {
@@ -13824,6 +13912,7 @@
     aeRepaint();
     if (result.ok) void aeLoad({ force:true });
     void run;
+    return result.ok;
   }
   async function aePermissionPatch(id, patch, key = `perm:${id}`) {
     ae.pending.add(key); delete ae.errors[key]; aeRepaint();
@@ -26567,7 +26656,7 @@
 
   // Auto-execute’s buttons and fields (its state and helpers sit with the Task card).
   document.addEventListener("click", async (event) => {
-    const target = event.target?.closest?.("[data-ae-update],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-open-task],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
+    const target = event.target?.closest?.("[data-ae-update],[data-ae-cloud],[data-ae-answer],[data-ae-session],[data-ae-usage],[data-ae-open-task],[data-ae-open-settings],[data-ae-back],[data-ae-run-tasks],[data-ae-uncover],[data-ae-keep],[data-ae-cover],[data-ae-period],[data-ae-person],[data-ae-usage-all],[data-ae-usage-web],[data-ae-usage-back]");
     if (!target || !(aeOn() || (cuOn() && target.matches("[data-ae-open-settings],[data-ae-back]")))) return;
     event.stopPropagation();
     event.preventDefault();
@@ -26578,8 +26667,17 @@
     if (attr("data-ae-session") !== null) {
       const row = taskRowById(attr("data-ae-session"));
       const run = (row && aeRunFor(row)) || (ae.overview?.runs || []).find((entry) => entry.relayId === attr("data-ae-session"));
+      if (run?.place === "cloud") { if (run.sessionUrl) window.relay.openUrl(run.sessionUrl); return; }
       const result = run ? await window.relay.autoExecuteOpenSession?.(run) : null;
       if (run && !result?.ok) { ae.runErrors.set(run.id, result?.error || "Couldn’t open the session."); aeRepaint(); }
+      return;
+    }
+    if (attr("data-ae-cloud") === "page") { openCloudPage(); return; }
+    if (attr("data-ae-cloud") === "fix") { guide?.show("cloud"); return; }
+    if (attr("data-ae-cloud") === "here") {
+      const id = String(attr("data-ae-task") || "");
+      const run = aeRunById(String(attr("data-ae-run") || ""));
+      if (run && await aeAnswer(run.id, "not_now", target)) await runCloudTaskHere(id);
       return;
     }
     if (attr("data-ae-usage") !== null) { aeOpenUsage(attr("data-ae-usage")); return; }

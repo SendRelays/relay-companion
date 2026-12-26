@@ -14,8 +14,9 @@
   //   openBoard(id), openUsage(boardId), backToSettings(), changed()
   const View = root.RelayCustomInstructionsView;
   const Auto = root.RelayAutoExecuteView;
+  const CLOUD = root.RelayCloudWords;
   const FRESH_MS = 20_000;
-  const TARGETS = ["edit", "runs", "pause", "pause-all", "board", "auto", "from", "risk", "hours", "per-day", "app", "mode", "chat", "next", "save", "close", "back", "accept", "new", "turn-on", "edit-waiting", "back-settings", "save-profile", "skip", "open-list"]
+  const TARGETS = ["edit", "runs", "pause", "pause-all", "board", "auto", "from", "risk", "hours", "per-day", "app", "mode", "chat", "next", "save", "close", "back", "accept", "new", "turn-on", "edit-waiting", "back-settings", "save-profile", "skip", "open-list", "where", "place"]
     .map((name) => `[data-cu-${name}]`).join(",");
 
   function create(host) {
@@ -141,7 +142,7 @@
     function closeProfile() { cu.profile = null; }
 
     // --- The editor -------------------------------------------------------------------
-    const viewCtx = () => ({ auto: host.auto(), thisDeviceId: host.thisDeviceId() });
+    const viewCtx = () => ({ auto: host.auto(), thisDeviceId: host.thisDeviceId(), cloud: host.cloud?.() || cu.edit?.form?.cloud || null });
     function paint() {
       const { layer } = host;
       const { edit } = cu;
@@ -161,6 +162,7 @@
       if (!edit) return;
       hydrate(layer);
       if (same) layer.querySelector(".cu-scrim").scrollTop = top;
+      layer.querySelector(".cu-where-list")?.scrollIntoView({ block: "nearest" });
       const again = same && held ? layer.querySelector(held) : null;
       if (again && !again.disabled) {
         again.focus({ preventScroll: true });
@@ -247,7 +249,7 @@
         autoExecute: {
           ...(subject.kind === "board" && Array.isArray(edit.from) ? { from: edit.from } : {}),
           risk: edit.risk, hours: edit.hoursOn ? edit.hours : null, perDay: edit.perDay || null, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-          deviceId: edit.deviceId, folders: edit.folders.map((path) => { const repo = known.find((folder) => folder.path === path)?.repo; return { path, ...(repo ? { repo } : {}) }; }),
+          deviceId: edit.deviceId, folders: edit.folders.map((path) => { const repo = edit.deviceId === CLOUD.CLOUD_DEVICE_ID ? CLOUD.cloudRepo(path) : known.find((folder) => folder.path === path)?.repo; return { path, ...(repo ? { repo } : {}) }; }),
           provider: edit.provider, permissionMode: edit.mode,
           ...(edit.chat || edit.hadChat ? { chat: { enabled: edit.chat, about: edit.chatAbout.trim().slice(0, 80) } } : {}),
           ...(edit.taskId ? { originRelayId: edit.taskId } : {}),
@@ -336,6 +338,9 @@
       if (attr("back") !== null) { cu.allow = false; edit.error = ""; paint(); return; }
       if (attr("accept") !== null) { void save(); return; }
       edit.error = "";
+      if (attr("place") !== null) { void choosePlace(attr("place")); return; }
+      const whereOpen = edit.whereOpen;
+      edit.whereOpen = attr("where") !== null && !whereOpen;
       if (attr("from") !== null) {
         const id = attr("from");
         const chosen = Array.isArray(edit.from) ? edit.from : [];
@@ -368,32 +373,51 @@
         if (seen) seen.innerHTML = View.seenHtml(cu.profile, cu.profile.seenBy);
       } else if (cu.edit) cu.edit[name] = field.value;
     }
+    /** A row of Where: a computer's folder, a Cloud repository, or what else it does. */
+    async function choosePlace(value) {
+      const { edit } = cu;
+      edit.whereOpen = false;
+      if (value === "cloud") { paint(); host.setUpCloud?.(); return; }
+      if (value === "browse") {
+        const picked = await host.pickFolder();
+        if (cu.edit !== edit) return;
+        if (picked?.ok && picked.path) {
+          edit.addedFolders = [...new Set([...edit.addedFolders, picked.path])];
+          usePlace(host.thisDeviceId(), [picked.path]);
+        }
+      } else {
+        const [deviceId, ...folders] = JSON.parse(value);
+        usePlace(deviceId, folders);
+      }
+      paint();
+    }
+    function usePlace(deviceId, folders) {
+      const { edit } = cu;
+      if (deviceId === CLOUD.CLOUD_DEVICE_ID) Object.assign(edit, { provider: "claude", mode: "auto", chat: false });
+      else if (deviceId !== edit.deviceId) {
+        const computer = (edit.form?.computers || []).find((entry) => entry.deviceId === deviceId);
+        const apps = computer?.apps || [];
+        const wasCloud = edit.deviceId === CLOUD.CLOUD_DEVICE_ID;
+        if (apps.length && !apps.includes(edit.provider)) { edit.provider = apps[0]; edit.mode = Auto.MODES[apps[0]][0].id; }
+        else if (wasCloud) { const usual = computer?.taskPermissions?.[edit.provider] || host.usualPermission()[edit.provider]; if (Auto.MODES[edit.provider].some((mode) => mode.id === usual)) edit.mode = usual; }
+      }
+      Object.assign(edit, { deviceId, folders, error: "" });
+    }
+    /** Cloud was set up from here: the editor goes on with it chosen. */
+    function chooseCloud(repo) {
+      if (!cu.edit || !repo) return;
+      const own = (cu.edit.form?.boards || []).find((board) => board.boardId === cu.edit.subject.boardId)?.repos || [];
+      const name = (value) => String(value).toLowerCase().replace(/^.*github\.com\//, "");
+      const best = (host.cloud?.()?.repositories || []).find((entry) => own.some((mine) => name(mine) === entry.toLowerCase())) || repo;
+      usePlace(CLOUD.CLOUD_DEVICE_ID, [CLOUD.cloudFolder(best)]);
+      paint();
+    }
     async function onChange(event) {
       const field = event.target;
       const { edit } = cu;
       if (!edit || !field?.getAttribute) return;
       const time = field.getAttribute("data-cu-time");
       if (time) { event.stopPropagation(); edit.hours = { ...edit.hours, [time]: field.value }; edit.error = ""; return; }
-      if (!field.hasAttribute("data-cu-folder")) return;
-      event.stopPropagation();
-      if (field.value === "browse") {
-        const picked = await host.pickFolder();
-        if (cu.edit !== edit) return;
-        if (picked?.ok && picked.path) {
-          edit.addedFolders = [...new Set([...edit.addedFolders, picked.path])];
-          Object.assign(edit, { deviceId: host.thisDeviceId(), folders: [picked.path] });
-        }
-        cu.html = " "; // the menu itself moved: draw it back even when nothing changed
-      } else if (field.value) {
-        const [deviceId, ...folders] = JSON.parse(field.value);
-        if (deviceId !== edit.deviceId) {
-          const apps = (edit.form?.computers || []).find((entry) => entry.deviceId === deviceId)?.apps || [];
-          if (apps.length && !apps.includes(edit.provider)) { edit.provider = apps[0]; edit.mode = Auto.MODES[apps[0]][0].id; }
-        }
-        Object.assign(edit, { deviceId, folders });
-      }
-      edit.error = "";
-      paint();
     }
     function onKeydown(event) {
       if (!cu.edit) {
@@ -403,6 +427,7 @@
       if (event.key === "Escape") {
         event.preventDefault(); event.stopPropagation();
         if (cu.edit.saving) return;
+        if (cu.edit.whereOpen) { cu.edit.whereOpen = false; paint(); return; }
         if (cu.allow) { cu.allow = false; paint(); } else if (!touched()) close();
         return;
       }
@@ -418,7 +443,7 @@
     document.addEventListener("keydown", onKeydown, true);
 
     return {
-      load, refresh, open, close, hydrate, closeProfile,
+      load, refresh, open, close, hydrate, chooseCloud, closeProfile,
       boardSetHtml, privateFor, aboutHtml, aboutBoards, allLineHtml, listPageHtml, profilePageHtml,
       isOpen: () => Boolean(cu.edit),
       followsHtml: (taskId, data, running = false) => View.taskFollowsHtml(taskId, data?.follows, { running, skipped: data?.skipped === true, busy: cu.skipping.has(taskId), error: cu.skipErrors.get(taskId) || "" }),

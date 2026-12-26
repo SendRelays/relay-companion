@@ -1534,7 +1534,12 @@
     to { opacity:1; transform:translateY(0) scale(1); }
   }
   .th-msg .open-actions { margin-top:9px; text-align:left; }
-  .th-run { display:flex; align-items:baseline; gap:7px; padding:14px 16px 3px; }
+  .th-run { display:flex; flex-wrap:wrap; align-items:baseline; gap:1px 7px; padding:14px 16px 3px; }
+  .th-run .th-party { flex:0 1 auto; }
+  /* A long one takes the line under the name, never the name's own room. */
+  .th-by { flex:0 1 auto; min-width:0; overflow-wrap:anywhere; font:500 10.5px/1.3 var(--sans); color:var(--muted-2); }
+  .rd-by { text-align:center; margin-top:6px; font:500 11.5px/1.4 var(--sans); color:var(--muted-2); overflow-wrap:anywhere; }
+  .rd-col.run .rd-by { text-align:left; width:calc(100% - 40px); max-width:48rem; margin-left:auto; margin-right:auto; }
   /* WhatsApp sides (David's law — overturns C4): your messages approach from
      the right, everyone else's from the left. Ownership readable at a glance. */
   .th-run.mine { justify-content:flex-end; }
@@ -6853,6 +6858,13 @@
       source:message?.source,
       ownedAgent:Boolean(message?.ownedAgent),
     }).key;
+  }
+
+  // "Written by Shane's Grok Bot", beside the sender it was written for. A
+  // message a person typed has no such line.
+  function agentLineHtml(message) {
+    const line = RelayChatPresentation.messageAgentLine({ source:message?.source, ownedAgent:Boolean(message?.ownedAgent) });
+    return line ? `<span class="th-by" title="${esc(line)}">${esc(line)}</span>` : "";
   }
 
   // One person or saved group is one chronological conversation. Visible
@@ -16136,8 +16148,10 @@
         <div class="rd-kicker"><span class="ksq"></span>MESSAGE FOR YOUR AGENT${agentWeightLabel(agentText)}</div>
         <div class="rd-rule"></div>
         <div class="rd-agentcopy">${readerParagraphs(agentText)}</div>`;
+    const agentLine = RelayChatPresentation.messageAgentLine({ source:r.source });
     const humanDoc = `
         <div class="rd-kicker">${barName === sender ? "" : `${esc(sender)} · `}${request && taskKindOf(r) ? `${taskKindOf(r) === "everyone" ? "Each of you" : "One of you"} · ` : ""}${esc(timeAgoWords(r.createdAt))}${esc(sentLinkKickerWord(sentLinkOf(r)))}</div>
+        ${agentLine ? `<div class="rd-by">${esc(agentLine)}</div>` : ""}
         <div class="rd-headline${headlineClass}">${esc(subject)}</div>
         ${fileCards || '<div class="rd-rule"></div>'}
         <div class="rd-body">${readerParagraphs(r.forHuman)}</div>
@@ -21806,7 +21820,7 @@
         ? `<div class="th-chunk-date${firstChunk ? " first" : ""}" data-chat-key="${esc(renderKey)}:date" role="separator"><span>${esc(chunkDateLabel)}</span></div>`
         : "";
       const runHeader = cont ? "" : `
-      <div class="th-run${mine ? " mine" : ""}" data-chat-key="${esc(renderKey)}:run"><span class="th-party ${partyColorClass(who, mine)}">${esc(who)}</span>${m.linkReply && !mine ? globalThis.RelayLinkChats?.viaHtml() || "" : ""}</div>`;
+      <div class="th-run${mine ? " mine" : ""}" data-chat-key="${esc(renderKey)}:run"><span class="th-party ${partyColorClass(who, mine)}">${esc(who)}</span>${m.linkReply && !mine ? globalThis.RelayLinkChats?.viaHtml() || "" : ""}${agentLineHtml(m)}</div>`;
       const open = expandedMsgIds.has(m.id);
       const inlineBody = !textLike && !m.request && !open
         && !!m.body && String(m.body).length <= (cardsWide ? WIDE_INLINE_BODY_MAX : INLINE_BODY_MAX);

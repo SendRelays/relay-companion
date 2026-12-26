@@ -170,6 +170,8 @@ function createSessionDigest({ homeDir, accountScope, sessionKey, boardsEnabled 
           relayId: item.relayId,
           sender: item.sender,
           ...(item.group ? { group: item.group } : {}),
+          ...(item.writtenBy ? { writtenBy: item.writtenBy } : {}),
+          ...(item.toAgent ? { toAgent: item.toAgent } : {}),
           ...(item.message ? { message: item.message } : { title: item.title || "Untitled Relay" }),
           kind: item.kind || "message",
           createdAt: item.createdAt,

@@ -1407,7 +1407,7 @@ test("relay_send refuses to guess the recipient experience", async () => {
   await assert.rejects(() => handleCall(client, "relay_send", base), /kind is required/i);
   await assert.rejects(
     () => handleCall(client, "relay_send", { ...base, recipient: {}, kind: "message" }),
-    /recipient must set self=true or include contactId, relayUserId, email, groupId, or chatId/i,
+    /recipient must set self=true or include contactId, relayUserId, email, groupId, chatId, or agentId/i,
   );
   await handleCall(client, "relay_send", {
     ...base,

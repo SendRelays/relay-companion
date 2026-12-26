@@ -456,6 +456,7 @@ export const TOOLS = [
                 "A channel id (grp_...) from relay_groups_list — any channel this human is in, owned or not. The groupId field name is retained for compatibility.",
             },
             chatId: { type: "string", description: "An existing chat id. Addresses the conversation without replying to any specific message." },
+            agentId: { type: "string", description: "One of this person's own agents (agt_...), such as \"Shane's Grok Bot\", from relay_contacts_search or relay_people_manage action list_agents. Used alone. It is a Relay to the person's own account, marked for that agent: the person sees it too, and the agent finds it the next time it reads Relay. Nothing wakes it. Another person's agent cannot be addressed: write to the person." },
           },
         },
         kind: {
@@ -598,7 +599,7 @@ export const TOOLS = [
     name: "relay_contacts_search",
     _meta: ALWAYS_LOAD_META,
     description:
-      "Search this human's Relay contact book before sending a Relay. For a Granular digital employee, search by the workspace name when known (or 'Granular' to discover the workspace-labelled managed contacts), then pass the exact contactId to relay_send. Use it for human names like 'Sven' too. The response also carries a legacy `groups` array when the query matches a saved Relay channel such as 'Founders'; pass a matching groupId to relay_send. If several workspaces, people, or channels plausibly match, ask which one they meant rather than guessing. An exact email supplied by the human is a valid query: if it misses, use relay_send with that exact recipient.email and the successful send auto-adds the contact. Only an unresolved name with no supplied address should mint a link with relay_share_link; never ask for an email address.",
+      "Search this human's Relay contact book before sending a Relay. For a Granular digital employee, search by the workspace name when known (or 'Granular' to discover the workspace-labelled managed contacts), then pass the exact contactId to relay_send. Use it for human names like 'Sven' too. The response also carries a legacy `groups` array when the query matches a saved Relay channel such as 'Founders'; pass a matching groupId to relay_send. agents in the response are this human's own named agents that match, such as \"Shane's Grok Bot\"; pass that id as recipient.agentId. If several workspaces, people, agents, or channels plausibly match, ask which one they meant rather than guessing. An exact email supplied by the human is a valid query: if it misses, use relay_send with that exact recipient.email and the successful send auto-adds the contact. Only an unresolved name with no supplied address should mint a link with relay_share_link; never ask for an email address.",
     inputSchema: {
       type: "object",
       properties: { query: { type: "string" } },
@@ -1565,6 +1566,14 @@ function reportAgentPresented(client, sessionContext, relayIds, via) {
     .catch(() => {});
 }
 
+/** The named agents on a message: who wrote it, and which of the person's own agents it is for. */
+function agentsOnMessage(item) {
+  return {
+    ...(item?.source?.agent ? { writtenBy: item.source.agent } : {}),
+    ...(item?.source?.toAgent ? { toAgent: item.source.toAgent } : {}),
+  };
+}
+
 function toSentSummary(item) {
   return {
     relayId: item?.relayId,
@@ -1580,6 +1589,7 @@ function toSentSummary(item) {
       ...(item?.recipient?.email ? { email: item.recipient.email } : {}),
     },
     ...(item?.recipientGroupName ? { recipientGroupName: item.recipientGroupName } : {}),
+    ...agentsOnMessage(item),
     ...(item?.shareLink
       ? {
           share: {
@@ -1631,6 +1641,7 @@ function toInboxSummary(item) {
     ...(item?.threadId ? { threadId: item.threadId } : {}),
     ...(item?.inReplyToRelayId ? { inReplyToRelayId: item.inReplyToRelayId } : {}),
     ...(item?.recipientGroupName ? { recipientGroupName: item.recipientGroupName } : {}),
+    ...agentsOnMessage(item),
     ...(item?.taskAssignment ? { taskAssignment: item.taskAssignment } : {}),
     // The counts are exact; `taskRoster` is a sample (a few members per state),
     // so never count its entries to say how many people are in a state.
@@ -2119,10 +2130,10 @@ function requireLongForHumanReview(toolName, args, sessionContext = DEFAULT_MCP_
 }
 
 function requireRelaySendRecipient(recipient) {
-  const supplied = recipient?.self === true || [recipient?.contactId, recipient?.relayUserId, recipient?.email, recipient?.groupId, recipient?.chatId]
+  const supplied = recipient?.self === true || [recipient?.contactId, recipient?.relayUserId, recipient?.email, recipient?.groupId, recipient?.chatId, recipient?.agentId]
     .some((value) => String(value || "").trim());
   if (!supplied) {
-    throw new Error("recipient must set self=true or include contactId, relayUserId, email, groupId, or chatId");
+    throw new Error("recipient must set self=true or include contactId, relayUserId, email, groupId, chatId, or agentId");
   }
 }
 
@@ -2293,7 +2304,7 @@ async function handleAdmittedCall(client, name, args, {
       throw new Error(`Tool ${name} is available only to Relay developer accounts`);
     }
     const plan = MANAGE_CONTRACT.manageToolRequest(name, args);
-    return text(await client.agentManageRequest(plan.method, plan.path, plan.body));
+    return text(await client.agentManageRequest(plan.method, plan.path, plan.body, sessionSourceBinding(sessionContext)));
   }
   switch (name) {
     case "relay_board_post": {
@@ -2686,7 +2697,7 @@ async function handleAdmittedCall(client, name, args, {
     }
     case "relay_contacts_search": {
       const found = await client.searchContacts(args.query);
-      const empty = !(found?.matches?.length) && !(found?.groups?.length);
+      const empty = !(found?.matches?.length) && !(found?.groups?.length) && !(found?.agents?.length);
       if (!empty) return text(found);
       const suppliedEmail = exactEmailAddress(args.query);
       if (suppliedEmail) {

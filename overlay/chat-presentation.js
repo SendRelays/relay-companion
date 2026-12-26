@@ -26,6 +26,7 @@ var RelayChatPresentation = (() => {
     idleChatLiveFollowState: () => idleChatLiveFollowState,
     isActiveOwnedAgentMessage: () => isActiveOwnedAgentMessage,
     isOwnedAgentMessage: () => isOwnedAgentMessage,
+    messageAgentLine: () => messageAgentLine,
     ownedAgentProvider: () => ownedAgentProvider,
     reduceChatLiveFollow: () => reduceChatLiveFollow,
     shouldPinChatLiveFollow: () => shouldPinChatLiveFollow
@@ -66,12 +67,21 @@ var RelayChatPresentation = (() => {
         ...provider ? { provider } : {}
       };
     }
+    const agents = [message.source?.agent, message.source?.toAgent].map((agent) => normalizedName(agent?.id));
     return {
-      key: `${direction}:${senderIdentity}`,
+      key: `${direction}:${senderIdentity}${agents.some(Boolean) ? `:${agents.join(">")}` : ""}`,
       label: senderName,
       outbound,
       ownedAgent: false
     };
+  }
+  function messageAgentLine(message) {
+    if (isOwnedAgentMessage(message)) return "";
+    const writer = normalizedName(message.source?.agent?.name);
+    const reader = normalizedName(message.source?.toAgent?.name);
+    if (writer && reader) return `Written by ${writer}, for ${reader}`;
+    if (writer) return `Written by ${writer}`;
+    return reader ? `For ${reader}` : "";
   }
   function isActiveOwnedAgentMessage(message) {
     return isOwnedAgentMessage(message) && !message.deletedAt && !normalizedName(message.forAgent) && !normalizedName(message.agent);

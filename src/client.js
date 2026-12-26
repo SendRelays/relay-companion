@@ -936,9 +936,9 @@ export class RelayClient {
    * tools (manage-tool-contract.cjs plans it). Always named relay-local-mcp, so
    * the API holds back what only the person may switch on.
    */
-  async agentManageRequest(method, path, body) {
+  async agentManageRequest(method, path, body, { sourceProvider = "" } = {}) {
     if (!/^\/v1\//.test(String(path || ""))) throw new Error("Relay manage requests stay on the Relay API");
-    return this.#req(method, path, body, { clientName: "relay-local-mcp" });
+    return this.#req(method, path, body, { clientName: "relay-local-mcp", sourceProvider });
   }
 
   async sessionBoardAction(boardId, action, payload = {}) {

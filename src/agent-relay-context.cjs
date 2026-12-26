@@ -95,6 +95,8 @@ function cleanItem(item) {
     // assertion, merely inverted.
     ...(KNOWN_STATES.has(state) ? { read: READ_STATES.has(state) } : {}),
     ...(item?.recipientGroupName ? { group: normalizeMetadata(item.recipientGroupName, 100) } : {}),
+    ...(item?.source?.agent?.name ? { writtenBy: normalizeMetadata(item.source.agent.name, 100) } : {}),
+    ...(item?.source?.toAgent?.name ? { toAgent: normalizeMetadata(item.source.toAgent.name, 100) } : {}),
   };
 }
 

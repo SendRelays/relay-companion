@@ -28,3 +28,20 @@ test("the Companion loads the shared chat behaviour before its renderer", () => 
   assert.equal(optimistic.key, canonical.key);
   assert.equal(optimistic.label, canonical.label);
 });
+
+test("a message an agent wrote names the agent beside its sender, and starts its own run", () => {
+  const context = {};
+  vm.runInNewContext(bundle, context);
+  const { messageAgentLine, chatMessageAuthorPresentation } = context.RelayChatPresentation;
+  const agent = { id:"agt_1", name:"Shane’s Grok Bot" };
+  const toAgent = { id:"agt_2", name:"Shane’s Instinct" };
+  assert.equal(messageAgentLine({ source:{ host:"relay-mcp", agent } }), "Written by Shane’s Grok Bot");
+  assert.equal(messageAgentLine({ source:{ host:"relay-mcp", agent, toAgent } }), "Written by Shane’s Grok Bot, for Shane’s Instinct");
+  assert.equal(messageAgentLine({ source:{ host:"relay-preview" } }), "");
+  assert.equal(messageAgentLine({ source:null }), "");
+  const key = (source) => chatMessageAuthorPresentation({ direction:"in", sender:{ name:"Shane" }, source }).key;
+  assert.equal(key({ host:"relay-preview" }), key(null));
+  assert.notEqual(key({ host:"relay-mcp", agent }), key(null));
+  assert.match(html, /viaHtml\(\) \|\| "" : ""\}\$\{agentLineHtml\(m\)\}/);
+  assert.match(html, /<div class="rd-by">\$\{esc\(agentLine\)\}<\/div>/);
+});

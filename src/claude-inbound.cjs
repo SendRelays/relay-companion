@@ -14,7 +14,9 @@
 // Relay does two things about it. It says the sending session's real mode, as
 // Claude's own messages do, and never a mode it does not know or another one.
 // Where Claude still holds the note, only the person can let such messages in,
-// with Claude's own setting: relay_settings claude_session_messages asks them.
+// with Claude's own setting. An agent asks them in the conversation they are
+// already in and passes their yes to relay_settings (claude_session_messages);
+// Relay makes the change and shows it with Undo.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -24,6 +26,7 @@ const { atomicWriteFileSync } = require("./atomic-json.cjs");
 const KEY = "crossSessionInbound";
 const SETTING_ID = "claude_session_messages";
 const HELD_PREFIX = "Claude is holding this note";
+const QUESTION = "Claude is holding messages between your sessions. Want me to let them through on this computer? Other sessions and programs here could then message every Claude session, including ones that skip permission prompts. A message still can't approve anything for you.";
 const MODE_SCAN_BYTES = 4 * 1024 * 1024;
 
 function settingsFile({ env = process.env, homeDir } = {}) {
@@ -51,12 +54,13 @@ function inboundSetting(options) {
   try { return String(readSettings(options)[KEY] || ""); } catch { return ""; }
 }
 
-/** Turn accept on, or take it out again. Every other key stays as it was. */
-function setAccept(on, options) {
+/** Turn accept on, or put back `before` (nothing, by default). Every other key stays as it was. */
+function setAccept(on, options, before = "") {
   const settings = readSettings(options);
   if (on) settings[KEY] = "accept";
-  else if (settings[KEY] === "accept") delete settings[KEY];
-  else return;
+  else if (settings[KEY] !== "accept") return;
+  else if (before && before !== "accept") settings[KEY] = before;
+  else delete settings[KEY];
   // Some people keep this file elsewhere behind a link: write the file itself.
   let file = settingsFile(options);
   try { file = fs.realpathSync(file); } catch {}
@@ -119,11 +123,11 @@ function heldMessage({ cause, sender, recipient, senderHere = true, declined = f
     ? `the receiving session skips permission prompts and the sending one ${sender ? "does not" : "did not say whether it does"}`
     : "the sending session skips permission prompts and the receiving one does not";
   const offer = declined
-    ? "The person was asked to let such messages in and said not now: do not ask again. The session reads the note at its next Relay call."
-    : `To let such messages in, ${senderHere ? "call" : "a session on the receiving computer can call"} relay_settings with action "set", setting "${SETTING_ID}", value true. That changes nothing by itself: the Relay app asks the person, and their Allow makes the change. Tell them why it is asked and that it covers every Claude session on that computer. Never edit Claude's settings yourself.`;
+    ? "The person was asked to let such messages in and said no: do not ask again. The session reads the note at its next Relay call."
+    : `${senderHere ? "Ask the person here, in this conversation" : "A session on the receiving computer can ask the person in its conversation"}: "${QUESTION}" When they have answered, call relay_settings${senderHere ? "" : " there"} with action "set", setting "${SETTING_ID}", value true and personAnswer "yes" or "no", their own answer to that question. On a yes Relay makes the change at once and shows it to them with Undo. Nobody there to answer? Leave personAnswer out, and the Relay app asks them instead. Never edit Claude's settings yourself.`;
   return `${HELD_PREFIX}: ${why}, and Claude lets that in only if the person says so. ${offer}`;
 }
 
 module.exports = {
-  HELD_PREFIX, SETTING_ID, heldMessage, holdCause, inboundSetting, modeClass, peerMessage, safeBody, sessionModeClass, setAccept, settingsFile,
+  HELD_PREFIX, QUESTION, SETTING_ID, heldMessage, holdCause, inboundSetting, modeClass, peerMessage, safeBody, sessionModeClass, setAccept, settingsFile,
 };

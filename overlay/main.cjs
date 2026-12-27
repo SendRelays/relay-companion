@@ -11428,6 +11428,13 @@ ipcMain.handle("relay:answerSettingRequest", async (event, requestId, allow) => 
     return { ok: false, error: (error && error.message) || String(error) };
   }
 });
+// The notice that a yes in a conversation changed a setting: Undo, or OK.
+ipcMain.handle("relay:answerSettingChange", async (event, changeId, undo) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false };
+  try { return { ok: true, ...await relaySettings.answerChange(settingsContext(), String(changeId || ""), undo === true) }; }
+  catch (error) { return { ok: false, error: (error && error.message) || String(error) }; }
+  finally { onSettingsFileChanged(); }
+});
 ipcMain.handle("relay:adoptLegacySettings", (_event, legacy) => {
   try {
     settingsStoreCache = relaySettings.adoptLegacy(relaySettings.accountKeyFor(account()), legacy || {});

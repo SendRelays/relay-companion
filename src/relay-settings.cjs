@@ -118,6 +118,7 @@ function pillSnapshot(accountKey, options = {}, store = readStore(options)) {
   if (typeof account.conductor === "boolean") snapshot.conductor = account.conductor;
   if (FIRST_RELAY_TUTORIAL_RESULTS.includes(account.firstRelayTutorial)) snapshot.firstRelayTutorial = account.firstRelayTutorial;
   snapshot.pending = pendingRequests(store);
+  if (recentChanges(store).length) snapshot.changes = recentChanges(store);
   return snapshot;
 }
 
@@ -407,8 +408,12 @@ const SETTINGS = [
     write: (ctx, value) => patchAccount(ctx.accountKey, { conductor: value === true }, ctx.options),
   },
   {
-    // Claude's own setting, in Claude's own file: Relay writes it only after
-    // the person's Allow, and only this one key (src/claude-inbound.cjs).
+    // Claude's own setting, in Claude's own file: Relay writes only this one
+    // key (src/claude-inbound.cjs), after the person's Allow or their yes to
+    // the agent in the conversation. The only setting where that yes is enough
+    // (Shane, 2026-12-27): they are already there, and an agent that skips
+    // prompts could edit the file anyway, so a card in another app added a step
+    // and little protection. Relay shows the change with Undo instead.
     id: claudeInbound.SETTING_ID,
     label: "Messages between Claude sessions",
     where: "Claude's own settings (crossSessionInbound, \"Messages from your other sessions\")",
@@ -421,6 +426,10 @@ const SETTINGS = [
     read: (ctx) => claudeInbound.inboundSetting(ctx.options) === "accept",
     write: (ctx, value) => claudeInbound.setAccept(value === true, ctx.options),
     raises: (_current, next) => next === true,
+    yesInChat: claudeInbound.QUESTION,
+    changedNote: "Claude now delivers messages from other sessions and programs on this computer to every Claude session here, including ones that skip permission prompts.",
+    before: (ctx) => claudeInbound.inboundSetting(ctx.options),
+    undo: (ctx, before) => claudeInbound.setAccept(false, ctx.options, before),
   },
   taskMode("claude", "Claude Code"),
   taskMode("codex", "Codex"),
@@ -462,6 +471,7 @@ function agentMode(setting, current, next) {
 
 function describeAgentAccess(setting) {
   if (setting.pillOnly) return "pill_only";
+  if (setting.yesInChat) return "restrict_now_raise_with_their_yes";
   return setting.raises ? "restrict_now_raise_with_approval" : "change";
 }
 
@@ -490,9 +500,10 @@ function findSetting(ctx, id) {
 /**
  * Change one setting. `actor` is "person" for the pill (no limits) or
  * "agent" for relay_settings. An agent's change that would give agents more
- * freedom becomes a request the person answers in the pill.
+ * freedom becomes a request the person answers in the pill, except where their
+ * answer in the conversation is enough (yesInChat): personAnswer passes it on.
  */
-async function setSetting(ctx, id, rawValue, { actor = "agent", requestedBy = "" } = {}) {
+async function setSetting(ctx, id, rawValue, { actor = "agent", requestedBy = "", personAnswer = "" } = {}) {
   const setting = findSetting(ctx, id);
   if (setting.pillOnly) {
     return { status: "pill_only", setting: setting.id, where: setting.where };
@@ -502,13 +513,34 @@ async function setSetting(ctx, id, rawValue, { actor = "agent", requestedBy = ""
   if (current === value) return { status: "unchanged", setting: setting.id, value };
   if (actor === "agent") {
     const mode = agentMode(setting, current, value);
+    if (mode === "confirm" && setting.yesInChat && personAnswer === "no") {
+      updateStore((store) => settled(store, setting.id, false), ctx.options);
+      return { status: "declined", setting: setting.id, value: current };
+    }
+    if (mode === "confirm" && setting.yesInChat && personAnswer === "yes") {
+      const before = setting.before(ctx);
+      await setting.write(ctx, value);
+      updateStore((store) => {
+        settled(store, setting.id, true);
+        store.changes = [...recentChanges(store).filter((item) => item.setting !== setting.id), {
+          id: `chg_${crypto.randomBytes(6).toString("hex")}`,
+          setting: setting.id, label: setting.label, type: setting.type, value, valueLabel: valueLabel(setting, value), before,
+          note: setting.changedNote, requestedBy: String(requestedBy || "").slice(0, 60) || "An agent", changedAt: new Date().toISOString(),
+        }];
+      }, ctx.options);
+      return { status: "changed", setting: setting.id, value, previous: current, where: setting.where, ...(setting.outsideApp ? { outsideApp: true } : {}), undoShown: true };
+    }
     if (mode === "confirm") {
       const request = addPendingRequest({ setting: setting.id, label: setting.label, type: setting.type, value, valueLabel: valueLabel(setting, value), note: setting.confirmNote, requestedBy }, ctx.options);
-      return { status: "awaiting_approval", setting: setting.id, value, current, requestId: request.id, where: setting.where, expiresAt: request.expiresAt };
+      return { status: "awaiting_approval", setting: setting.id, value, current, requestId: request.id, where: setting.where, expiresAt: request.expiresAt, ...(setting.yesInChat ? { yesInChat: true } : {}) };
     }
     if (mode !== "agent") return { status: "pill_only", setting: setting.id, where: setting.where };
   }
   await setting.write(ctx, value);
+  // Changed again since: an older notice about it has nothing left to undo.
+  if (recentChanges(readStore(ctx.options)).some((item) => item.setting === setting.id)) {
+    updateStore((store) => { store.changes = recentChanges(store).filter((item) => item.setting !== setting.id); }, ctx.options);
+  }
   return { status: "changed", setting: setting.id, value, previous: current, where: setting.where, ...(setting.outsideApp ? { outsideApp: true } : {}) };
 }
 
@@ -551,23 +583,46 @@ async function answerPendingRequest(ctx, requestId, allow) {
   const request = pendingRequests(store).find((item) => item.id === requestId);
   updateStore((next) => {
     next.pending = pendingRequests(next).filter((item) => item.id !== requestId);
-    // Remembered so that what Relay itself suggests is not suggested again.
-    if (!request) return;
-    const declined = { ...(next.declined || {}) };
-    if (allow) delete declined[request.setting]; else declined[request.setting] = new Date().toISOString();
-    next.declined = declined;
+    if (request) settled(next, request.setting, allow);
   }, ctx.options);
   if (!request) return { status: "expired" };
   if (!allow) return { status: "declined", setting: request.setting };
   return setSetting(ctx, request.setting, request.value, { actor: "person" });
 }
 
-/** Whether the person last answered Not now to an agent's request for this setting. */
+/** The person answered about this setting: no card is left waiting, and a no is
+ * remembered so that what Relay itself suggests is not suggested again. */
+function settled(store, id, allowed) {
+  store.pending = pendingRequests(store).filter((item) => item.setting !== id);
+  const declined = { ...(store.declined || {}) };
+  if (allowed) delete declined[id]; else declined[id] = new Date().toISOString();
+  store.declined = declined;
+}
+
+/** Changes made on the person's yes in a conversation that they have not closed in the pill. */
+function recentChanges(store) {
+  return (Array.isArray(store.changes) ? store.changes : []).filter((change) => change && typeof change.id === "string");
+}
+
+/** The person's answer to such a notice: Undo puts back what was there before. */
+async function answerChange(ctx, changeId, undo) {
+  const change = recentChanges(readStore(ctx.options)).find((item) => item.id === changeId);
+  if (!change) return { status: "expired" };
+  if (undo) await findSetting(ctx, change.setting).undo(ctx, change.before);
+  updateStore((store) => {
+    store.changes = recentChanges(store).filter((item) => item.id !== changeId);
+    if (undo) settled(store, change.setting, false);
+  }, ctx.options);
+  return { status: undo ? "undone" : "kept", setting: change.setting };
+}
+
+/** Whether the person last said no to an agent's request for this setting. */
 function wasDeclined(id, options = {}) {
   return Boolean(readStore(options).declined?.[id]);
 }
 
 module.exports = {
+  answerChange,
   wasDeclined,
   AGENT_APPS,
   CHAT_APPS,

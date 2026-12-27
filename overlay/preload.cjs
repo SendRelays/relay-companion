@@ -320,6 +320,7 @@ contextBridge.exposeInMainWorld("relay", {
   savePillSettings: (patch) => ipcRenderer.invoke("relay:savePillSettings", patch || {}),
   adoptLegacySettings: (legacy) => ipcRenderer.invoke("relay:adoptLegacySettings", legacy || {}),
   // Allow / Not now on an agent's request for a setting that gives agents more freedom.
+  answerSettingChange: (id, undo) => ipcRenderer.invoke("relay:answerSettingChange", String(id || ""), undo === true),
   answerSettingRequest: (id, allow) => ipcRenderer.invoke("relay:answerSettingRequest", String(id || ""), allow === true),
 
 

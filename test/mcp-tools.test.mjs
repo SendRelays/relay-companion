@@ -2360,6 +2360,15 @@ test("relay_settings lists the person's settings and changes them within what an
   const raise = await call({ action: "set", setting: "milestone_relays", value: true });
   assert.equal(raise.status, "awaiting_approval");
   assert.match(raise.agentInstruction, /^Nothing has changed yet\./);
+  // Never "press Allow in Relay" while Relay is not there to press it in.
+  assert.equal(raise.relayApp, "not_running");
+  assert.match(raise.agentInstruction, /Relay is NOT open\. Tell them first to open Relay/);
+  const pillStatus = path.join(configDir, "pill-status.json");
+  await fs.writeFile(pillStatus, JSON.stringify({ pid: process.pid, visible: false, dismissed: true }));
+  setTimeout(() => { void fs.writeFile(pillStatus, JSON.stringify({ pid: process.pid, visible: true, dismissed: false })); }, 300);
+  const shown = await call({ action: "set", setting: "milestone_relays", value: true });
+  assert.equal(shown.relayApp, "on_screen", "it waits for the pill to come up");
+  assert.match(shown.agentInstruction, /press Allow there/);
   const pending = JSON.parse(await fs.readFile(path.join(configDir, "settings.json"), "utf8")).pending;
   assert.equal(pending[0].requestedBy, "Claude Code", "the asker is the host that called, not words the agent supplied");
 

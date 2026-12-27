@@ -66,8 +66,8 @@ test("a held note says why and who may let it in; a Not now is not asked again",
   const held = from("auto");
   assert.equal(held.senderClass, "prompting");
   assert.ok(held.held.startsWith("Claude is holding this note"), "the API recognises a hold by these words");
-  assert.match(held.held, /call relay_settings .*claude_session_messages/);
-  assert.match(from("elsewhere").held, /a session on the receiving computer can call/);
+  assert.match(held.held, /Ask the person here, in this conversation: "Claude is holding.*call relay_settings .*claude_session_messages.*personAnswer/s);
+  assert.match(from("elsewhere").held, /A session on the receiving computer can ask the person/);
   assert.equal(from("x", "codex").senderClass, "", "Relay never says a mode it does not know");
 
   const asked = await settings.setSetting(ctx, inbound.SETTING_ID, true, { requestedBy: "Claude Code" });
@@ -90,6 +90,51 @@ test("only the person's Allow changes Claude's settings, one key, and off puts i
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { model: "opus", permissions: { allow: ["x"] }, crossSessionInbound: "accept" });
   assert.equal((await settings.setSetting(ctx, inbound.SETTING_ID, false)).status, "changed");
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), JSON.parse(before));
+});
+
+test("a yes in the conversation is enough, only here, and Undo puts back what was there", async (t) => {
+  const { options, file, ctx } = home(t);
+  const claude = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const changes = () => settings.pillSnapshot("usr_self", options).changes || [];
+  const say = (personAnswer) => settings.setSetting(ctx, inbound.SETTING_ID, true, { requestedBy: "Claude Code", personAnswer });
+  fs.writeFileSync(file, JSON.stringify({ model: "opus", crossSessionInbound: "hold" }));
+
+  assert.equal((await say("no")).status, "declined");
+  assert.equal(claude().crossSessionInbound, "hold");
+  assert.equal(settings.wasDeclined(inbound.SETTING_ID, options), true, "a no is not asked again");
+
+  assert.equal((await say("")).status, "awaiting_approval", "no answer: the card asks");
+  assert.equal((await say("yes")).status, "changed");
+  assert.equal(claude().crossSessionInbound, "accept");
+  assert.equal(settings.pendingRequests(settings.readStore(options)).length, 0, "and no card is left asking");
+  assert.equal(settings.wasDeclined(inbound.SETTING_ID, options), false);
+  assert.equal(changes()[0].requestedBy, "Claude Code");
+  assert.equal((await settings.answerChange(ctx, changes()[0].id, true)).status, "undone");
+  assert.deepEqual(claude(), { model: "opus", crossSessionInbound: "hold" });
+  assert.deepEqual(changes(), []);
+
+  await say("yes");
+  assert.equal((await settings.answerChange(ctx, changes()[0].id, false)).status, "kept");
+  assert.equal(claude().crossSessionInbound, "accept");
+  await settings.setSetting(ctx, inbound.SETTING_ID, false);
+  await say("yes");
+  await settings.setSetting(ctx, inbound.SETTING_ID, false);
+  assert.deepEqual(changes(), [], "turned off since: nothing left to undo");
+});
+
+test("no other setting takes an agent's word for the person's yes", async (t) => {
+  const { ctx } = home(t);
+  ctx.features = { requests: true, taskExecution: true };
+  assert.deepEqual(settings.SETTINGS.filter((setting) => setting.yesInChat).map((setting) => setting.id), [inbound.SETTING_ID]);
+  await settings.setSetting(ctx, "milestone_relays", false, { actor: "person" }).catch(() => {});
+  for (const setting of settings.SETTINGS.filter((item) => item.raises && !item.yesInChat)) {
+    const values = setting.type === "boolean" ? [true, false] : setting.options.map((option) => option.value);
+    for (const value of values) {
+      if (settings.agentMode(setting, await setting.read(ctx), value) !== "confirm") continue;
+      const result = await settings.setSetting(ctx, setting.id, value, { personAnswer: "yes" }).catch((error) => { if (/no Relay setting/.test(error.message)) return null; throw error; });
+      if (result && result.status !== "unchanged") assert.equal(result.status, "awaiting_approval", setting.id);
+    }
+  }
 });
 
 test("a settings file Relay cannot read is left alone, and no Claude means no setting", async (t) => {

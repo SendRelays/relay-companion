@@ -2955,7 +2955,11 @@
   .tp-banner .mandate { margin:8px 0 10px; padding:9px 11px; border-left:2px solid var(--accent); background:var(--bg); color:var(--ink-2); font:12.5px/1.55 var(--serif); white-space:pre-wrap; overflow-wrap:anywhere; }
   .tp-banner .acts { display:flex; align-items:center; gap:14px; }
   #settingRequests:empty { display:none; }
-  #settingRequests .tp-banner { margin:12px 12px 4px; }
+  /* In view wherever the page under it is scrolled to. */
+  #settingRequests { position:sticky; top:0; z-index:6; flex:none; padding:12px 0 4px; background:var(--bg); }
+  #settingRequests .tp-banner { margin:0 12px; }
+  #settingRequests .tp-banner + .tp-banner { margin-top:8px; }
+  #settingRequests [data-setting-error] { margin:8px 0 0; }
   #settingRequests .tp-banner .tp-note { margin:0 0 10px; padding:0; color:var(--ink-2); font:12px/1.5 var(--sans); }
   .tp-note { padding:10px 16px 0; color:var(--muted-3); font:10.5px/1.45 var(--sans); }
   /* ---- AGENTS (session-boards-view.cjs) ----
@@ -3127,6 +3131,9 @@
   .card.wide.agents-wide .wide-side { background:var(--ag-bg); }
   .card.wide.agents-wide #scroll { overflow:hidden; padding:0; background:var(--ag-bg); }
   .card.wide.agents-wide #sessionsView, .card.wide.agents-wide #sessionsBody { height:100%; }
+  /* A waiting setting request takes its height from the page, not off its bottom. */
+  .card.wide.agents-wide #scroll:has(#settingRequests:not(:empty)) { display:flex; flex-direction:column; }
+  .card.wide.agents-wide #settingRequests:not(:empty) ~ #sessionsView { flex:1 1 0; height:auto; min-height:0; }
   .ag-shell { display:flex; flex-direction:column; min-height:100%; background:var(--ag-bg); }
   .ag-shell.wide { flex-direction:row; height:100%; }
   .ag-main { display:flex; flex-direction:column; gap:16px; min-width:0; padding:14px 16px 24px; }
@@ -10954,6 +10961,17 @@
   // The words come from the definition (label, value), the asker from the
   // host that made the call; nothing the agent wrote is shown.
   const answeredSettingRequests = new Set();
+  const presentedSettingRequests = new Set();
+  // It lapses in 15 minutes, so a new one brings Relay up, even put away
+  // (2026-12-27: Shane's agent said to press Allow in an app that wasn't open).
+  // "Keep Relay hidden" stands; relay_settings tells the agent so.
+  function presentSettingRequests(pending) { // and a change made on their yes in a chat, which has Undo
+    const fresh = pending.filter((request) => !presentedSettingRequests.has(request.id));
+    if (!fresh.length) return;
+    for (const request of fresh) presentedSettingRequests.add(request.id);
+    window.relay.guideShow?.();
+    if (collapsed || peeking || cardEl.classList.contains("offstage") || cardEl.classList.contains("bye")) trayOpen();
+  }
   function settingRequestText(request) {
     const who = String(request.requestedBy || "An agent");
     const label = String(request.label || request.setting || "a setting");
@@ -10961,11 +10979,25 @@
       ? `${who} asks to turn ${label} ${request.valueLabel === "on" ? "on" : "off"}.`
       : `${who} asks to set ${label} to ${request.valueLabel || request.value}.`;
   }
+  function settingChangeText(change) {
+    const label = String(change.label || change.setting || "A setting");
+    return change.type === "boolean" ? `${label} turned ${change.valueLabel === "on" ? "on" : "off"}.` : `${label} set to ${change.valueLabel || change.value}.`;
+  }
   function renderSettingRequests() {
     const host = document.getElementById("settingRequests");
     if (!host) return;
     const pending = (storedSettings().pending || []).filter((request) => request && !answeredSettingRequests.has(request.id));
-    const html = pending.map((request) => `<div class="tp-banner setting-request" role="status" data-stop="1">
+    const changes = (storedSettings().changes || []).filter((change) => change && !answeredSettingRequests.has(change.id));
+    const changed = changes.map((change) => `<div class="tp-banner setting-request" role="status" data-stop="1">
+        <strong>${esc(settingChangeText(change))}</strong>
+        <div class="tp-note">${esc(`${change.requestedBy || "An agent"} said you agreed to this in your conversation.${change.note ? ` ${change.note}` : ""}`)}</div>
+        <div class="acts">
+          <button class="cv-save" type="button" data-setting-change="${esc(change.id)}">OK</button>
+          <button class="cv-cancel" type="button" data-setting-change="${esc(change.id)}" data-undo="1">Undo</button>
+        </div>
+        <div class="tp-note" data-setting-error hidden></div>
+      </div>`).join("");
+    const html = changed + pending.map((request) => `<div class="tp-banner setting-request" role="status" data-stop="1">
         <strong>${esc(settingRequestText(request))}</strong>
         <div class="tp-note">${esc(request.note || "This gives agents more freedom, so it waits for you. Allow it only if you asked for it.")}</div>
         <div class="acts">
@@ -10976,6 +11008,25 @@
     if (host.dataset.rendered === html) return;
     host.dataset.rendered = html;
     host.innerHTML = html;
+    presentSettingRequests([...pending, ...changes]);
+    for (const button of host.querySelectorAll("[data-setting-change]")) {
+      button.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        const id = button.getAttribute("data-setting-change");
+        const undo = button.hasAttribute("data-undo");
+        let result;
+        try { result = await window.relay.answerSettingChange?.(id, undo); } catch {}
+        // An Undo that failed must not look done.
+        if (undo && result?.ok !== true) {
+          const line = button.closest(".tp-banner").querySelector("[data-setting-error]");
+          line.textContent = "Relay couldn’t undo this. Try again.";
+          line.hidden = false;
+          return;
+        }
+        answeredSettingRequests.add(id);
+        renderSettingRequests();
+      });
+    }
     for (const button of host.querySelectorAll("[data-setting-request]")) {
       button.addEventListener("click", async (event) => {
         event.stopPropagation();

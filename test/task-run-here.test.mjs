@@ -58,7 +58,8 @@ function fixture(t, { nativeId = NATIVE, signedOut = false, trusted = true, serv
   }
   const args = {
     id, config, client, consent: async () => true, choose: async () => ({ provider: "claude", cwd: home }), open: async (url) => { opened.push(url); },
-    backgroundWait: { pickupMs: 60, startMs: 2000, pollMs: 2 },
+    // Short only where nothing answers: a busy machine can take longer than that to pick a run up.
+    backgroundWait: { pickupMs: serviceUp ? 2000 : 60, startMs: 2000, pollMs: 2 },
     nativeApi: {
       executionEnabled: () => enabled, setExecutionPreferences: () => {}, executionPreferences: () => ({}),
       nativeProviders: () => [{ provider: "claude" }], claudeWorkspaceTrusted: () => trusted,

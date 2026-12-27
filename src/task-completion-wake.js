@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import claudeInject from "./claude-inject.cjs";
+import claudeInbound from "./claude-inbound.cjs";
 import { claudeHome, codexHome, storeDir } from "./host-paths.js";
 import {
   claudeTranscriptPath,
@@ -520,7 +521,9 @@ async function deliverClaimedWake(claimed, {
     }
     // Claude is holding it for the person to approve. Sending it again would
     // only stack up copies; if they let it through, the marker says so.
-    if (fileContainsMarker(transcriptPath, "Held peer message")) {
+    // Newer versions write nothing down, so Claude's own rule answers.
+    if (fileContainsMarker(transcriptPath, "Held peer message")
+      || claudeInbound.holdCause({ sender: "", recipient: claudeInbound.sessionModeClass(transcriptPath), setting: claudeInbound.inboundSetting() })) {
       return { delivered: false, reason: "claude-holds-message", retryAfterMs: WAKE_MAX_AGE_MS };
     }
     // Only macOS can reopen a Claude session, so only there is one replaced.

@@ -32,6 +32,7 @@ import {
 } from "./claude-session-runtime.js";
 import { setClaudeDesktopSessionPermissionMode } from "./claude-session-writer.js";
 import relaySettings from "./relay-settings.cjs";
+import claudeInbound from "./claude-inbound.cjs";
 import {
   cachePublishedSessions,
   claudeTranscriptPath,
@@ -778,7 +779,26 @@ export function noteAlreadyThere(transcriptPath, message) {
   return false;
 }
 
-async function executeAcp({ client, claim, target, operation, input, prompt, provider }) {
+/**
+ * What Claude makes of a message from `source` into the live session behind
+ * transcriptPath: the sender's permission class, and why Claude would hold it.
+ */
+export function claudeNoteHold(source, transcriptPath, options = {}) {
+  const sourcePath = source?.provider === "claude" && source.nativeId
+    ? claudeTranscriptPath(options.claudeHome || claudeHome(), source.cwd, source.nativeId) : "";
+  const senderClass = claudeInbound.sessionModeClass(sourcePath);
+  const recipient = claudeInbound.sessionModeClass(transcriptPath);
+  const cause = claudeInbound.holdCause({ sender: senderClass, recipient, setting: claudeInbound.inboundSetting(options) });
+  return {
+    senderClass,
+    held: cause && claudeInbound.heldMessage({
+      cause, sender: senderClass, recipient, senderHere: Boolean(sourcePath && fs.existsSync(sourcePath)),
+      declined: relaySettings.wasDeclined(claudeInbound.SETTING_ID, options),
+    }),
+  };
+}
+
+async function executeAcp({ client, claim, target, operation, input, prompt, provider, source }) {
   const reporter = agentRunReporter(client, input.agentRunRelayId);
   const cwd = target?.cwd || input.cwd || process.cwd();
   const title = target?.title || input.title || "Relay session";
@@ -803,10 +823,15 @@ async function executeAcp({ client, claim, target, operation, input, prompt, pro
     const { deliverToLiveClaudeSession } = await import("./session-delivery.js");
     const transcriptPath = target.nativeRef?.transcriptPath;
     if (!transcriptPath) throw new Error("The selected Claude session has no transcript for delivery verification");
+    const { senderClass, held } = claudeNoteHold(source, transcriptPath);
+    // Claude held the first try and nothing has changed since: another copy
+    // would only wait beside it. The next try looks again.
+    if (Number(input.noteAttempt) > 0 && held) throw new Error(held);
     const baselineMtime = fs.statSync(transcriptPath).mtimeMs;
     const receipt = { adapter: "native_app", nativeSessionId: target.nativeId, sessionId: target.id };
     await evidence(client, operation.id, claim.claimToken, "handed_off", receipt);
-    await deliverToLiveClaudeSession({ ...target, nativeRef: { ...target.nativeRef, messagingSocketPath: liveClaude.socketPath, pid: liveClaude.pid || liveClaude.cliPid } }, prompt);
+    await deliverToLiveClaudeSession({ ...target, nativeRef: { ...target.nativeRef, messagingSocketPath: liveClaude.socketPath, pid: liveClaude.pid || liveClaude.cliPid } }, prompt, { senderClass })
+      .catch((error) => { throw error?.unseen && held ? new Error(held) : error; });
     await evidence(client, operation.id, claim.claimToken, "applied", receipt);
     await waitForClaudeCompletion(target.nativeId, { transcriptPath, baselineMtime });
     if (input.agentRunRelayId) {
@@ -1077,7 +1102,7 @@ async function processClaim(client, claim, log) {
     const prompt = sessionOperationPrompt(operation, source, target);
     const provider = target?.provider || input.provider;
     const execute = async () => {
-      if (["claude", "codex"].includes(provider)) await executeAcp({ client, claim, target, operation, input, prompt, provider });
+      if (["claude", "codex"].includes(provider)) await executeAcp({ client, claim, target, operation, input, prompt, provider, source });
       else throw new Error(`Unsupported provider: ${provider}`);
     };
     let signedInDuringOperation = false;

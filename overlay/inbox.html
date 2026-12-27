@@ -10967,7 +10967,7 @@
     const pending = (storedSettings().pending || []).filter((request) => request && !answeredSettingRequests.has(request.id));
     const html = pending.map((request) => `<div class="tp-banner setting-request" role="status" data-stop="1">
         <strong>${esc(settingRequestText(request))}</strong>
-        <div class="tp-note">This gives agents more freedom, so it waits for you. Allow it only if you asked for it.</div>
+        <div class="tp-note">${esc(request.note || "This gives agents more freedom, so it waits for you. Allow it only if you asked for it.")}</div>
         <div class="acts">
           <button class="cv-save" type="button" data-setting-request="${esc(request.id)}" data-allow="1">Allow</button>
           <button class="cv-cancel" type="button" data-setting-request="${esc(request.id)}" data-allow="0">Not now</button>

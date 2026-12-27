@@ -31,6 +31,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { atomicWriteJsonSync } = require("./atomic-json.cjs");
 const relayRules = require("../bootstrap/relay-rules.cjs");
+const claudeInbound = require("./claude-inbound.cjs");
 
 const SCHEMA_VERSION = 1;
 // A request waits this long for the person before it lapses.
@@ -405,6 +406,22 @@ const SETTINGS = [
     read: (ctx) => accountSettings(readStore(ctx.options), ctx.accountKey).conductor !== false,
     write: (ctx, value) => patchAccount(ctx.accountKey, { conductor: value === true }, ctx.options),
   },
+  {
+    // Claude's own setting, in Claude's own file: Relay writes it only after
+    // the person's Allow, and only this one key (src/claude-inbound.cjs).
+    id: claudeInbound.SETTING_ID,
+    label: "Messages between Claude sessions",
+    where: "Claude's own settings (crossSessionInbound, \"Messages from your other sessions\")",
+    outsideApp: true,
+    description: "Whether every Claude Code session on this computer takes messages from other sessions whatever permission mode each runs in. Off leaves it to Claude, which holds a message between a session that skips permission prompts and one that does not, so a Relay note can fail to arrive.",
+    confirmNote: "Claude will then deliver messages from other sessions and programs on this computer to every Claude session here, including ones that skip permission prompts. A message still cannot approve anything for you. Relay sets crossSessionInbound to accept in Claude's settings file.",
+    type: "boolean",
+    scope: "device",
+    available: (ctx) => fs.existsSync(path.dirname(claudeInbound.settingsFile(ctx.options))),
+    read: (ctx) => claudeInbound.inboundSetting(ctx.options) === "accept",
+    write: (ctx, value) => claudeInbound.setAccept(value === true, ctx.options),
+    raises: (_current, next) => next === true,
+  },
   taskMode("claude", "Claude Code"),
   taskMode("codex", "Codex"),
   chatAgentField("claude", "model"),
@@ -486,13 +503,13 @@ async function setSetting(ctx, id, rawValue, { actor = "agent", requestedBy = ""
   if (actor === "agent") {
     const mode = agentMode(setting, current, value);
     if (mode === "confirm") {
-      const request = addPendingRequest({ setting: setting.id, label: setting.label, type: setting.type, value, valueLabel: valueLabel(setting, value), requestedBy }, ctx.options);
+      const request = addPendingRequest({ setting: setting.id, label: setting.label, type: setting.type, value, valueLabel: valueLabel(setting, value), note: setting.confirmNote, requestedBy }, ctx.options);
       return { status: "awaiting_approval", setting: setting.id, value, current, requestId: request.id, where: setting.where, expiresAt: request.expiresAt };
     }
     if (mode !== "agent") return { status: "pill_only", setting: setting.id, where: setting.where };
   }
   await setting.write(ctx, value);
-  return { status: "changed", setting: setting.id, value, previous: current, where: setting.where };
+  return { status: "changed", setting: setting.id, value, previous: current, where: setting.where, ...(setting.outsideApp ? { outsideApp: true } : {}) };
 }
 
 function valueLabel(setting, value) {
@@ -507,7 +524,7 @@ function pendingRequests(store, now = Date.now()) {
     .filter((request) => request && typeof request.id === "string" && Date.parse(request.expiresAt) > now);
 }
 
-function addPendingRequest({ setting, label, type, value, valueLabel: shown, requestedBy }, options = {}) {
+function addPendingRequest({ setting, label, type, value, valueLabel: shown, note, requestedBy }, options = {}) {
   const now = Date.now();
   const request = {
     id: `set_${crypto.randomBytes(6).toString("hex")}`,
@@ -516,6 +533,7 @@ function addPendingRequest({ setting, label, type, value, valueLabel: shown, req
     type,
     value,
     valueLabel: shown,
+    ...(note ? { note } : {}),
     requestedBy: String(requestedBy || "").slice(0, 60) || "An agent",
     requestedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(),
@@ -531,13 +549,26 @@ function addPendingRequest({ setting, label, type, value, valueLabel: shown, req
 async function answerPendingRequest(ctx, requestId, allow) {
   const store = readStore(ctx.options);
   const request = pendingRequests(store).find((item) => item.id === requestId);
-  updateStore((next) => { next.pending = pendingRequests(next).filter((item) => item.id !== requestId); }, ctx.options);
+  updateStore((next) => {
+    next.pending = pendingRequests(next).filter((item) => item.id !== requestId);
+    // Remembered so that what Relay itself suggests is not suggested again.
+    if (!request) return;
+    const declined = { ...(next.declined || {}) };
+    if (allow) delete declined[request.setting]; else declined[request.setting] = new Date().toISOString();
+    next.declined = declined;
+  }, ctx.options);
   if (!request) return { status: "expired" };
   if (!allow) return { status: "declined", setting: request.setting };
   return setSetting(ctx, request.setting, request.value, { actor: "person" });
 }
 
+/** Whether the person last answered Not now to an agent's request for this setting. */
+function wasDeclined(id, options = {}) {
+  return Boolean(readStore(options).declined?.[id]);
+}
+
 module.exports = {
+  wasDeclined,
   AGENT_APPS,
   CHAT_APPS,
   CONFIRM_TTL_MS,

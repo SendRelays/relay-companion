@@ -20,6 +20,7 @@ import { waitForCodexIdle, rolloutSize } from "./codex-inject.js";
 import { storeDir } from "./host-paths.js";
 import { discoverSessions } from "./session-directory.js";
 import { sendClaudeSocket } from "./session-controller.js";
+import claudeInbound from "./claude-inbound.cjs";
 import { startAcpRun, acpPermissionMode } from "./acp-session.js";
 import { acpMcpServers } from "./acp-client.js";
 import { relayMcpLaunchSpec } from "./runtime.js";
@@ -642,7 +643,9 @@ export function publicSessionDeliveryError(error, provider = "") {
   return `Relay could not deliver to that ${cleanProvider} session. Please try again.`;
 }
 
-async function deliverClaude(target, prompt, options = {}) {
+async function deliverClaude(target, text, options = {}) {
+  // senderClass: the permission class of the Claude session this comes from.
+  const prompt = options.senderClass ? claudeInbound.safeBody(text) : text;
   let transcriptPath = String(target.nativeRef?.transcriptPath || "");
   let offset = 0;
   if (transcriptPath) {
@@ -665,7 +668,7 @@ async function deliverClaude(target, prompt, options = {}) {
       }
     }
     try {
-      await (options.sendClaude || sendClaudeSocket)(socketPath, prompt, Math.min(options.timeoutMs || DEFAULT_TIMEOUT_MS, 30_000));
+      await (options.sendClaude || sendClaudeSocket)(socketPath, claudeInbound.peerMessage(prompt, options.senderClass), Math.min(options.timeoutMs || DEFAULT_TIMEOUT_MS, 30_000));
     } catch (error) {
       const uncertain = error instanceof Error ? error : new Error(String(error || "Claude socket delivery failed"));
       uncertain.code = "CLAUDE_DELIVERY_UNCONFIRMED";
@@ -698,6 +701,7 @@ async function deliverClaude(target, prompt, options = {}) {
   if (!(await waitForPrompt(transcriptPath, offset, prompt, { timeoutMs: 15_000, pollMs: 250 }))) {
     const error = new Error("Claude accepted the request without appending the Relay turn to the selected session");
     error.code = "CLAUDE_DELIVERY_UNCONFIRMED";
+    error.unseen = true;
     throw error;
   }
   return { provider: "claude", nativeId: target.nativeId, adapter };

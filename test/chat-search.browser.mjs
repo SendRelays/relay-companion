@@ -173,11 +173,13 @@ try {
   await trigger.click();
   await input.fill('jordan');
   await page.evaluate(()=>{
+    window.previousFold = window.RelayChatSearch.fold('jordan');
     window.fixture.account={...window.fixture.account,userId:'other',email:'other@example.test'};
     window.fixture.relays=[];window.fixture.contacts=[];
     window.events.onInbox(structuredClone(window.fixture));
   });
   assert.equal(await searching(),false,'account changes end search');
+  assert.equal(await page.evaluate(()=>window.previousFold === window.RelayChatSearch.fold('jordan')),false,'account changes release cached search text');
   assert.equal(await page.locator('#chatSearchResults').innerText(),'');
   assert.deepEqual(errors,[]);
   console.log('Chat search: field in place, every chat, name/member/message/contact hits, open-at-message, Back, keys, type-to-search, layout and resets passed.');

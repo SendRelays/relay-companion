@@ -484,7 +484,12 @@ function createRunner({ client, config, log, deps, now, readAt = 0, enabled = tr
   async function check({ run, item, permission }) {
     const taskId = run.relayId || item.relayId;
     const packet = await fetchPacket(taskId);
-    if (JSON.stringify(run.steps || []).includes(RUN_ANYWAY)) { await placeAndBegin({ run, permission, packet }); return; }
+    // A restart can land between taking the answer and choosing the folder.
+    // Only the recorded answer carries consent and the conditions it came with.
+    if (run.answer?.kind === "run_anyway" && run.answer.taken === true) {
+      await placeAndBegin({ run, permission, packet, instructions: run.answer.instructions || "" });
+      return;
+    }
     let review = item.review || packet?.taskReview;
     if (!review) {
       review = await deps.review.reviewTask(packet, { computer: String(config.deviceName || "").trim() || "this computer", log });

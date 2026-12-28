@@ -45,3 +45,22 @@ test("highlighting escapes the words around a hit", () => {
   const text = "<b>Tom & Jerry</b>";
   assert.equal(S.highlight(text, S.matchText(text, ["jerry"]), esc), '&lt;b&gt;Tom &amp; <mark class="hit">Jerry</mark>&lt;/b&gt;');
 });
+
+test("search results and transcript hits use the original character positions", () => {
+  const text = "Cafe\u0301 — 👋 하늘 ΟΣ cafe\u0301 하늘";
+  const terms = S.terms("cafe 👋 하늘 οσ");
+  const words = (ranges) => ranges.map(({ start, end }) => text.slice(start, end));
+  assert.deepEqual(words(S.matchText(text, terms)), ["Cafe\u0301", "👋", "하늘", "ΟΣ"]);
+  assert.deepEqual(words(S.findAll(text, terms)), ["Cafe\u0301", "👋", "하늘", "ΟΣ", "cafe\u0301", "하늘"]);
+  assert.deepEqual(S.findAll("René — RENÉ", ["rene"]), [{ start: 0, end: 4 }, { start: 7, end: 11 }]);
+});
+
+test("a large inbox keeps earlier matches cached and still searches beyond the limit", () => {
+  S.clearCache();
+  const first = S.fold("First message");
+  for (let i = 0; i < 21000; i++) S.fold(`Message ${i}`);
+  assert.equal(S.fold("First message"), first);
+  assert.deepEqual(S.matchText("Message 20999", ["20999"]), [{ start: 8, end: 13 }]);
+  S.clearCache();
+  assert.notEqual(S.fold("First message"), first);
+});

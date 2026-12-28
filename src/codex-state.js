@@ -130,7 +130,10 @@ function stripMarkdown(value) {
     .replace(/^#+\s+/gm, "")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[*_~>#-]+/g, " ")
+    // Marks only where they are marks: "2026-12-30", "#42" and "a_b_c" are words.
+    .replace(/^\s*(?:[-*+>]\s+)+/gm, "")
+    .replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+    .replace(/(?<!\w)([*_])(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?!\w)/g, "$2")
     .replace(/\s+/g, " ")
     .trim();
 }

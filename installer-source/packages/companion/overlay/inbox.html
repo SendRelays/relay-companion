@@ -6905,21 +6905,17 @@
   }
 
   // Derive a one-line summary from the first meaningful line of markdown body. Strips
-  // heading hashes, list bullets, blockquotes, emphasis, and the relay forwarding prefix,
-  // then truncates so the single-line serif subject + fade mask stay clean.
+  // the marks Markdown reads as marks (never a dash, "#" or "_" inside the words), a
+  // list's number and the relay forwarding prefix, then truncates so the single-line
+  // serif subject + fade mask stay clean.
   function firstLine(s, max) {
     const cap = max || 90;
     const lines = String(s || "").replace(/\r/g, "").split("\n");
     for (let raw of lines) {
-      let line = raw
+      let line = RelayChatPresentation.messagePlainText(raw
         .replace(/^\s*🔁\s*From\s+.+?:\s*/i, "")
         .replace(/^\s*🔁\s*/, "")
-        .replace(/^\s{0,3}#{1,6}\s+/, "")        // headings
-        .replace(/^\s{0,3}>\s?/, "")             // blockquote
-        .replace(/^\s{0,3}[-*+]\s+/, "")         // bullet
-        .replace(/^\s{0,3}\d+\.\s+/, "")         // ordered list
-        .replace(/[*_`]+/g, "")                  // emphasis / code ticks
-        .trim();
+        .replace(/^\s{0,3}\d+\.\s+/, ""), cap);  // ordered list
       if (line) {
         if (line.length > cap) line = line.slice(0, cap - 1).trimEnd() + "…";
         return line;
@@ -6943,13 +6939,9 @@
   // the body, skipping whatever already became the subject.
   function bodyPreview(body, subject, max) {
     const cap = max || 110;
-    const flat = String(body || "")
-      .replace(/\r/g, "")
+    const flat = RelayChatPresentation.messagePlainText(String(body || "")
       .replace(/^\s*🔁\s*From\s+.+?:\s*/i, "")
-      .replace(/^\s*🔁\s*/, "")
-      .replace(/[#>*_`]+/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+      .replace(/^\s*🔁\s*/, ""), cap + String(subject || "").length);
     if (!flat) return "";
     const clipped = /(…|\.\.\.)$/.test(String(subject || "").trim());
     const sub = String(subject || "").trim().replace(/(…|\.\.\.)$/, "").trim();
@@ -9973,6 +9965,7 @@
   }
   function endChatSearch() {
     if (!chatSearch.open) return;
+    RelayChatSearch.clearCache();
     chatSearch.open = false;
     chatSearch.active = "";
     chatSearch.html = null;

@@ -5,7 +5,7 @@ module.exports = {
   "BOARD_CREDIT_RULE": "Every time you use Relay's session board or a Relay note, tell the person in one line that names Relay, not only the other session. Each result's tellThePerson is that line, e.g. \"Your session 'Fixing double notifications' said on Relay's session board that the token refresh is already fixed.\" Progress updates while you work name it too: \"Checking Relay's session board\", \"Telling that session in a Relay note\", never \"Checking the board\". The person may not know what \"the board\" is, and should always know what went through Relay. When you tell the person something Relay's session board or a Relay note showed you, name Relay as the source in that same message: \"Relay's session board shows another session, 'Fix tests', is working on this\", never just \"Another session is working on this\". Only text written to the person counts: they may never see your tool calls, tool results or thinking. If it comes up again in your final answer, name Relay there too. Credit Relay only for what came from Relay.",
   "BOARD_HANDOFF_RULE": "When you start another session or hand it work, put your reachMe line (in relay_board action read, under you) in its brief, so it can message you back.",
   "BOARD_MESSAGE_RULE": "To message, ask or tell another of the person's sessions, local or cloud (the one that started you, one you started, or any on the board), use relay_board action note with its memberId.",
-  "BOARD_RULES_VERSION": 11,
+  "BOARD_RULES_VERSION": 12,
   "BOARD_SESSION_PROPERTY": {
     "type": "object",
     "description": "Required on every board call through the Relay connector: who is calling. In a Claude Code cloud session, provider claude, placement cloud, nativeSessionId the value of $CLAUDE_CODE_REMOTE_SESSION_ID (run echo to read it once). In Codex cloud, provider codex, nativeSessionId $CODEX_THREAD_ID if set. Otherwise one id you make up once and reuse for this whole session. repo is the repository's git remote or owner/name (from git remote get-url origin), branch from git branch --show-current.",
@@ -326,5 +326,6 @@ module.exports = {
   "BOARD_TOOL_NAMES": [
     "relay_board_post",
     "relay_board"
-  ]
+  ],
+  "BUILD_QUEUE_RULE": "Run every compile, packaging build or test run that compiles through this computer's build queue: builds.run, then usage (builds.powershell in PowerShell), from the folder the command belongs in. It reuses a finished build or joins one running or waiting when that has your files, and otherwise waits its turn, because two heavy builds at once can run this computer out of memory. Give --mine for each file or folder you changed, so other sessions' edits do not force a new build; without it every file must match. Give --out for the file you will use, such as the program, so a finished build can be reused, or --check for a test run, where only the result matters. Output and exit code are the build's own. It can wait a long time, so run it in the background if your host cuts commands off. Work in the shared checkout and do not copy the project to build it apart. --fresh always builds: use it when the result depends on files git ignores or outside the checkout. Quick checks that do not compile need none of this."
 };

@@ -15,29 +15,58 @@
 
   // Fold text for comparison while remembering where every folded character
   // came from, so a hit can be highlighted in the original words.
-  // Typing re-runs every search, so a message is folded once, not per key.
+  // Every keystroke scans the inbox in the same order. Once full, keep the
+  // cached prefix until search closes. Evicting earlier messages here would
+  // turn the next pass over a large inbox into all misses.
   const folds = new Map();
+  const MAX_ENTRIES = 20000;
+  const MAX_UNITS = 8 * 1024 * 1024;
+  let cachedUnits = 0;
+  function clearCache() {
+    folds.clear();
+    cachedUnits = 0;
+  }
   function fold(text) {
     const source = String(text || "");
     const cached = folds.get(source);
     if (cached) return cached;
     const result = foldNow(source);
-    if (folds.size > 20000) folds.clear();
-    folds.set(source, result);
+    // Count UTF-16 units in both strings and two units per 32-bit offset.
+    const units = source.length + result.folded.length + 2 * (result.from?.length || 0);
+    if (folds.size < MAX_ENTRIES && cachedUnits + units <= MAX_UNITS) {
+      folds.set(source, result);
+      cachedUnits += units;
+    }
     return result;
   }
   function foldNow(source) {
-    let folded = "";
-    const from = [];
-    for (let index = 0; index < source.length;) {
-      const char = String.fromCodePoint(source.codePointAt(index));
+    // ASCII and the usual title/body separator need only lowercasing.
+    // Lowercase other letters individually first to preserve the original
+    // context-independent handling of Greek sigma.
+    let from = null;
+    let cursor = 0;
+    const folded = source.replace(/[^\x00-\x7f–—…]/gu, (char, index) => {
       const plain = char.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
         .replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
-      for (const piece of plain) { folded += piece; for (let i = 0; i < piece.length; i++) from.push(index); }
-      index += char.length;
+      // Most hits already have the right source offsets. Only build a map
+      // for expansions, dropped marks or multi-unit code points.
+      if (plain.length !== char.length || char.length > 1) {
+        from ??= [];
+        while (cursor < index) from.push(cursor++);
+        for (let i = 0; i < plain.length; i++) from.push(index);
+        cursor = index + char.length;
+      }
+      return plain;
+    }).toLowerCase();
+    if (from) {
+      while (cursor <= source.length) from.push(cursor++);
+      from = Uint32Array.from(from);
     }
-    from.push(source.length);
     return Object.freeze({ source, folded, from });
+  }
+
+  function sourceRange(from, start, end) {
+    return from ? { start: from[start], end: from[end] } : { start, end };
   }
 
   function terms(query) {
@@ -48,14 +77,13 @@
   const WORDISH = /[\p{L}\p{N}]/u;
   // The first place `term` begins a word in `text`, as a range of the original.
   function findWordStart(text, term) {
-    const { source, folded, from } = typeof text === "string" ? fold(text) : text;
+    const { folded, from } = typeof text === "string" ? fold(text) : text;
     let at = folded.indexOf(term);
     while (at !== -1) {
       const before = at > 0 ? folded[at - 1] : "";
       // A term that itself starts with punctuation ("@sven", "#3") may begin anywhere.
       if (!before || !WORDISH.test(before) || !WORDISH.test(term[0])) {
-        const end = at + term.length;
-        return { start: from[at], end: end < from.length ? from[end] : source.length };
+        return sourceRange(from, at, at + term.length);
       }
       at = folded.indexOf(term, at + 1);
     }
@@ -73,8 +101,7 @@
         if (at === -1) break;
         const before = at > 0 ? folded.folded[at - 1] : "";
         if (!before || !WORDISH.test(before) || !WORDISH.test(term[0])) {
-          const end = at + term.length;
-          ranges.push({ start: folded.from[at], end: end < folded.from.length ? folded.from[end] : folded.source.length });
+          ranges.push(sourceRange(folded.from, at, at + term.length));
         }
         from = at + 1;
       }
@@ -180,5 +207,5 @@
     return html + esc(source.slice(at));
   }
 
-  return { fold, terms, findWordStart, findAll, matchText, matchRoom, snippet, highlight };
+  return { fold, clearCache, terms, findWordStart, findAll, matchText, matchRoom, snippet, highlight };
 });

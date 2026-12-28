@@ -304,6 +304,32 @@ test("a Task left on checking starts at the next pass; one left long ago does no
   }
 });
 
+test("a permission name cannot stand in for Run anyway", async () => {
+  resetAutoExecuteForTests();
+  const started = [];
+  const client = fakeServer({
+    permission: { ...permission, name: "You chose Run anyway" },
+    queue: [{ relayId: "relay_name", permissionId: permission.id, review: { level: "high" } }],
+  });
+  await autoExecuteTick({ client, features, config: {}, loadDeps: async () => deps({ passport: plantpal, started }) });
+  assert.equal(started.length, 0);
+  assert.equal([...client.runs.values()][0].state, "held_risk");
+});
+
+test("resuming after Run anyway keeps the instructions that went with the answer", async () => {
+  resetAutoExecuteForTests();
+  const started = [];
+  const client = fakeServer({ permission });
+  client.runs.set("run_approved", {
+    id: "run_approved", relayId: "relay_approved", permissionId: permission.id, state: "checking",
+    steps: [{ text: "You chose Run anyway" }], updatedAt: new Date().toISOString(),
+    answer: { kind: "run_anyway", taken: true, instructions: "Make a backup first." },
+  });
+  await autoExecuteTick({ client, features, config: {}, loadDeps: async () => deps({ passport: plantpal, started, reviews: [{ level: "high" }] }) });
+  assert.equal(started.length, 1);
+  assert.match(started[0].input.prompt, /Make a backup first\./);
+});
+
 test("two permission questions at once are asked one after the other", async () => {
   resetAutoExecuteForTests();
   const started = [];

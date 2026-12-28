@@ -1464,6 +1464,9 @@ async function main() {
       return cmdEnv(positional, flags);
     case "doctor":
       return cmdDoctor(flags);
+    case "build":
+      // Everything after -- is the build's own, so it is never read as Relay's flags.
+      return import("../src/build-queue.js").then(async ({ buildCommand }) => { process.exitCode = await buildCommand(rest); });
     default:
       console.log(
         [
@@ -1498,6 +1501,7 @@ async function main() {
           "  relay <command> --claim                               Let this tree take over the machine's autostart even when it is not the canonical runtime",
           "  relay env [dev|staging|prod] [--api URL]              Switch API + release channel together",
           "  relay whoami                                          Show the paired account",
+          "  relay build [--mine PATH] [--out FILE] [--check] [--fresh] -- COMMAND  Run a build in this computer's build queue, or reuse one that has your files",
         ].join("\n"),
       );
   }

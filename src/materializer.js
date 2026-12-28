@@ -37,7 +37,7 @@ import {
   renderRelayRowBriefing,
 } from "./relay-briefing.js";
 import { storeDir } from "./host-paths.js";
-import { ATTACHMENT_DOWNLOAD_CAP, attachmentExpired, attachmentTooLargeToCache } from "./attachment-limits.js";
+import { ATTACHMENT_DOWNLOAD_CAP, attachmentExpired, attachmentNeverCacheable, attachmentTooLargeToCache } from "./attachment-limits.js";
 import { chooseOpenCwd } from "./cwd-select.js";
 import { findCheckouts } from "./repo-index.js";
 import atomicJson from "./atomic-json.cjs";
@@ -739,8 +739,8 @@ async function materializeAttachmentFilesNow(row, { log = () => {}, refreshUrls 
   const attachmentUrls = row?.attachmentUrls && typeof row.attachmentUrls === "object" ? row.attachmentUrls : {};
   const dir = path.join(storeDir(), "attachments", safeFileStem(row?.id || row?.relayId || "relay"));
   let misses = 0;
-  let receivedBytes = 0;
-  const download = { dir, log, resume, timeoutMs, onReceived: (bytes) => { receivedBytes += bytes; } };
+  const partials = new Map();
+  const download = { dir, log, resume, timeoutMs, partials };
   const relayId = String(row?.id || row?.relayId || "").trim();
   const materialized = await mapWithConcurrency(attachments, ATTACHMENT_DOWNLOAD_CONCURRENCY, async (attachment, index) => {
     if (!attachment || typeof attachment !== "object") return null;
@@ -748,7 +748,7 @@ async function materializeAttachmentFilesNow(row, { log = () => {}, refreshUrls 
     // An expired file has no bytes left on Relay; a copy saved earlier stays.
     if (attachmentExpired(attachment)) {
       const kept = await existingAttachmentCopy({ attachment, dir, name, index });
-      return { ...attachment, name, filename: name, ...(kept ? { localPath: kept } : {}) };
+      return withLocalCopy({ ...attachment, name, filename: name }, kept);
     }
     // Staged sent items copy each attachment's openUrl into attachmentUrls, so
     // a "signed" entry may really be the durable web route. Sort that out here,
@@ -785,13 +785,12 @@ async function materializeAttachmentFilesNow(row, { log = () => {}, refreshUrls 
       if (minted && minted !== signed) localPath = await ensureAttachmentLocalCopy({ ...download, attachment, url: minted, name, index });
     }
     if (!localPath && attachment.id && !attachmentTooLargeToCache(attachment)) misses += 1;
-    return {
+    return withLocalCopy({
       ...attachment,
       name,
       filename: name,
       openUrl: signed || durable || attachment.openUrl,
-      ...(localPath ? { localPath } : {}),
-    };
+    }, localPath);
   }).then((rows) => rows.filter(Boolean));
   // The signed URLs in `attachmentUrls` go stale ~15 minutes after the packet
   // was fetched, so a lazy open days later downloads nothing. When anything is
@@ -806,7 +805,7 @@ async function materializeAttachmentFilesNow(row, { log = () => {}, refreshUrls 
     }
     if (fresh && typeof fresh === "object") {
       await mapWithConcurrency([...materialized.entries()], ATTACHMENT_DOWNLOAD_CONCURRENCY, async ([index, attachment]) => {
-        if (!attachment || attachment.localPath || !attachment.id || attachmentTooLargeToCache(attachment)) return;
+        if (!attachment?.id || attachment.localPath || attachmentNeverCacheable(attachment)) return;
         const url = String(fresh[attachment.id] || "").trim();
         if (!url) return;
         const localPath = await ensureAttachmentLocalCopy({ ...download, attachment, url, name: attachment.name, index });
@@ -814,7 +813,19 @@ async function materializeAttachmentFilesNow(row, { log = () => {}, refreshUrls 
       });
     }
   }
+  // Only retained progress earns another quick retry. A fresh URL can retry
+  // the same file within this run, or a failed check can discard it entirely.
+  let receivedBytes = 0;
+  for (const [partPath, { initial, completed }] of partials) {
+    receivedBytes += Math.max(0, (completed ?? partialSize(partPath)) - initial);
+  }
   return { ...row, attachments: materialized, ...(resume ? { receivedBytes } : {}) };
+}
+
+function withLocalCopy(attachment, localPath) {
+  if (localPath) attachment.localPath = localPath;
+  else delete attachment.localPath;
+  return attachment;
 }
 
 // Codex treats local file links as workspace-scoped resources. Keep the user's
@@ -939,7 +950,7 @@ async function defaultRefreshAttachmentUrls(row) {
   return entry && entry.attachmentUrls && typeof entry.attachmentUrls === "object" ? entry.attachmentUrls : null;
 }
 
-/** A copy saved before the file expired, without fetching anything. */
+/** Reuse a saved copy even after the remote file has expired. */
 async function existingAttachmentCopy({ attachment, dir, name, index }) {
   const existing = String(attachment.localPath || "").trim();
   if (existing && fs.existsSync(existing) && sizeMatches(existing, attachment.bytes)) return existing;
@@ -950,24 +961,24 @@ async function existingAttachmentCopy({ attachment, dir, name, index }) {
 // `resume` keeps what an attempt received beside the file, and the next attempt
 // asks only for the rest. The background prefetch uses it: every attempt is
 // time-boxed, and without it a file that needs longer than one attempt could
-// never arrive, however often it was tried. `onReceived` reports bytes that
-// bring the file closer to complete.
-async function ensureAttachmentLocalCopy({ attachment, url, dir, name, index, log, resume = false, onReceived = () => {}, timeoutMs = ATTACHMENT_ATTEMPT_MS }) {
-  const existing = String(attachment.localPath || "").trim();
-  if (existing && fs.existsSync(existing) && sizeMatches(existing, attachment.bytes)) return existing;
-  if (!url || attachmentTooLargeToCache(attachment)) return existing || "";
+// never arrive, however often it was tried.
+async function ensureAttachmentLocalCopy({ attachment, url, dir, name, index, log, resume = false, partials, timeoutMs = ATTACHMENT_ATTEMPT_MS }) {
+  const existing = await existingAttachmentCopy({ attachment, dir, name, index });
+  if (existing || !url || attachmentTooLargeToCache(attachment)) return existing;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const filePath = path.join(dir, attachmentFileName(attachment, name, index));
-  if (fs.existsSync(filePath) && sizeMatches(filePath, attachment.bytes)) return filePath;
   const partPath = resume ? `${filePath}.part` : `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
     // `url` may be a thunk so that minting a signed URL happens only once the
     // cache checks above have missed.
     const href = typeof url === "function" ? String((await url()) || "").trim() : url;
-    if (!href) return existing || "";
+    if (!href) return "";
     url = href;
-    await downloadToFile({ href, partPath, attachment, resume, onReceived, timeoutMs });
+    const held = resume ? partialSize(partPath) : 0;
+    if (resume && !partials.has(partPath)) partials.set(partPath, { initial: held });
+    const bytes = await downloadToFile({ href, partPath, attachment, held, timeoutMs });
     fs.renameSync(partPath, filePath);
+    if (resume) partials.get(partPath).completed = bytes;
     return filePath;
   } catch (error) {
     if (!resume) fs.rmSync(partPath, { force: true });
@@ -976,57 +987,91 @@ async function ensureAttachmentLocalCopy({ attachment, url, dir, name, index, lo
     let where = "";
     try { const u = new URL(typeof url === "function" ? "" : url); where = ` (${u.host}${u.pathname.slice(0, 48)})`; } catch {}
     log(`relay attachment download failed for ${name}: ${error instanceof Error ? error.message : String(error)}${where}`);
-    return existing || "";
+    return "";
   }
+}
+
+function partialSize(filePath) {
+  try { return fs.statSync(filePath).size; } catch { return 0; }
+}
+
+// A server may return only part of the requested suffix. Bound this response
+// by its end position, and the finished file by the total.
+function resumedRange(contentRange, held, expected) {
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(contentRange || "");
+  if (held && range) {
+    const [, start, end, total] = range.map(Number);
+    if (Number.isSafeInteger(total) && start === held && end >= start && end < total &&
+        (expected === null || total === expected)) return { total, limit: end + 1 };
+  }
+  throw new Error("the server sent a different part of the file");
 }
 
 // One attempt, written to disk as it arrives: a 200 MB file is never held in
 // memory (the daemon runs with a small heap). The attempt is time-boxed and the
 // size capped, so a hung or runaway download can never wedge its caller.
-async function downloadToFile({ href, partPath, attachment, resume, onReceived, timeoutMs }) {
-  const expected = Math.max(Number(attachment.bytes) || 0, 0);
-  const limit = Math.min(Math.max((expected || ATTACHMENT_DOWNLOAD_CAP) * 2, 1024 * 1024), ATTACHMENT_DOWNLOAD_CAP);
-  let held = 0;
-  if (resume) { try { held = fs.statSync(partPath).size; } catch {} }
-  // Bytes this file cannot have: start it again.
-  if (expected && held > expected) held = 0;
-  if (!expected || held < expected) {
+async function downloadToFile({ href, partPath, attachment, held, timeoutMs }) {
+  let expected = attachment.bytes == null ? null : Number(attachment.bytes);
+  if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0)) throw new Error("invalid attachment size");
+  if (held > (expected ?? ATTACHMENT_DOWNLOAD_CAP)) {
+    fs.rmSync(partPath, { force: true });
+    held = 0;
+  }
+  let hash;
+  // A previous attempt may have stopped just after writing the last byte.
+  // An empty file still needs a real response.
+  if (!held || held !== expected) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), timeoutMs);
     let handle = null;
     try {
       const res = await fetch(href, { signal: controller.signal, ...(held ? { headers: { range: `bytes=${held}-` } } : {}) });
       if (res.status === 416) fs.rmSync(partPath, { force: true });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      // Only the range asked for may be appended; anything else is the whole file.
-      const resumed = held > 0 && res.status === 206 && String(res.headers.get("content-range") || "").startsWith(`bytes ${held}-`);
-      if (held && res.status === 206 && !resumed) throw new Error("the server sent a different part of the file");
-      const counts = resumed || held === 0;
-      if (!resumed) held = 0;
-      const tooBig = () => new Error(`attachment exceeds ${Math.round(limit / 1024 / 1024)}MB cap`);
-      const declared = Number(res.headers.get("content-length"));
-      if (Number.isFinite(declared) && held + declared > limit) throw tooBig();
-      handle = fs.openSync(partPath, resumed ? "a" : "w", 0o600);
+      if (res.status !== 200 && res.status !== 206) throw new Error(`HTTP ${res.status}`);
+      // A server that ignores Range sends a complete replacement. Append only
+      // a matching suffix, never an unsolicited or differently sized range.
+      let limit = expected ?? ATTACHMENT_DOWNLOAD_CAP;
+      if (res.status === 200) held = 0;
+      else {
+        const range = resumedRange(res.headers.get("content-range"), held, expected);
+        if (range.total > ATTACHMENT_DOWNLOAD_CAP) throw new Error("attachment exceeds the copy limit");
+        expected = range.total;
+        limit = range.limit;
+      }
+      const tooBig = () => new Error(expected === null ? "attachment exceeds the copy limit" : "the downloaded file exceeds the expected size");
+      if (!res.headers.get("content-encoding") && held + Number(res.headers.get("content-length")) > limit) throw tooBig();
+      if (!held && attachment.sha256) hash = createHash("sha256");
+      handle = fs.openSync(partPath, held ? "a" : "w", 0o600);
       if (res.body) {
         for await (const chunk of res.body) {
+          if (held + chunk.length > limit) {
+            fs.closeSync(handle);
+            handle = null;
+            fs.rmSync(partPath, { force: true });
+            throw tooBig();
+          }
+          fs.writeFileSync(handle, chunk);
+          hash?.update(chunk);
           held += chunk.length;
-          if (held > limit) throw tooBig();
-          fs.writeSync(handle, chunk);
-          if (counts) onReceived(chunk.length);
         }
       }
     } finally {
       clearTimeout(timer);
       if (handle !== null) fs.closeSync(handle);
-      // Drop the connection when the body was not read to its end.
       controller.abort();
     }
   }
-  // A file put together from several attempts is proved before it is used.
-  if (resume && attachment.sha256 && (await fileSha256(partPath)) !== String(attachment.sha256).toLowerCase()) {
-    fs.rmSync(partPath, { force: true });
-    throw new Error("the downloaded file does not match what was sent");
+  if (expected !== null && held !== expected) throw new Error("the downloaded file is incomplete");
+  // Whole responses are hashed as they arrive. Only a resumed download needs
+  // a second pass over the assembled file.
+  if (attachment.sha256) {
+    const digest = hash ? hash.digest("hex") : await fileSha256(partPath);
+    if (digest !== String(attachment.sha256).toLowerCase()) {
+      fs.rmSync(partPath, { force: true });
+      throw new Error("the downloaded file does not match what was sent");
+    }
   }
+  return held;
 }
 
 async function fileSha256(file) {

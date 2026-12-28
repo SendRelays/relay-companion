@@ -5,6 +5,7 @@ import TASK_PROGRESS from "./task-progress.cjs";
 import { sessionWorkspace, stagedFiles } from "./session-workspace.js";
 import { claudeTranscriptPath, sessionPlacement } from "./session-directory.js";
 import { codexRolloutPath, sessionOwnEdits } from "./session-edits.js";
+import { currentBuilds, ensureBuildLauncher } from "./build-queue.js";
 import { classificationArguments, classificationToolProperties } from "./message-classification.js";
 import { RELAY_MCP_ESSENTIALS, RELAY_COMPOSITION_SUMMARY, RELAY_MILESTONE_GUIDE, RELAY_BOARD_GUIDE, RELAY_ALWAYS_ON_VARIANTS, RELAY_TASK_COMPLETION_RULE, RELAY_TASK_START_GUIDE, RELAY_TASK_OPENED_RULE } from "./agent-instructions.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -24,6 +25,7 @@ import { CHAT_READ_TOOLS, recordReadTiming, withReadContext } from "./read-conte
 import { accountDriftMessage } from "./account.js";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { apiUrl, configDir, readConfig } from "./config.js";
 import { claudeHome, claudeProjectsDir, codexHome, codexStateDbPath, storeDir } from "./host-paths.js";
 import { createHostWitness } from "./host-evidence.js";
@@ -1533,6 +1535,28 @@ async function boardSessionIdentity(sessionContext = DEFAULT_MCP_SESSION_CONTEXT
 }
 
 /**
+ * This computer's build queue, added to a board read here rather than by the
+ * API: the queue covers every project on this computer, and its commands and
+ * folders stay on it. A read never fails for it.
+ */
+async function boardBuilds(sessionContext, session) {
+  if (session.placement !== "local") return {};
+  try {
+    const launcher = ensureBuildLauncher({ bin: fileURLToPath(new URL("../bin/relay.js", import.meta.url)) });
+    return {
+      builds: {
+        ...launcher,
+        usage: "[--mine <your file or folder>]... [--out <file the build makes>]... [--check] -- <build or test command>",
+        now: await currentBuilds({ cwd: String(sessionContext.cwd || ""), session: session.nativeSessionId }),
+        agentInstruction: BOARD_CONTRACT.BUILD_QUEUE_RULE,
+      },
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
  * What a commit here would take: the paths given, else what is staged, else
  * everything uncommitted (what git commit -a or git add -A would take).
  */
@@ -2373,7 +2397,7 @@ async function handleAdmittedCall(client, name, args, {
       if (action === "read") {
         const read = await client.boardCheckin({ session, ...(args.boardId ? { boardId: String(args.boardId) } : {}) });
         try { sessionContext.sessionDigest?.recordBoardRead?.(read, { fresh: true }); sessionContext.onSessionDigestChange?.(); } catch {}
-        return text(read);
+        return text({ ...read, ...(await boardBuilds(sessionContext, session)) });
       }
       if (action === "note") {
         return text(await client.sessionNote({

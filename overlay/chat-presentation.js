@@ -27,10 +27,62 @@ var RelayChatPresentation = (() => {
     isActiveOwnedAgentMessage: () => isActiveOwnedAgentMessage,
     isOwnedAgentMessage: () => isOwnedAgentMessage,
     messageAgentLine: () => messageAgentLine,
+    messagePlainText: () => messagePlainText,
     ownedAgentProvider: () => ownedAgentProvider,
     reduceChatLiveFollow: () => reduceChatLiveFollow,
     shouldPinChatLiveFollow: () => shouldPinChatLiveFollow
   });
+
+  // ../shared/src/message-preview.ts
+  var FENCE = /^(`{3,}|~{3,})/;
+  var RULE_OR_UNDERLINE = /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|={3,}\s*)$/;
+  var TABLE_DIVIDER = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+  var LETTER = "[^\\s!-/:-@[-`{-~\\u2000-\\u206F\\u3000-\\u303F]";
+  var UNDERSCORES = new RegExp(`(?<!${LETTER}|_)(__|_)(?=[^\\s_])(.+?)(?<=[^\\s_])\\1(?!${LETTER}|_)`, "g");
+  var STARS = new RegExp(`(?<!${LETTER}|\\*)\\*(?=[^\\s*])(.+?)(?<=[^\\s*])\\*(?!${LETTER}|\\*)`, "g");
+  var LINK = /!?\[([^\][]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*")?\)/g;
+  var HELD = /\uE000(\d+)\uE001/g;
+  function lineWithoutBlockMarks(line) {
+    if (RULE_OR_UNDERLINE.test(line) || TABLE_DIVIDER.test(line)) return "";
+    const words = line.replace(/^(?:\s*>)+\s*/, "");
+    if (/^#{1,6}\s/.test(words)) return words.replace(/^#+\s+/, "").replace(/\s#+$/, "");
+    return words.replace(/^[-*+](?:\s+|$)(?:\[[ xX]\]\s+)?/, "");
+  }
+  function withoutInlineMarks(line) {
+    const held = [];
+    const hold = (text) => `\uE000${String(held.push(text) - 1)}\uE001`;
+    return line.replace(/[\uE000\uE001]/g, "").replace(/(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, (_, _ticks, code) => hold(code.trim())).replace(LINK, "$1").replace(LINK, "$1").replace(/<(https?:\/\/[^\s<>]+)>/g, (_, url) => hold(url)).replace(/https?:\/\/[^\s<>\uE000]*[^\s<>\uE000*_~.,;:!?'")\]]/g, hold).replace(/\\([*_`#~>[\]])/g, (_, mark) => hold(mark)).replace(/(\*\*|~~)(?=\S)(.+?)(?<=\S)\1/g, "$2").replace(UNDERSCORES, "$2").replace(STARS, "$1").replace(HELD, (_, index) => held[Number(index)] ?? "");
+  }
+  var CODE_LINES = 20;
+  function readLines(markdown, enough) {
+    const prose = [];
+    const code = [];
+    let fence = "";
+    let read = 0;
+    for (const raw of markdown.split("\n")) {
+      if (read >= enough) break;
+      const line = raw.slice(0, enough).trim();
+      const mark = FENCE.exec(line)?.[1] ?? "";
+      if (fence) {
+        if (mark.startsWith(fence)) fence = "";
+        else if (code.length < CODE_LINES) code.push(line);
+      } else if (mark) {
+        fence = mark;
+      } else {
+        const words = lineWithoutBlockMarks(line);
+        prose.push(words);
+        read += words.length;
+      }
+    }
+    return { prose: prose.join(" "), code: code.join(" ") };
+  }
+  var oneSpaced = (text) => text.replace(/\s+/g, " ").trim();
+  function messagePlainText(markdown, max = 200) {
+    const { prose, code } = readLines(markdown.replace(/\r\n?/g, "\n"), max * 4 + 1e3);
+    return oneSpaced(withoutInlineMarks(prose)) || oneSpaced(code);
+  }
+
+  // ../shared/src/chat-presentation.ts
   function normalizedDirection(direction) {
     return direction === "out" || direction === "outbound" ? "outbound" : "inbound";
   }

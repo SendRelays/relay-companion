@@ -106,6 +106,42 @@ test("after a restart, runs still going carry on, finished ones are forgotten, a
 
 const offline = () => { throw Object.assign(new Error("fetch failed"), { code: "ENOTFOUND" }); };
 
+test("turning execution off during a restart stops the original attempt", async () => {
+  const c = client();
+  const run = writeBackgroundRun({ ...base, taskId: "disabled" });
+  await resumeBackgroundTaskRuns({ client: c, config, allowed: () => false, force: true,
+    runs: () => [run], start: async () => assert.fail("no restart") });
+  assert.equal(readBackgroundRun(run.taskId).state, "failed");
+  assert.equal(c.stopped.length, 1);
+});
+
+test("a manual continuation during recovery wins over the old run", async () => {
+  for (const phase of ["restart", "retry", "end", "report", "mark"]) {
+    const c = client();
+    const run = writeBackgroundRun({ ...base, taskId: "race_" + phase,
+      ...(phase === "report" ? { state: "ended", report: { message: null } } : {}) });
+    let starts = 0;
+    const start = async () => { starts++; return { done: Promise.resolve({}) }; };
+    const resume = async () => {
+      writeBackgroundRun({ ...run, state: "running", attempts: 2, report: undefined });
+      return { state: "working" };
+    };
+    if (phase === "mark") c.taskStopped = resume;
+    else c.taskRunState = resume;
+    const options = { client: c, config, start, run, runs: () => [run], sleep: noWait };
+    if (phase === "restart") await Promise.all(await resumeBackgroundTaskRuns({ ...options, force: true }));
+    else if (phase === "report") {
+      const fresh = await import("../src/task-run-background.js?race");
+      await fresh.sendBackgroundRunReports(options);
+    } else {
+      const done = phase === "retry" ? Promise.reject(new Error("ACP process exited")) : Promise.resolve({});
+      assert.equal(await followBackgroundRun({ ...options, done }), "superseded", phase);
+    }
+    assert.deepEqual([starts, c.stopped.length, c.sent.length, readBackgroundRun(run.taskId)?.state],
+      [0, 0, 0, "running"], phase);
+  }
+});
+
 test("a run that ends while Relay cannot be reached is reported when it can be, once", async () => {
   const c = client({ states: [{ state: "working" }] });
   const { taskStopped, sendRelay } = c;

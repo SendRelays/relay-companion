@@ -156,21 +156,18 @@ function chatKeyOf(entry) {
 }
 
 /**
- * What the file holds, or `known` when it cannot be read just now. Only a
+ * What the file holds, or null when it cannot be read just now. Only a
  * missing file is an empty queue: another program (an antivirus scan) holding
  * it for a moment must not lose messages that are waiting to go.
  */
-function readStore(file, known = []) {
-  for (let tries = 0; ; tries += 1) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      const entries = Array.isArray(raw && raw.entries) ? raw.entries : [];
-      return { version: OUTBOX_VERSION, entries: entries.filter((e) => e && e.id) };
-    } catch (error) {
-      if (error && error.code === "ENOENT") return { version: OUTBOX_VERSION, entries: [] };
-      if (error instanceof SyntaxError || tries >= 4) return { version: OUTBOX_VERSION, entries: known };
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
-    }
+function readStore(file) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!Array.isArray(raw?.entries) || raw.entries.some((entry) => !entry?.id)) return null;
+    return { version: OUTBOX_VERSION, entries: raw.entries };
+  } catch (error) {
+    if (error && error.code === "ENOENT") return { version: OUTBOX_VERSION, entries: [] };
+    return null;
   }
 }
 
@@ -198,6 +195,9 @@ function createOutbox({
   const spool = spoolDir || path.join(path.dirname(file), "outbox-files");
 
   let store = readStore(file);
+  let loaded = store !== null;
+  store ??= { version: OUTBOX_VERSION, entries: [] };
+  let readAttempts = 0;
   let flushing = null;
   let timer = null;
   let stopped = false;
@@ -284,6 +284,9 @@ function createOutbox({
    * survives a crash.
    */
   function enqueue(input = {}) {
+    // Check before copying files: an earlier send may already own this key.
+    if (!loaded) reload();
+    if (!loaded) throw new Error("Relay could not read your waiting messages. Please try again.");
     const idempotencyKey = String(input.idempotencyKey || "").trim();
     if (!idempotencyKey) throw new Error("enqueue requires an idempotencyKey");
     const existing = store.entries.find((e) => e.idempotencyKey === idempotencyKey);
@@ -446,6 +449,7 @@ function createOutbox({
   function flush() {
     if (flushing) return flushing;
     flushing = (async () => {
+      if (!loaded) reload();
       const blocked = new Set();
       // Snapshot the ids, not the objects: an attempt writes the store.
       for (const id of store.entries.map((e) => e.id)) {
@@ -472,6 +476,11 @@ function createOutbox({
   function arm() {
     if (timer) { cancelTimer(timer); timer = null; }
     if (stopped) return;
+    if (!loaded) {
+      timer = scheduleTimer(start, backoffMs(++readAttempts));
+      timer?.unref?.();
+      return;
+    }
     // Only the first queued message in each room is eligible. Scheduling a
     // follower that is already due while its head backs off spins at 0ms.
     const heads = new Map();
@@ -534,7 +543,11 @@ function createOutbox({
 
   /** Reload from disk (another process, or a test, wrote the file). */
   function reload() {
-    store = readStore(file, store.entries);
+    const saved = readStore(file);
+    if (saved) {
+      store = saved;
+      loaded = true;
+    }
     return list();
   }
 

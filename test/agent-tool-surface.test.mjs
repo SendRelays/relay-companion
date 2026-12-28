@@ -76,9 +76,9 @@ test('every current MCP capability is discoverable and reaches its canonical han
   // The onboarding tools read a first-run setup from the config directory and
   // recent work from the AI hosts' homes: point every one at an empty sandbox.
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-tool-onboarding-'));
-  const saved = Object.fromEntries(['RELAY_CONFIG_DIR', 'CODEX_HOME', 'CODEX_STATE_DB', 'CLAUDE_HOME', 'CLAUDE_PROJECTS_DIR'].map((name) => [name, process.env[name]]));
+  const saved = Object.fromEntries(['RELAY_HOME', 'RELAY_CONFIG_DIR', 'CODEX_HOME', 'CODEX_STATE_DB', 'CLAUDE_HOME', 'CLAUDE_PROJECTS_DIR'].map((name) => [name, process.env[name]]));
   t.after(() => { for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } fs.rmSync(sandbox, { recursive: true, force: true }); });
-  Object.assign(process.env, { RELAY_CONFIG_DIR: sandbox, CODEX_HOME: path.join(sandbox, 'codex'), CODEX_STATE_DB: path.join(sandbox, 'codex', 'state_5.sqlite'), CLAUDE_HOME: path.join(sandbox, 'claude'), CLAUDE_PROJECTS_DIR: path.join(sandbox, 'claude', 'projects') });
+  Object.assign(process.env, { RELAY_HOME: sandbox, RELAY_CONFIG_DIR: sandbox, CODEX_HOME: path.join(sandbox, 'codex'), CODEX_STATE_DB: path.join(sandbox, 'codex', 'state_5.sqlite'), CLAUDE_HOME: path.join(sandbox, 'claude'), CLAUDE_PROJECTS_DIR: path.join(sandbox, 'claude', 'projects') });
   const { createFirstRelayIdeas } = createRequire(import.meta.url)('../src/first-relay-ideas.cjs');
   const setup = createFirstRelayIdeas({ directory: sandbox });
   setup.begin({ accountId: 'usr_test', host: 'codex' });
@@ -97,6 +97,12 @@ test('every current MCP capability is discoverable and reaches its canonical han
     assert.notEqual(result.isError, true, `${name}: ${JSON.stringify(result)}`);
     // The event board reads local snapshots, never the API.
     if (expectedMethod) assert.ok(calls.some(c => c.method === expectedMethod), `${name} must invoke ${expectedMethod}`);
+    // The build queue is this computer's, so Companion adds it to what the API returned.
+    if (name === 'relay_board') {
+      const { builds } = JSON.parse(result.content[0].text);
+      assert.deepEqual(builds.now, []);
+      assert.ok(fs.existsSync(path.join(sandbox, 'bin', 'relay-build')) && builds.run.includes('relay-build'));
+    }
   }
 });
 

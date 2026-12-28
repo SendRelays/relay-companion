@@ -3,8 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { relayThreadPreview } from "../src/codex-state.js";
 
 const html = fs.readFileSync(new URL("../overlay/inbox.html", import.meta.url), "utf8");
+const chatPresentation = fs.readFileSync(new URL("../overlay/chat-presentation.js", import.meta.url), "utf8");
 const main = fs.readFileSync(new URL("../overlay/main.cjs", import.meta.url), "utf8");
 const notifications = fs.readFileSync(new URL("../src/notifications.js", import.meta.url), "utf8");
 const mcp = fs.readFileSync(new URL("../src/mcp.js", import.meta.url), "utf8");
@@ -1015,7 +1017,7 @@ test("the message menu offers Quote and Reply in thread as two verbs", () => {
 
 test("a clipped untitled title never leaves its mid-word tail as the card preview", () => {
   const source = html.slice(html.indexOf("function clippedTitleBody("), html.indexOf("// Topic rows have one compact message-gist line"));
-  const { clippedTitleBody, bodyPreview } = Function(`"use strict"; ${source}; return { clippedTitleBody, bodyPreview };`)();
+  const { clippedTitleBody, bodyPreview } = Function(`${chatPresentation}; ${source}; return { clippedTitleBody, bodyPreview };`)();
   const body = "Find my 3rd most recent Claude Code chat session that wasn't active today, and tell me which one it is.";
   const title = "Find my 3rd most recent Claude Code chat session that wasn't active today, and tell me wh…";
 
@@ -1027,4 +1029,21 @@ test("a clipped untitled title never leaves its mid-word tail as the card previe
     "an unclipped title still skips its own words in the preview");
   assert.match(html, /esc\(\(!open && !inlineBody && clippedTitleBody\(m\.title, m\.body\)\) \|\| m\.title\)/,
     "the collapsed thread card uses the whole short body as its title");
+});
+
+test("the pill's rows keep the dashes, underscores and hashes a person typed", () => {
+  const source = html.slice(html.indexOf("function firstLine("), html.indexOf("// Topic rows have one compact message-gist line"));
+  const { firstLine, bodyPreview } = Function(`${chatPresentation}; ${source}; return { firstLine, bodyPreview };`)();
+  assert.equal(firstLine("```js\n```\n\n1. **Fix** issue #42 in release_notes_final.md\nmore", 90), "Fix issue #42 in release_notes_final.md");
+  assert.equal(firstLine("> _Quoted_ 2026-12-30", 90), "Quoted 2026-12-30");
+  assert.equal(bodyPreview("# Launch\n\nSee https://x.test/a_b_c-d, issue #42", "Launch", 118), "See https://x.test/a_b_c-d, issue #42");
+  const longSubject = "S".repeat(140);
+  assert.equal(bodyPreview(`${longSubject}\n\nThe words after a long subject`, longSubject, 72), "The words after a long subject");
+});
+
+test("a Codex thread's preview line keeps them too", () => {
+  assert.equal(
+    relayThreadPreview({ senderName: "Ada", forHuman: "## Plan\n\n- **Dry-run** 2026-12-30\n- _then_ issue #42 in a_b_c.md\n> 5 > 3" }),
+    "Relay from Ada: Plan Dry-run 2026-12-30 then issue #42 in a_b_c.md 5 > 3",
+  );
 });

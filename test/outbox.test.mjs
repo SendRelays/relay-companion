@@ -400,3 +400,48 @@ test("waiting messages survive a queue file that cannot be read for a moment", (
   fs.rmdirSync(file);
   assert.equal(outbox.reload().length, 0, "a missing file is an empty queue");
 });
+
+test("a restart while the queue is unreadable cannot overwrite waiting messages", async () => {
+  const { outbox, file } = harness();
+  outbox.enqueue(message({ text: "first" }));
+  fs.renameSync(file, file + ".held");
+  fs.mkdirSync(file);
+  const second = harness({ file });
+  second.outbox.start();
+  await second.outbox.flush();
+  fs.rmdirSync(file);
+  fs.renameSync(file + ".held", file);
+  second.outbox.enqueue(message({ idempotencyKey: "second", text: "second" }));
+  await second.outbox.flush();
+  assert.deepEqual(second.state.sends.map((entry) => entry.text), ["first", "second"]);
+});
+
+test("an incomplete queue is preserved until it can be read", () => {
+  const file = tempFile();
+  const fragment = '{"entries":[{"id":"waiting"';
+  fs.writeFileSync(file, fragment);
+  const { outbox } = harness({ file });
+  assert.throws(() => outbox.enqueue(message()));
+  assert.equal(fs.readFileSync(file, "utf8"), fragment);
+});
+
+test("a waiting message retries on its own when the queue becomes readable", async () => {
+  const { outbox, file } = harness();
+  outbox.enqueue(message());
+  const saved = fs.readFileSync(file);
+  fs.writeFileSync(file, "");
+  const sent = [];
+  let wake;
+  const reopened = createOutbox({
+    file,
+    send: async (entry) => { sent.push(entry.text); return { relayId: "r1" }; },
+    scheduleTimer: (callback, delay) => { assert.ok(delay > 0); wake = callback; },
+  });
+  reopened.start();
+  await reopened.flush();
+  assert.deepEqual(sent, []);
+  fs.writeFileSync(file, saved);
+  wake();
+  await reopened.flush();
+  assert.deepEqual(sent, ["hey room"]);
+});

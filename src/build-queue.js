@@ -1,0 +1,552 @@
+// `relay build -- <command>`: one heavy build at a time on this computer,
+// whichever project or session asks, and no build at all when another session
+// made or is making the same one with this session's files in it.
+//
+// On 2026-12-28 five sessions in one game folder compiled at once on a 16 GB
+// laptop: each compiler needed about 10 GB, two ran out of memory within eight
+// seconds of each other, and three sessions had copied the project to build it
+// apart, which made still more compiles.
+//
+// The session runs this in its own shell, so its host's permission rules see
+// the real command. Relay never runs a build an agent did not start itself.
+//
+// Nothing here expires on a timer. A request listens on a private socket for
+// as long as its process lives, and the system closes it when the process
+// ends, however it ends. A request nobody answers for is dropped from the queue.
+
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { nativeIdentityBirth, nativeProcessIdentity } from "../bootstrap/recovery-launcher.cjs";
+import { atomicWriteJsonSync } from "./atomic-json.cjs";
+import { buildHolds, changedBetween, coveredBy, fileVersions, relativeToRoot } from "./build-files.js";
+import { resolveCommand } from "./command-path.js";
+import { storeDir } from "./host-paths.js";
+import { sessionCheckout } from "./session-workspace.js";
+import stateLock from "./state-lock.cjs";
+
+const POLL_MS = 1_000;
+const KEPT_BUILDS = 20;
+const LOG_TAIL_LINES = 40;
+const LISTED_FILES = 15;
+// Room to start in. A build that starts with less is likely to be killed part-way.
+const ROOM_BYTES = 4 * 1024 ** 3;
+const ROOM_WAIT_MS = 10 * 60_000;
+/** Set for the build's own processes: a build script that asks again runs at once, or it would wait for itself. */
+export const INSIDE_BUILD_ENV = "RELAY_BUILD_ID";
+
+const buildsDir = () => path.join(storeDir(), "builds");
+const queuePath = () => path.join(buildsDir(), "queue.json");
+const recordDir = (id) => path.join(buildsDir(), id);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+}
+
+const readQueue = () => {
+  const entries = readJson(queuePath())?.entries;
+  return Array.isArray(entries) ? entries : [];
+};
+
+/** Change the queue. `change` gets the entries and returns what the caller wants back. */
+async function withQueue(change) {
+  fs.mkdirSync(buildsDir(), { recursive: true, mode: 0o700 });
+  for (;;) {
+    // A computer short of memory can stall a holder for seconds; stealing its
+    // lock would let two builds start.
+    const held = stateLock.withJsonLockStrict(queuePath(), () => {
+      const entries = readQueue();
+      const before = JSON.stringify(entries);
+      const value = change(entries);
+      if (JSON.stringify(entries) !== before) atomicWriteJsonSync(queuePath(), { entries });
+      return value;
+    }, { timeoutMs: 1_000, staleMs: 60_000 });
+    if (held.ok) return held.value;
+    if (held.reason !== "timeout") throw new Error(`Relay could not open its build queue (${held.reason})`);
+    await sleep(100);
+  }
+}
+
+// ---- who is still there ----
+
+const socketPath = (id) => (process.platform === "win32" ? `\\\\.\\pipe\\relay-build-${id}` : path.join(os.tmpdir(), `relay-build-${id}.sock`));
+
+async function announce(id) {
+  const server = net.createServer((socket) => socket.destroy());
+  server.listen(socketPath(id));
+  await once(server, "listening");
+  server.unref();
+  return server;
+}
+
+function answers(id) {
+  return new Promise((resolve) => {
+    const socket = net.connect(socketPath(id));
+    const done = (value) => { socket.destroy(); resolve(value); };
+    // Silence is not death: a starved process can be slow to answer.
+    socket.setTimeout(5_000, () => done(true));
+    socket.once("connect", () => done(true));
+    socket.once("error", (error) => done(error.code !== "ENOENT" && error.code !== "ECONNREFUSED"));
+  });
+}
+
+/**
+ * Whether a compiler outlived the request that started it. The number alone
+ * proves nothing, since the system gives it to a new process later, so the
+ * process must also have been born when the build started.
+ */
+function buildOutlivedOwner(entry) {
+  if (!entry.childPid) return false;
+  try { process.kill(entry.childPid, 0); } catch (error) { if (error.code !== "EPERM") return false; }
+  const born = nativeIdentityBirth(nativeProcessIdentity(entry.childPid));
+  // Unread is not dead: a computer short of memory can fail to say, and is asked again.
+  return !born || Math.abs(born - entry.spawnedAt) < 15_000;
+}
+
+async function goneEntries(entries, ownId) {
+  const gone = await Promise.all(entries.map(async (entry) => entry.id !== ownId && !(await answers(entry.id)) && !buildOutlivedOwner(entry)));
+  return new Set(entries.filter((_, at) => gone[at]).map((entry) => entry.id));
+}
+
+function drop(entries, gone) {
+  for (let at = entries.length - 1; at >= 0; at -= 1) if (gone.has(entries[at].id)) entries.splice(at, 1);
+}
+
+// ---- what makes two builds the same ----
+
+// Settings that change what a compiler makes or where it puts it.
+const BUILD_ENV = /^(?:CARGO_(?!PKG_|MANIFEST_|HOME$)|RUST|CC$|CXX$|C(?:PP|XX)?FLAGS$|LDFLAGS$|GO(?:FLAGS|OS|ARCH)$|CGO_|CMAKE_|MAKEFLAGS$|GRADLE_|ANDROID_|DOTNET_|MSBUILD|NODE_ENV$|NODE_OPTIONS$)/i;
+
+const programName = (command) => path.basename(String(command).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, "");
+
+/** How many jobs cargo runs at once does not change what it makes. */
+function meaningfulArgs(command) {
+  if (programName(command[0]) !== "cargo") return command;
+  const kept = [];
+  for (let at = 0; at < command.length; at += 1) {
+    if (command[at] === "--") return [...kept, ...command.slice(at)];
+    if (command[at] === "-j" || command[at] === "--jobs") { at += 1; continue; }
+    if (/^(?:-j\d+|--jobs=.*)$/.test(command[at])) continue;
+    kept.push(command[at]);
+  }
+  return kept;
+}
+
+export function buildKey({ command, cwd, env = process.env }) {
+  const folder = process.platform === "win32" ? path.resolve(cwd).toLowerCase() : path.resolve(cwd);
+  const settings = Object.keys(env).filter((name) => BUILD_ENV.test(name)).sort().map((name) => [name, env[name]]);
+  const [program, ...args] = meaningfulArgs(command);
+  return createHash("sha256").update(JSON.stringify([folder, programName(program), args, settings])).digest("hex").slice(0, 32);
+}
+
+const showCommand = (command) => command.map((word) => (/^[\w@%+=:,./\\-]+$/.test(word) ? word : JSON.stringify(word))).join(" ");
+
+export function parseBuildArgs(argv) {
+  const options = { mine: [], out: [], check: false, fresh: false, command: [] };
+  for (let at = 0; at < argv.length; at += 1) {
+    const word = argv[at];
+    if (word === "--") { options.command = argv.slice(at + 1); break; }
+    if (word === "--fresh" || word === "--check") options[word.slice(2)] = true;
+    else if (word === "--mine" || word === "--out") {
+      const value = argv[at += 1];
+      if (!value || value.startsWith("--")) throw new Error(`${word} needs a path after it`);
+      options[word.slice(2)].push(value);
+    } else throw new Error(`Unknown option ${word}. Put the build command after --`);
+  }
+  if (!options.command.length) throw new Error("Usage: relay build [--mine <path>]... [--out <file>]... [--check] [--fresh] -- <build command>");
+  return options;
+}
+
+// ---- running the command ----
+
+// cmd.exe reads its line before the program does, so each argument is quoted
+// for the program and then every character cmd acts on is escaped, twice for a
+// batch file, which reads its arguments again.
+function cmdArgument(word) {
+  const quoted = `"${word.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
+  const escape = (text) => text.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
+  return escape(escape(quoted));
+}
+
+export function launchPlan(command, { env = process.env, platform = process.platform, resolve = resolveCommand } = {}) {
+  const [program, ...args] = command;
+  if (platform !== "win32") return { file: program, args, options: { detached: true } };
+  // Windows cannot start the extensionless shell scripts npm puts beside its .cmd files.
+  const extensions = path.win32.extname(program) ? [""] : [".exe", ".com", ".cmd", ".bat"];
+  let file = null;
+  for (const extension of extensions) if ((file = resolve(program + extension, { env, platform }))) break;
+  if (!file) throw new Error(`${program} was not found`);
+  if (!/\.(?:cmd|bat)$/i.test(file)) return { file, args, options: {} };
+  const program_ = file.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
+  return { file: env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${[program_, ...args.map(cmdArgument)].join(" ")}"`], options: { windowsVerbatimArguments: true } };
+}
+
+function stopTree(child) {
+  if (!child?.pid || child.exitCode !== null) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+  else try { process.kill(-child.pid, "SIGTERM"); } catch {}
+}
+
+/** Run it with its output passed through and kept. Resolves to the exit code. */
+async function runCommand({ command, cwd, env, id, logPath, io, onStart }) {
+  const plan = launchPlan(command, { env });
+  const log = fs.createWriteStream(logPath);
+  const child = spawn(plan.file, plan.args, { cwd, env: { ...env, [INSIDE_BUILD_ENV]: id }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...plan.options });
+  child.stdout.on("data", (chunk) => { io.out(chunk); log.write(chunk); });
+  child.stderr.on("data", (chunk) => { io.err(chunk); log.write(chunk); });
+  const ended = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] || 1)));
+  });
+  try {
+    await Promise.race([once(child, "spawn"), ended]);
+    await onStart(child);
+    return await ended;
+  } finally {
+    log.end();
+    await once(log, "close").catch(() => {});
+  }
+}
+
+// ---- what a build left behind ----
+
+const fileStamp = (file) => {
+  try {
+    const stat = fs.statSync(file);
+    return stat.isFile() ? { size: stat.size, mtimeMs: stat.mtimeMs } : null;
+  } catch { return null; }
+};
+
+/** Whether each file is still the one this build made: the next build of the same thing replaces it. */
+export function outputsStand(build, outputs) {
+  return outputs.length > 0 && outputs.every((file) => {
+    const now = fileStamp(file);
+    if (!now) return false;
+    const then = build.outputs?.[file];
+    if (then) return then.size === now.size && then.mtimeMs === now.mtimeMs;
+    return now.mtimeMs >= build.startedAt && now.mtimeMs <= build.finishedAt;
+  });
+}
+
+const versionsOf = (id) => {
+  const saved = readJson(path.join(recordDir(id), "files.json"));
+  return saved ? new Map(saved) : null;
+};
+
+function finishedBuilds() {
+  let names = [];
+  try { names = fs.readdirSync(buildsDir(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch {}
+  return names.map((name) => readJson(path.join(recordDir(name), "build.json"))).filter((build) => build?.finishedAt).sort((a, b) => b.finishedAt - a.finishedAt);
+}
+
+function tidy() {
+  const keep = new Set([...finishedBuilds().slice(0, KEPT_BUILDS).map((build) => build.id), ...readQueue().map((entry) => entry.id)]);
+  let names = [];
+  try { names = fs.readdirSync(buildsDir(), { withFileTypes: true }); } catch {}
+  for (const entry of names) {
+    // Only folders this file named, and never one a request is still setting up.
+    if (!entry.isDirectory() || !/^[0-9a-f]{12}$/.test(entry.name) || keep.has(entry.name)) continue;
+    try {
+      if (Date.now() - fs.statSync(recordDir(entry.name)).mtimeMs > 60 * 60_000) fs.rmSync(recordDir(entry.name), { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+const roomNeeded = () => Math.min(ROOM_BYTES, os.totalmem() / 4);
+
+const minutes = (ms) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
+const listed = (names) => `${names.slice(0, LISTED_FILES).join(", ")}${names.length > LISTED_FILES ? ` and ${names.length - LISTED_FILES} more` : ""}`;
+
+/** The files Relay saw this session edit, so that one it forgot to name still counts as its own. */
+async function editedBySession({ worktree, cwd, env }) {
+  try {
+    const [{ sessionWorkspace }, { sessionOwnEdits, codexRolloutPath }, { claudeTranscriptPath }, { claudeHome }] = await Promise.all([
+      import("./session-workspace.js"), import("./session-edits.js"), import("./session-directory.js"), import("./host-paths.js"),
+    ]);
+    const codex = String(env.CODEX_THREAD_ID || "").trim();
+    const claude = String(env.CLAUDE_CODE_SESSION_ID || "").trim();
+    if (!codex && !claude) return [];
+    const transcriptPath = codex ? codexRolloutPath(codex) : claudeTranscriptPath(env.CLAUDE_CONFIG_DIR || claudeHome(), worktree, claude);
+    const workspace = await sessionWorkspace(worktree);
+    const edits = await sessionOwnEdits({ provider: codex ? "codex" : "claude", transcriptPath, workspace, cwd });
+    return (edits?.editedFiles || []).map((name) => name.replace(/\\/g, "/"));
+  } catch { return []; }
+}
+
+const defaultIo = {
+  out: (chunk) => process.stdout.write(chunk),
+  err: (chunk) => process.stderr.write(chunk),
+};
+
+/**
+ * Get a build: reuse, join, or wait for a turn and make it. Resolves to
+ * { exitCode, how: "reused" | "joined" | "built" | "inside" }.
+ */
+export async function requestBuild(options, {
+  cwd = process.cwd(), env = process.env, io = defaultIo, freeBytes = os.freemem, roomWaitMs = ROOM_WAIT_MS, onStopper = () => {},
+} = {}) {
+  const say = (line) => io.err(`Relay: ${line}\n`);
+  const { command, fresh } = options;
+  const id = randomBytes(6).toString("hex");
+  if (env[INSIDE_BUILD_ENV]) {
+    fs.mkdirSync(recordDir(id), { recursive: true });
+    const exitCode = await runCommand({ command, cwd, env, id: env[INSIDE_BUILD_ENV], logPath: path.join(recordDir(id), "output.log"), io, onStart: (child) => onStopper(() => stopTree(child)) });
+    return { exitCode, how: "inside" };
+  }
+
+  const { worktree = "", repo = "", folder = path.basename(cwd) } = await sessionCheckout(cwd);
+  const outputs = options.out.map((file) => path.resolve(cwd, file));
+  let asked = null;
+  if (worktree) {
+    try { asked = await fileVersions(worktree); } catch (error) { say(`could not read this folder's files (${String(error.message).split("\n")[0]}), so this build is not shared.`); }
+  }
+  let mine = null;
+  if (options.mine.length) {
+    if (!worktree) throw new Error("--mine needs a git checkout");
+    mine = relativeToRoot(options.mine, { root: worktree, cwd });
+    if (asked) {
+      const committed = new Set(asked.keys());
+      for (const name of mine) {
+        const known = name === "" || [...committed].some((file) => coveredBy(file, [name]));
+        // A file this session deleted is its work too; one git ignores cannot be checked.
+        if (!known && fs.existsSync(path.join(worktree, name))) throw new Error(`git ignores ${name}, so Relay cannot tell whether a build has it. Use --fresh instead.`);
+        if (!known) say(`${name} is not in this folder, so it only matches a build made without it.`);
+      }
+    }
+    mine = [...new Set([...mine, ...(await editedBySession({ worktree, cwd, env }))])];
+  }
+  const key = buildKey({ command, cwd, env });
+
+  const others = (names) => {
+    if (names.length) say(`it does not have the latest of: ${listed(names)}. If you need any of those, ask again with --fresh.`);
+  };
+  const tail = (buildId) => {
+    const logPath = path.join(recordDir(buildId), "output.log");
+    let text = "";
+    try { text = fs.readFileSync(logPath, "utf8"); } catch {}
+    io.out(`${text.trimEnd().split(/\r?\n/).slice(-LOG_TAIL_LINES).join("\n")}\n`);
+    say(`whole output: ${logPath}`);
+  };
+
+  let toldOut = false;
+  const reuse = () => {
+    for (const build of finishedBuilds()) {
+      if (build.key !== key || build.exitCode !== 0) continue;
+      const built = versionsOf(build.id);
+      const held = built && buildHolds({ built, unsteady: build.unsteady, asked, mine });
+      if (!held?.holds) continue;
+      // Of a test run only the result is wanted, and that is kept with it.
+      if (!(options.check && !outputs.length) && !outputsStand(build, outputs)) {
+        if (!outputs.length && !toldOut) say("a finished build has your files, but Relay cannot tell whether its result is still there. Name the file it makes with --out <file> to reuse it, or say --check if only passing or failing matters.");
+        toldOut = true;
+        continue;
+      }
+      say(`no build needed. One finished ${minutes(Date.now() - build.finishedAt)} ago has ${mine ? "your files" : "exactly these files"}.`);
+      others(held.others);
+      tail(build.id);
+      return { exitCode: 0, how: "reused", buildId: build.id };
+    }
+    return null;
+  };
+
+  const server = await announce(id);
+  let child = null;
+  let stopped = false;
+  const leave = () => withQueue((entries) => drop(entries, new Set([id])));
+  onStopper(async () => { stopped = true; stopTree(child); await leave(); });
+  const refused = new Set();
+  try {
+    for (;;) {
+      // ---- join one that has, or will have, these files ----
+      // The queue is read before the finished builds, and a build is recorded
+      // before it leaves the queue, so none is missed as it moves on.
+      const queue = readQueue();
+      const gone = await goneEntries(queue, id);
+      let candidate = null;
+      if (asked && !fresh) {
+        const now = await fileVersions(worktree).catch(() => asked);
+        for (const entry of queue) {
+          if (entry.key !== key || gone.has(entry.id) || refused.has(entry.id) || !entry.shares) continue;
+          if (entry.state === "running") {
+            const built = versionsOf(entry.id);
+            if (!built || !buildHolds({ built, asked, current: now, mine }).holds) { refused.add(entry.id); continue; }
+          }
+          // One that has not started yet reads the folder when it does.
+          candidate = entry;
+          break;
+        }
+        const reused = candidate ? null : reuse();
+        if (reused) return reused;
+      }
+      const joined = await withQueue((entries) => {
+        drop(entries, gone);
+        if (candidate) return { ...candidate };
+        // Another request can have come in, or started, since the queue was read.
+        const missed = asked && !fresh && entries.find((entry) => entry.key === key && entry.shares && !refused.has(entry.id));
+        if (missed) return missed.state === "running" ? { again: true } : { ...missed };
+        entries.push({
+          id, pid: process.pid, key, state: "waiting", shares: Boolean(asked), askedAt: Date.now(),
+          command: showCommand(command).slice(0, 300), folder, cwd, ...(repo ? { repo } : {}),
+          session: String(env.CODEX_THREAD_ID || env.CLAUDE_CODE_SESSION_ID || ""),
+        });
+        return null;
+      });
+      if (joined?.again) continue;
+      if (!joined) break;
+
+      say(`${joined.state === "running" ? "the same build is running with your files in it" : "the same build is already waiting and will pick up your files when it starts"}. Waiting for that one instead of starting another.`);
+      let look = 0;
+      while (!stopped && readQueue().some((entry) => entry.id === joined.id)) {
+        await sleep(POLL_MS);
+        look += 1;
+        if (look % 10 === 0 && (await goneEntries(readQueue().filter((entry) => entry.id === joined.id), id)).size) break;
+      }
+      if (stopped) return { exitCode: 130, how: "stopped" };
+      const build = readJson(path.join(recordDir(joined.id), "build.json"));
+      refused.add(joined.id);
+      if (!build?.finishedAt) { say("that build was stopped before it finished, so I'm asking again."); continue; }
+      const built = versionsOf(joined.id);
+      const current = await fileVersions(worktree).catch(() => asked);
+      const held = built ? buildHolds({ built, unsteady: build.unsteady, asked, current, mine }) : { holds: false, lacking: [] };
+      if (!held.holds) { say(`that build missed some of ${mine ? "your" : "the"} files, which changed around it: ${listed(held.lacking)}. Asking again.${mine ? "" : " With --mine <path>, only your own files have to match."}`); continue; }
+      say(`${build.exitCode === 0 ? "the build finished" : `the build failed with exit code ${build.exitCode}`} after ${minutes(build.finishedAt - build.startedAt)}.`);
+      others(held.others);
+      tail(joined.id);
+      return { exitCode: build.exitCode, how: "joined", buildId: joined.id };
+    }
+
+    // ---- wait for a turn ----
+    let told = "";
+    for (;;) {
+      if (stopped) return { exitCode: 130, how: "stopped" };
+      const gone = await goneEntries(readQueue(), id);
+      const ahead = await withQueue((entries) => {
+        drop(entries, gone);
+        const at = entries.findIndex((entry) => entry.id === id);
+        if (at > 0) return { ...entries[0], count: at };
+        entries[at].state = "starting";
+        return null;
+      });
+      if (!ahead) break;
+      const line = `waiting for a turn. ${ahead.count === 1 ? "One build is" : `${ahead.count} builds are`} ahead; first is ${ahead.command} in ${ahead.folder}${ahead.startedAt ? `, running for ${minutes(Date.now() - ahead.startedAt)}` : ""}.`;
+      if (told !== `${ahead.id}:${ahead.count}`) say(line);
+      told = `${ahead.id}:${ahead.count}`;
+      await sleep(POLL_MS);
+    }
+
+    // macOS counts memory it would hand back at once as used, so its figure says nothing.
+    if (process.platform !== "darwin") {
+      const from = Date.now();
+      for (let first = true; freeBytes() < roomNeeded() && Date.now() - from < roomWaitMs && !stopped; first = false) {
+        if (first) say(`only ${(freeBytes() / 1024 ** 3).toFixed(1)} GB of memory is free, so waiting for more before starting.`);
+        await sleep(POLL_MS);
+      }
+      if (freeBytes() < roomNeeded() && !stopped) say("memory is still short after waiting. Starting anyway.");
+    }
+    if (stopped) return { exitCode: 130, how: "stopped" };
+
+    // ---- build ----
+    fs.mkdirSync(recordDir(id), { recursive: true, mode: 0o700 });
+    const built = asked ? await fileVersions(worktree).catch(() => null) : null;
+    if (built) atomicWriteJsonSync(path.join(recordDir(id), "files.json"), [...built]);
+    const startedAt = Date.now();
+    let exitCode;
+    try {
+      exitCode = await runCommand({
+        command, cwd, env, id, logPath: path.join(recordDir(id), "output.log"), io,
+        onStart: async (started) => {
+          child = started;
+          if (stopped) return stopTree(child);
+          return withQueue((entries) => {
+            const own = entries.find((entry) => entry.id === id);
+            if (own) Object.assign(own, { state: "running", startedAt, spawnedAt: Date.now(), childPid: started.pid, shares: Boolean(built) });
+          });
+        },
+      });
+    } catch (error) {
+      say(`the build could not start: ${error.message}`);
+      exitCode = 127;
+    }
+    if (stopped) return { exitCode: 130, how: "stopped" };
+    const finishedAt = Date.now();
+    const after = built ? await fileVersions(worktree).catch(() => null) : null;
+    const stamps = Object.fromEntries(outputs.map((file) => [file, fileStamp(file)]).filter(([, stamp]) => stamp));
+    if (built && after) {
+      atomicWriteJsonSync(path.join(recordDir(id), "build.json"), {
+        id, key, command: showCommand(command), folder, cwd, startedAt, finishedAt, exitCode, unsteady: changedBetween(built, after), outputs: stamps,
+      });
+    }
+    if (exitCode === 0) for (const file of outputs) if (!stamps[file]) say(`the build finished, but ${file} is not there. Check the path given with --out.`);
+    tidy();
+    return { exitCode, how: "built", buildId: id };
+  } finally {
+    await leave();
+    server.close();
+  }
+}
+
+/** The command line's way in. */
+export async function buildCommand(argv) {
+  let options;
+  try { options = parseBuildArgs(argv); } catch (error) { console.error(`Relay: ${error.message}`); return 2; }
+  let stop = null;
+  let stopping = false;
+  const onSignal = async () => {
+    if (stopping) return;
+    stopping = true;
+    try { await stop?.(); } finally { process.exit(130); }
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, onSignal);
+  try {
+    return (await requestBuild(options, { onStopper: (stopper) => { stop = stopper; } })).exitCode;
+  } catch (error) {
+    console.error(`Relay: ${error.message}`);
+    return 2;
+  }
+}
+
+// ---- what other sessions are told ----
+
+/** Builds on this computer now, in order. Commands and folders stay on this computer. */
+export async function currentBuilds({ cwd = "", session = "" } = {}) {
+  const entries = readQueue();
+  const gone = await goneEntries(entries, "");
+  return entries.filter((entry) => !gone.has(entry.id)).map((entry) => ({
+    command: entry.command,
+    folder: entry.folder,
+    state: entry.state === "running" ? "running" : "waiting",
+    since: new Date(entry.startedAt || entry.askedAt).toISOString(),
+    ...(cwd && path.relative(entry.cwd, cwd) === "" ? { sameFolder: true } : {}),
+    ...(session && entry.session === session ? { yours: true } : {}),
+  }));
+}
+
+const shQuote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+/**
+ * A short command that stays the same when Relay updates, so an agent's shell
+ * can run it and a person who allowed it once is not asked again.
+ */
+export function ensureBuildLauncher({ bin, node = process.execPath, platform = process.platform } = {}) {
+  const directory = path.join(storeDir(), "bin");
+  const file = path.join(directory, "relay-build");
+  const slashes = (value) => (platform === "win32" ? value.replace(/\\/g, "/") : value);
+  const write = (target, source) => {
+    let current = "";
+    try { current = fs.readFileSync(target, "utf8"); } catch {}
+    if (current === source) return;
+    const temporary = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, source, { mode: 0o700 });
+    fs.renameSync(temporary, target);
+  };
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  write(file, `#!/bin/sh\n# Written by Relay. Runs a build in this computer's build queue.\nELECTRON_RUN_AS_NODE=1 exec ${shQuote(slashes(node))} ${shQuote(slashes(bin))} build "$@"\n`);
+  if (platform !== "win32") return { run: shQuote(file).replace(/^'([\w/.-]+)'$/, "$1") };
+  write(`${file}.cmd`, `@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" "${bin}" build %*\r\n`);
+  return { run: `"${slashes(file)}"`, powershell: `& "${file}.cmd"` };
+}

@@ -24,6 +24,7 @@ import path from "node:path";
 import { nativeIdentityBirth, nativeProcessIdentity } from "../bootstrap/recovery-launcher.cjs";
 import { atomicWriteJsonSync } from "./atomic-json.cjs";
 import { buildHolds, changedBetween, coveredBy, fileVersions, relativeToRoot } from "./build-files.js";
+import { watchMemory } from "./build-memory.js";
 import { resolveCommand } from "./command-path.js";
 import { storeDir } from "./host-paths.js";
 import { sessionCheckout } from "./session-workspace.js";
@@ -34,13 +35,18 @@ const KEPT_BUILDS = 20;
 const LOG_TAIL_LINES = 40;
 const LISTED_FILES = 15;
 // Room to start in. A build that starts with less is likely to be killed part-way.
+// This much when nobody knows what the build needs, and never more.
 const ROOM_BYTES = 4 * 1024 ** 3;
+// Memory is looked at every two seconds, so a short build can use a little unseen.
+const LEAST_ROOM_BYTES = 512 * 1024 ** 2;
+const KEPT_MEMORY = 200;
 const ROOM_WAIT_MS = 10 * 60_000;
 /** Set for the build's own processes: a build script that asks again runs at once, or it would wait for itself. */
 export const INSIDE_BUILD_ENV = "RELAY_BUILD_ID";
 
 const buildsDir = () => path.join(storeDir(), "builds");
 const queuePath = () => path.join(buildsDir(), "queue.json");
+const memoryPath = () => path.join(buildsDir(), "memory.json");
 const recordDir = (id) => path.join(buildsDir(), id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -257,7 +263,40 @@ function tidy() {
   }
 }
 
-const roomNeeded = () => Math.min(ROOM_BYTES, os.totalmem() / 4);
+// ---- how much memory a build needs ----
+
+const memoryUsed = () => {
+  const saved = readJson(memoryPath())?.builds;
+  return Array.isArray(saved) ? saved : [];
+};
+
+/**
+ * What this build used last time. For a command new to its project, the most
+ * any of the project's other builds used. Null when nothing is known.
+ */
+function usedBefore({ key, project }) {
+  const saved = memoryUsed();
+  const same = saved.find((build) => build.key === key);
+  if (same) return same.bytes;
+  const others = saved.filter((build) => build.project === project).map((build) => build.bytes);
+  return others.length ? Math.max(...others) : null;
+}
+
+/** Only the build whose turn it is writes this. */
+function rememberMemory({ key, project, bytes, complete }) {
+  const saved = memoryUsed();
+  const before = saved.find((build) => build.key === key);
+  // A build that failed, or had nothing new to compile, says only what it needed at least.
+  if (!complete && !(bytes > before?.bytes)) return;
+  atomicWriteJsonSync(memoryPath(), { builds: [{ key, project, bytes }, ...saved.filter((build) => build !== before)].slice(0, KEPT_MEMORY) });
+}
+
+function roomNeeded(used) {
+  const most = Math.min(ROOM_BYTES, os.totalmem() / 4);
+  return used === null ? most : Math.min(most, Math.max(LEAST_ROOM_BYTES, used));
+}
+
+const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 const minutes = (ms) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
 const listed = (names) => `${names.slice(0, LISTED_FILES).join(", ")}${names.length > LISTED_FILES ? ` and ${names.length - LISTED_FILES} more` : ""}`;
@@ -288,7 +327,7 @@ const defaultIo = {
  * { exitCode, how: "reused" | "joined" | "built" | "inside" }.
  */
 export async function requestBuild(options, {
-  cwd = process.cwd(), env = process.env, io = defaultIo, freeBytes = os.freemem, roomWaitMs = ROOM_WAIT_MS, onStopper = () => {},
+  cwd = process.cwd(), env = process.env, io = defaultIo, freeBytes = os.freemem, roomWaitMs = ROOM_WAIT_MS, onStopper = () => {}, watch = watchMemory,
 } = {}) {
   const say = (line) => io.err(`Relay: ${line}\n`);
   const { command, fresh } = options;
@@ -321,6 +360,7 @@ export async function requestBuild(options, {
     mine = [...new Set([...mine, ...(await editedBySession({ worktree, cwd, env }))])];
   }
   const key = buildKey({ command, cwd, env });
+  const project = worktree || path.resolve(cwd);
 
   const others = (names) => {
     if (names.length) say(`it does not have the latest of: ${listed(names)}. If you need any of those, ask again with --fresh.`);
@@ -442,18 +482,24 @@ export async function requestBuild(options, {
     // macOS counts memory it would hand back at once as used, so its figure says nothing.
     if (process.platform !== "darwin") {
       const from = Date.now();
-      for (let first = true; freeBytes() < roomNeeded() && Date.now() - from < roomWaitMs && !stopped; first = false) {
-        if (first) say(`only ${(freeBytes() / 1024 ** 3).toFixed(1)} GB of memory is free, so waiting for more before starting.`);
+      const used = usedBefore({ key, project });
+      const needed = roomNeeded(used);
+      for (let first = true; freeBytes() < needed && Date.now() - from < roomWaitMs && !stopped; first = false) {
+        if (first) say(`only ${gigabytes(freeBytes())} of memory is free, so waiting for ${gigabytes(needed)} before starting${used === null ? ", as it has not measured this project yet" : ""}.`);
         await sleep(POLL_MS);
       }
-      if (freeBytes() < roomNeeded() && !stopped) say("memory is still short after waiting. Starting anyway.");
+      if (freeBytes() < needed && !stopped) say("memory is still short after waiting. Starting anyway.");
     }
     if (stopped) return { exitCode: 130, how: "stopped" };
 
     // ---- build ----
     fs.mkdirSync(recordDir(id), { recursive: true, mode: 0o700 });
+    let memory = null;
     const built = asked ? await fileVersions(worktree).catch(() => null) : null;
     if (built) atomicWriteJsonSync(path.join(recordDir(id), "files.json"), [...built]);
+    const last = built && finishedBuilds().find((build) => build.key === key && build.exitCode === 0);
+    const lastFiles = last && versionsOf(last.id);
+    const nothingNew = Boolean(lastFiles) && !last.unsteady?.length && !changedBetween(lastFiles, built).length;
     const startedAt = Date.now();
     let exitCode;
     try {
@@ -461,6 +507,7 @@ export async function requestBuild(options, {
         command, cwd, env, id, logPath: path.join(recordDir(id), "output.log"), io,
         onStart: async (started) => {
           child = started;
+          memory = watch(started.pid);
           if (stopped) return stopTree(child);
           return withQueue((entries) => {
             const own = entries.find((entry) => entry.id === id);
@@ -472,8 +519,10 @@ export async function requestBuild(options, {
       say(`the build could not start: ${error.message}`);
       exitCode = 127;
     }
+    const bytes = memory ? memory.stop() : null;
     if (stopped) return { exitCode: 130, how: "stopped" };
     const finishedAt = Date.now();
+    if (bytes !== null) rememberMemory({ key, project, bytes, complete: exitCode === 0 && !nothingNew });
     const after = built ? await fileVersions(worktree).catch(() => null) : null;
     const stamps = Object.fromEntries(outputs.map((file) => [file, fileStamp(file)]).filter(([, stamp]) => stamp));
     if (built && after) {

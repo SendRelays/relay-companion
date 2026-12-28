@@ -274,6 +274,10 @@ const NOT_FAILURE_RECORDS = [
   // answer schema and Codex's answer, in a temporary folder removed after
   // each check. A failed check falls back to the next reader, not a record.
   "schema.json", "answer.json",
+  // The build queue (build-queue.js): who is waiting, which files went into each
+  // build, its exit code and the memory it used. A failed build is the project's, and whoever asked
+  // for it is told; it is not a Relay failure.
+  "queue.json", "files.json", "build.json", "memory.json",
 ];
 
 function sourceFiles(directory) {

@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildHolds } from "../src/build-files.js";
+import { memoryTally, watchMemory } from "../src/build-memory.js";
 import { buildKey, currentBuilds, launchPlan, parseBuildArgs } from "../src/build-queue.js";
 
 const queueModule = new URL("../src/build-queue.js", import.meta.url).href;
@@ -55,10 +56,10 @@ function workspace(t, name = "game") {
   const env = { ...process.env, RELAY_HOME: home, TEST_LOG: log };
   for (const key of Object.keys(env)) if (/^(?:CLAUDE|CODEX|RELAY_BUILD)/.test(key)) delete env[key];
   /** Ask as a session would. Memory is reported as free, so the test does not depend on this computer's. */
-  const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3 } = {}) => {
+  const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, roomWaitMs = 600_000 } = {}) => {
     const script = `import { requestBuild, parseBuildArgs } from ${JSON.stringify(queueModule)};
       const free = JSON.parse(process.env.TEST_FREE);
-      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { freeBytes: () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free) });
+      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { freeBytes: () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: () => ({ stop: () => ${used} }) });
       process.stderr.write("RESULT " + JSON.stringify(result) + "\\n");`;
     const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms)], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free) }, windowsHide: true });
     running.add(child);
@@ -202,6 +203,57 @@ test("a build waits for memory before it starts", async (t) => {
   const result = await ask(first.root, [], { free: [1e8, 1e8, 1e8, 64 * 1024 ** 3] }).done;
   assert.equal(result.how, "built");
   assert.match(result.output, /of memory is free, so waiting/);
+});
+
+const GB = 1024 ** 3;
+const noMac = { skip: process.platform === "darwin" && "macOS builds do not wait for memory" };
+const waited = (result) => result.output.match(/waiting for ([\d.]+) GB before starting/)?.[1] ?? null;
+
+test("a build waits only for the memory its last run used", noMac, async (t) => {
+  const { first, project, ask } = workspace(t);
+  const low = { free: 0.6 * GB, roomWaitMs: 0 };
+  const shortOf = async (root, options = {}) => (await ask(root, ["--fresh"], { ...low, ...options }).done).output.includes("still short");
+  assert.equal(await shortOf(first.root, { used: 0.1 * GB }), true, "nothing is known the first time");
+  assert.equal(await shortOf(first.root), false);
+  // A big one is remembered as big.
+  first.write("a.txt", "a2");
+  await ask(first.root, ["--fresh"], { used: 1.5 * GB }).done;
+  assert.equal(waited(await ask(first.root, ["--fresh"], { free: [GB, GB, 2 * GB], used: 0.1 * GB }).done), "1.5");
+  // That last run had no new files, so it compiled nothing and proves nothing smaller.
+  assert.equal(await shortOf(first.root), true);
+  first.write("a.txt", "a3");
+  await ask(first.root, ["--fresh"], { used: 0.1 * GB }).done;
+  assert.equal(await shortOf(first.root), false);
+  // Another project knows nothing of it.
+  assert.equal(await shortOf(project("other").root), true);
+});
+
+test("a failed build does not lower what the next one waits for", noMac, async (t) => {
+  const { first, ask } = workspace(t);
+  await ask(first.root, [], { used: 1.5 * GB }).done;
+  first.write("a.txt", "broken");
+  assert.equal((await ask(first.root, [], { used: 0.1 * GB }).done).exitCode, 3);
+  assert.match((await ask(first.root, ["--fresh"], { free: GB, roomWaitMs: 0 }).done).output, /still short/);
+});
+
+test("a build's memory is all its processes at their fullest moment, with ones whose parent has ended", () => {
+  const tally = memoryTally(10);
+  tally.look([{ pid: 1, ppid: 0, bytes: 1000 }]);
+  assert.equal(tally.peak(), 0);
+  tally.look([{ pid: 1, ppid: 0, bytes: 1000 }, { pid: 10, ppid: 1, bytes: 5 }, { pid: 11, ppid: 10, bytes: 20 }, { pid: 12, ppid: 11, bytes: 30 }]);
+  tally.look([{ pid: 1, ppid: 0, bytes: 1000 }, { pid: 10, ppid: 1, bytes: 5 }, { pid: 12, ppid: 11, bytes: 60 }]);
+  tally.look([{ pid: 10, ppid: 1, bytes: 5 }]);
+  assert.equal(tally.peak(), 65);
+});
+
+test("the memory of a real build's processes is measured", { ...noMac, timeout: 60_000 }, async (t) => {
+  const inner = "const b = Buffer.alloc(2e8, 1); setTimeout(() => b, 11000)";
+  const child = spawn(process.execPath, ["-e", `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(inner)}], { stdio: "ignore", windowsHide: true }).unref(); setTimeout(() => process.kill(process.pid), 12000)`], { windowsHide: true });
+  t.after(() => child.kill());
+  const watched = watchMemory(child.pid);
+  await new Promise((resolve) => child.on("close", resolve));
+  const bytes = watched.stop();
+  assert.ok(bytes > 2e8 && bytes < 1e9, `measured ${bytes}`);
 });
 
 test("the relay command passes the build's output and exit code through, and a build inside a build runs at once", async (t) => {

@@ -1,6 +1,8 @@
-// `relay build -- <command>`: one heavy build at a time on this computer,
-// whichever project or session asks, and no build at all when another session
-// made or is making the same one with this session's files in it.
+// `relay build -- <command>`: no more heavy builds at once than this computer's
+// memory holds, whichever project or session asks, and no build at all when
+// another session made or is making the same one with this session's files in it.
+// A build runs alone until its memory has been measured; after that it may run
+// beside others that have been, when there is room for all of them.
 //
 // On 2026-12-28 five sessions in one game folder compiled at once on a 16 GB
 // laptop: each compiler needed about 10 GB, two ran out of memory within eight
@@ -40,6 +42,18 @@ const ROOM_BYTES = 4 * 1024 ** 3;
 // Memory is looked at every two seconds, so a short build can use a little unseen.
 const LEAST_ROOM_BYTES = 512 * 1024 ** 2;
 const KEPT_MEMORY = 200;
+// A small change compiles less than a big one, so running beside another build
+// counts on the most of the last few runs, not on the last.
+const KEPT_RUNS = 5;
+// Free memory says little about room for a second build: idle programs fill it,
+// and the system moves them to disk when a build needs it. Builds that are
+// working cannot be moved out, so side by side they may together use this much
+// of the computer's memory.
+const BUILDS_SHARE = 2 / 3;
+// Memory and swap file together are a hard limit, past which programs fail.
+// This much, as a share of memory, stays unpromised.
+const SPARE_SHARE = 1 / 5;
+const LOOK_STALE_MS = 15_000;
 const ROOM_WAIT_MS = 10 * 60_000;
 /** Set for the build's own processes: a build script that asks again runs at once, or it would wait for itself. */
 export const INSIDE_BUILD_ENV = "RELAY_BUILD_ID";
@@ -282,18 +296,70 @@ function usedBefore({ key, project }) {
   return others.length ? Math.max(...others) : null;
 }
 
-/** Only the build whose turn it is writes this. */
+/** The most this exact build used in its last few runs. Null when not measured: it then runs alone. */
+function measuredPeak(key) {
+  const recent = memoryUsed().find((build) => build.key === key)?.recent;
+  return recent?.length ? Math.max(...recent) : null;
+}
+
+/** Builds can end together, so this is called with the queue held. */
 function rememberMemory({ key, project, bytes, complete }) {
   const saved = memoryUsed();
   const before = saved.find((build) => build.key === key);
   // A build that failed, or had nothing new to compile, says only what it needed at least.
   if (!complete && !(bytes > before?.bytes)) return;
-  atomicWriteJsonSync(memoryPath(), { builds: [{ key, project, bytes }, ...saved.filter((build) => build !== before)].slice(0, KEPT_MEMORY) });
+  atomicWriteJsonSync(memoryPath(), { builds: [{ key, project, bytes, recent: [bytes, ...(before?.recent || [])].slice(0, KEPT_RUNS) }, ...saved.filter((build) => build !== before)].slice(0, KEPT_MEMORY) });
 }
 
 function roomNeeded(used) {
   const most = Math.min(ROOM_BYTES, os.totalmem() / 4);
   return used === null ? most : Math.min(most, Math.max(LEAST_ROOM_BYTES, used));
+}
+
+// ---- whose turn it is ----
+
+const lookPath = (id) => path.join(recordDir(id), "memory.json");
+
+/** What a running build held a moment ago, and what the computer could still promise then. Null when nobody has looked lately. */
+function lastLook(id) {
+  const look = readJson(lookPath(id));
+  return look && Math.abs(Date.now() - look.at) < LOOK_STALE_MS ? look : null;
+}
+
+const reserved = (entry) => Math.max(LEAST_ROOM_BYTES, entry.peak);
+const isMeasured = (entry) => Number.isFinite(entry.peak);
+
+/**
+ * Whether the waiting build `id` may start: "alone", "main" (first in line,
+ * beside what is left of earlier ones), "side" (past others, beside the main
+ * build) or null.
+ *
+ * A build may pass others only while a main build runs. When that ends the
+ * first in line is next, so small builds cannot keep a big one waiting for ever.
+ */
+export function turnFor(entries, id, { total = os.totalmem(), look = lastLook } = {}) {
+  const active = entries.filter((entry) => entry.state !== "waiting");
+  const waiting = entries.filter((entry) => entry.state === "waiting");
+  if (!active.length) return waiting[0]?.id === id ? "alone" : null;
+  if (!active.every(isMeasured)) return null;
+  // Until one of them has been looked at, how near the hard limit is is not known.
+  const looks = active.map((entry) => look(entry.id));
+  const left = Math.min(...looks.map((seen) => seen?.left ?? Infinity));
+  if (left === Infinity) return null;
+  const growth = active.reduce((sum, entry, at) => sum + Math.max(0, reserved(entry) - (looks[at]?.using || 0)), 0);
+  const room = Math.min(
+    total * BUILDS_SHARE - active.reduce((sum, entry) => sum + reserved(entry), 0),
+    left - growth - total * SPARE_SHARE,
+  );
+  const main = active.some((entry) => !entry.side);
+  for (const entry of main ? waiting : waiting.slice(0, 1)) {
+    // Asked by an older Relay, which starts when it is first whatever else runs.
+    if (entry.peak === undefined) return null;
+    // Compilers lock their project's folder, or fail when another is in it.
+    if (!isMeasured(entry) || reserved(entry) > room || active.some((one) => one.project === entry.project)) continue;
+    return entry.id === id ? (main ? "side" : "main") : null;
+  }
+  return null;
 }
 
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -360,7 +426,8 @@ export async function requestBuild(options, {
     mine = [...new Set([...mine, ...(await editedBySession({ worktree, cwd, env }))])];
   }
   const key = buildKey({ command, cwd, env });
-  const project = worktree || path.resolve(cwd);
+  const root = worktree || path.resolve(cwd);
+  const project = process.platform === "win32" ? path.resolve(root).toLowerCase() : root;
 
   const others = (names) => {
     if (names.length) say(`it does not have the latest of: ${listed(names)}. If you need any of those, ask again with --fresh.`);
@@ -432,6 +499,7 @@ export async function requestBuild(options, {
         entries.push({
           id, pid: process.pid, key, state: "waiting", shares: Boolean(asked), askedAt: Date.now(),
           command: showCommand(command).slice(0, 300), folder, cwd, ...(repo ? { repo } : {}),
+          project, peak: measuredPeak(key),
           session: String(env.CODEX_THREAD_ID || env.CLAUDE_CODE_SESSION_ID || ""),
         });
         return null;
@@ -462,25 +530,36 @@ export async function requestBuild(options, {
 
     // ---- wait for a turn ----
     let told = "";
+    let turn = null;
     for (;;) {
       if (stopped) return { exitCode: 130, how: "stopped" };
       const gone = await goneEntries(readQueue(), id);
       const ahead = await withQueue((entries) => {
         drop(entries, gone);
         const at = entries.findIndex((entry) => entry.id === id);
-        if (at > 0) return { ...entries[0], count: at };
-        entries[at].state = "starting";
-        return null;
+        const own = entries[at];
+        // The same build can have been measured while this one waited.
+        own.peak = measuredPeak(key);
+        turn = turnFor(entries, id);
+        if (turn) {
+          own.state = "starting";
+          if (turn === "side") own.side = true;
+          return null;
+        }
+        const before = entries.filter((entry, place) => entry !== own && (place < at || entry.state !== "waiting"));
+        return { first: before.find((entry) => entry.state !== "waiting") || before[0], count: before.length, unmeasured: own.peak === null };
       });
       if (!ahead) break;
-      const line = `waiting for a turn. ${ahead.count === 1 ? "One build is" : `${ahead.count} builds are`} ahead; first is ${ahead.command} in ${ahead.folder}${ahead.startedAt ? `, running for ${minutes(Date.now() - ahead.startedAt)}` : ""}.`;
-      if (told !== `${ahead.id}:${ahead.count}`) say(line);
-      told = `${ahead.id}:${ahead.count}`;
+      const { first, count } = ahead;
+      const line = `waiting for a turn. ${count === 1 ? "One build is" : `${count} builds are`} ahead; ${first.state === "waiting" ? "first" : "running now"} is ${first.command} in ${first.folder}${first.startedAt ? `, running for ${minutes(Date.now() - first.startedAt)}` : ""}.${!told && ahead.unmeasured ? " Relay has not measured this exact command yet, so it will run alone." : ""}`;
+      if (told !== `${first.id}:${count}`) say(line);
+      told = `${first.id}:${count}`;
       await sleep(POLL_MS);
     }
+    if (turn !== "alone") say("there is memory for this build beside what is running, so starting now.");
 
     // macOS counts memory it would hand back at once as used, so its figure says nothing.
-    if (process.platform !== "darwin") {
+    if (turn === "alone" && process.platform !== "darwin") {
       const from = Date.now();
       const used = usedBefore({ key, project });
       const needed = roomNeeded(used);
@@ -507,7 +586,12 @@ export async function requestBuild(options, {
         command, cwd, env, id, logPath: path.join(recordDir(id), "output.log"), io,
         onStart: async (started) => {
           child = started;
-          memory = watch(started.pid);
+          memory = watch(started.pid, {
+            onLook: (using, left) => {
+              // Missing one only keeps others waiting.
+              try { atomicWriteJsonSync(lookPath(id), { using, left, at: Date.now() }); } catch {}
+            },
+          });
           if (stopped) return stopTree(child);
           return withQueue((entries) => {
             const own = entries.find((entry) => entry.id === id);
@@ -522,7 +606,7 @@ export async function requestBuild(options, {
     const bytes = memory ? memory.stop() : null;
     if (stopped) return { exitCode: 130, how: "stopped" };
     const finishedAt = Date.now();
-    if (bytes !== null) rememberMemory({ key, project, bytes, complete: exitCode === 0 && !nothingNew });
+    if (bytes !== null) await withQueue(() => rememberMemory({ key, project, bytes, complete: exitCode === 0 && !nothingNew }));
     const after = built ? await fileVersions(worktree).catch(() => null) : null;
     const stamps = Object.fromEntries(outputs.map((file) => [file, fileStamp(file)]).filter(([, stamp]) => stamp));
     if (built && after) {

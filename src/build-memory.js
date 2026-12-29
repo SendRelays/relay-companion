@@ -10,12 +10,17 @@ import { spawn } from "node:child_process";
 const LOOK_EVERY_MS = 2_000;
 const SMALL_BUILD_MS = 5_000;
 
-// One line for each process, its parent and its bytes, then a line with a dot.
+// These hand the work to a virtual machine or a service, whose memory is not
+// in the build's own processes: such a build would look small and is not.
+const ELSEWHERE = /^(?:wsl|docker|docker-compose|docker-buildx|podman|buildctl|nerdctl)(?:\.exe)?$/i;
+
+// One line for each process, its parent, its bytes and its name, then a line with
+// a dot and the kilobytes the computer can still promise, swap file included.
 // Written straight to the console, so it ends by itself when nobody reads it.
 const WINDOWS_LOOK = "$ErrorActionPreference='Stop'; while ($true) { "
-  + "foreach ($p in Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,PrivatePageCount FROM Win32_Process') { [Console]::Out.WriteLine(\"$($p.ProcessId) $($p.ParentProcessId) $($p.PrivatePageCount)\") }; "
-  + `[Console]::Out.WriteLine('.'); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${LOOK_EVERY_MS} }`;
-const LINUX_LOOK = `while ps -axo pid=,ppid=,rss= && echo .; do sleep ${LOOK_EVERY_MS / 1_000}; done`;
+  + "foreach ($p in Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,PrivatePageCount,Name FROM Win32_Process') { [Console]::Out.WriteLine(\"$($p.ProcessId) $($p.ParentProcessId) $($p.PrivatePageCount) $($p.Name)\") }; "
+  + `[Console]::Out.WriteLine(\". $((Get-CimInstance -Query 'SELECT FreeVirtualMemory FROM Win32_OperatingSystem').FreeVirtualMemory)\"); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${LOOK_EVERY_MS} }`;
+const LINUX_LOOK = `while ps -axo pid=,ppid=,rss=,comm= && awk '/^(MemAvailable|SwapFree):/ { left += $2 } END { print ".", left }' /proc/meminfo; do sleep ${LOOK_EVERY_MS / 1_000}; done`;
 
 /**
  * Adds up one build's processes, look after look. A process stays the build's
@@ -24,6 +29,8 @@ const LINUX_LOOK = `while ps -axo pid=,ppid=,rss= && echo .; do sleep ${LOOK_EVE
 export function memoryTally(root) {
   let members = new Set([root]);
   let peak = 0;
+  let using = 0;
+  let elsewhere = false;
   return {
     look(processes) {
       const children = Map.groupBy(processes, (one) => one.ppid);
@@ -36,21 +43,26 @@ export function memoryTally(root) {
         if (found.has(pid)) continue;
         found.add(pid);
         total += present.get(pid).bytes;
+        if (ELSEWHERE.test(present.get(pid).name || "")) elsewhere = true;
         for (const child of children.get(pid) || []) open.push(child.pid);
       }
       // A list made just before the build started does not have it yet.
       if (found.size) members = found;
+      using = total;
       peak = Math.max(peak, total);
     },
     peak: () => peak,
+    using: () => using,
+    elsewhere: () => elsewhere,
   };
 }
 
 /**
  * Watch the build whose first process is `pid`. `stop()` gives the most it
- * used, or null when this computer could not say.
+ * used, or null when this computer could not say. `onLook` gets what it holds
+ * now, and what the computer can still promise, every couple of seconds.
  */
-export function watchMemory(pid, { platform = process.platform, now = Date.now } = {}) {
+export function watchMemory(pid, { platform = process.platform, now = Date.now, onLook = () => {} } = {}) {
   // macOS builds do not wait for memory, so there is nothing to know.
   if (platform !== "win32" && platform !== "linux") return { stop: () => null };
   const tally = memoryTally(pid);
@@ -67,18 +79,21 @@ export function watchMemory(pid, { platform = process.platform, now = Date.now }
     const lines = (text + chunk).split(/\r?\n/);
     text = lines.pop();
     for (const line of lines) {
-      if (line.trim() === ".") {
+      if (line.startsWith(".")) {
         tally.look(processes);
         processes = [];
+        const left = Number(line.slice(1)) * 1024;
+        onLook(tally.using(), left > 0 ? left : null);
         continue;
       }
-      const [id, ppid, amount] = line.trim().split(/\s+/).map(Number);
-      if (id > 0 && amount >= 0) processes.push({ pid: id, ppid, bytes: amount * unit });
+      const [, id, ppid, amount, name] = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/) || [];
+      if (id > 0) processes.push({ pid: Number(id), ppid: Number(ppid), bytes: amount * unit, name });
     }
   });
   return {
     stop() {
       watcher.kill();
+      if (tally.elsewhere()) return null;
       // Over before it could be seen: small. Unseen for longer: not known.
       return tally.peak() || (now() - from < SMALL_BUILD_MS ? 0 : null);
     },

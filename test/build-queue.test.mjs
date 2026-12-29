@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildHolds } from "../src/build-files.js";
 import { memoryTally, watchMemory } from "../src/build-memory.js";
-import { buildKey, currentBuilds, launchPlan, parseBuildArgs } from "../src/build-queue.js";
+import { buildKey, currentBuilds, launchPlan, parseBuildArgs, turnFor } from "../src/build-queue.js";
 
 const queueModule = new URL("../src/build-queue.js", import.meta.url).href;
 const relayBin = fileURLToPath(new URL("../bin/relay.js", import.meta.url));
@@ -59,7 +59,7 @@ function workspace(t, name = "game") {
   const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, roomWaitMs = 600_000 } = {}) => {
     const script = `import { requestBuild, parseBuildArgs } from ${JSON.stringify(queueModule)};
       const free = JSON.parse(process.env.TEST_FREE);
-      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { freeBytes: () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: () => ({ stop: () => ${used} }) });
+      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { freeBytes: () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: (pid, { onLook }) => { onLook(${used}, 64 * 1024 ** 3); return { stop: () => ${used} }; } });
       process.stderr.write("RESULT " + JSON.stringify(result) + "\\n");`;
     const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms)], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free) }, windowsHide: true });
     running.add(child);
@@ -236,6 +236,65 @@ test("a failed build does not lower what the next one waits for", noMac, async (
   assert.match((await ask(first.root, ["--fresh"], { free: GB, roomWaitMs: 0 }).done).output, /still short/);
 });
 
+test("measured builds of different projects overlap when both fit, and one not measured runs alone", noMac, async (t) => {
+  const { first, project, ask, events, until } = workspace(t);
+  const second = project("other");
+  const order = () => events().map((line) => line.split(" ")[0]);
+  for (const one of [first, second]) await ask(one.root, ["--fresh"], { ms: 3_000, used: GB }).done;
+  const from = order().length;
+  const pair = [first, second].map((one) => ask(one.root, ["--fresh"], { ms: 3_000, used: GB }));
+  const results = await Promise.all(pair.map((one) => one.done));
+  assert.deepEqual(order().slice(from), ["start", "start", "end", "end"]);
+  assert.ok(results.some((result) => /beside what is running/.test(result.output)));
+  // Another command in the same project has not been measured.
+  const big = ask(first.root, ["--fresh"], { ms: 3_000, used: GB });
+  await until(() => order().length === from + 5, "the big build starting");
+  const fresh = await ask(second.root, ["--fresh"], { ms: 10, used: GB }).done;
+  await big.done;
+  assert.deepEqual(order().slice(from + 4), ["start", "end", "start", "end"]);
+  assert.match(fresh.output, /has not measured this exact command/);
+});
+
+test("whose turn it is", () => {
+  const build = (id, state, peak, more = {}) => ({ id, state, peak, project: id, ...more });
+  // 15 GB of memory: builds may use 10 together, and 3 stay unpromised.
+  const turn = (entries, id, left, using = {}) => turnFor(entries, id, { total: 15 * GB, look: (one) => (left === null ? null : { using: (using[one] || 0) * GB, left: left * GB }) });
+  const big = build("big", "running", 8 * GB);
+  const small = build("small", "waiting", 2 * GB);
+  const huge = build("huge", "waiting", 9 * GB);
+  assert.equal(turn([small, huge], "small", null), "alone");
+  assert.equal(turn([small, huge], "huge", 64), null);
+  // Together they may use 10 GB, however much is left.
+  assert.equal(turn([big, small], "small", 64), "side");
+  assert.equal(turn([big, build("more", "waiting", 2.1 * GB)], "more", 64), null);
+  // The hard limit has to hold what the big one has yet to take, the small one and the spare.
+  assert.equal(turn([big, small], "small", 9, { big: 4 }), "side");
+  assert.equal(turn([big, small], "small", 8.9, { big: 4 }), null);
+  assert.equal(turn([big, small], "small", null), null);
+  // Past one that does not fit, but not past one that does.
+  assert.equal(turn([big, huge, small], "small", 64), "side");
+  assert.equal(turn([big, build("tiny", "waiting", GB), small], "small", 64), null);
+  // Not measured, on either side, or in the same project.
+  assert.equal(turn([build("big", "running", null), small], "small", 64), null);
+  assert.equal(turn([big, build("new", "waiting", null)], "new", 64), null);
+  assert.equal(turn([big, { ...small, project: "big" }], "small", 64), null);
+  // The main build has ended: the first in line is next, and nobody passes it.
+  const side = build("side", "running", 2 * GB, { side: true });
+  assert.equal(turn([huge, side, small], "small", 64), null);
+  assert.equal(turn([huge, side, small], "huge", 64), null);
+  assert.equal(turn([build("medium", "waiting", 8 * GB), side, small], "medium", 64), "main");
+  // An older Relay starts its build as soon as it is first, so nothing may be running then.
+  assert.equal(turn([big, build("old", "waiting", undefined), small], "small", 64), null);
+});
+
+test("a build that works in a virtual machine or a service is not measured by its own processes", () => {
+  const tally = memoryTally(10);
+  tally.look([{ pid: 9, ppid: 1, bytes: 5, name: "docker.exe" }, { pid: 10, ppid: 1, bytes: 5, name: "bash.exe" }]);
+  assert.equal(tally.elsewhere(), false);
+  tally.look([{ pid: 10, ppid: 1, bytes: 5, name: "bash.exe" }, { pid: 11, ppid: 10, bytes: 5, name: "wsl.exe" }]);
+  assert.equal(tally.elsewhere(), true);
+});
+
 test("a build's memory is all its processes at their fullest moment, with ones whose parent has ended", () => {
   const tally = memoryTally(10);
   tally.look([{ pid: 1, ppid: 0, bytes: 1000 }]);
@@ -250,10 +309,14 @@ test("the memory of a real build's processes is measured", { ...noMac, timeout: 
   const inner = "const b = Buffer.alloc(2e8, 1); setTimeout(() => b, 11000)";
   const child = spawn(process.execPath, ["-e", `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(inner)}], { stdio: "ignore", windowsHide: true }).unref(); setTimeout(() => process.kill(process.pid), 12000)`], { windowsHide: true });
   t.after(() => child.kill());
-  const watched = watchMemory(child.pid);
+  const looks = [];
+  const lefts = [];
+  const watched = watchMemory(child.pid, { onLook: (using, left) => { looks.push(using); lefts.push(left); } });
   await new Promise((resolve) => child.on("close", resolve));
   const bytes = watched.stop();
   assert.ok(bytes > 2e8 && bytes < 1e9, `measured ${bytes}`);
+  assert.equal(Math.max(...looks), bytes);
+  assert.ok(lefts.every((left) => left > 1e8 && left < 1e13), `left ${lefts}`);
 });
 
 test("the relay command passes the build's output and exit code through, and a build inside a build runs at once", async (t) => {

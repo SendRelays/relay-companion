@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "SendRelays/relay",
-  "sourceSha": "ad2aede21a2de2e5145f4ba4f85f870b8fa62594",
+  "sourceSha": "c888c343544ad9d467c03adc110d66dbf19094a1",
   "files": {
     "packages/companion/bootstrap/application-bridge.cjs": "17f2a4d087cc09996c596b3e53033cc500dedb7f",
     "packages/companion/bootstrap/application-handoff.cjs": "cc857469bd3e01c1c2bd00816e5f4338083f0aaa",
@@ -31,11 +31,11 @@
     "packages/companion/bootstrap/mac-service-recovery.cjs": "818793f8590e138be781a255af5f52272b4ffd8f",
     "packages/companion/bootstrap/macos-node-bundle.cjs": "4ec8b3750383b8848ae4e6bb376dbf1e16186df3",
     "packages/companion/bootstrap/node-contract.cjs": "2c9f59e44dfba8da25d5bc644f0b4bf5d94d0c04",
-    "packages/companion/bootstrap/owned-node-runtime.cjs": "3d839f465fd906d5010138669d8b698aa215af4d",
+    "packages/companion/bootstrap/owned-node-runtime.cjs": "5b0305ee94bb20a9eccd5829a991fc3a0f2bc43c",
     "packages/companion/bootstrap/previous-pill.cjs": "51363d050e823a99bb118aefa9ad2eb58eac9cef",
     "packages/companion/bootstrap/recovery-client.cjs": "5049fe3a348064bd27b7edf91ecd19e3259b0689",
     "packages/companion/bootstrap/recovery-config.cjs": "65f28ce3bb1abc54e291f72be59567874f793a51",
-    "packages/companion/bootstrap/recovery-install.cjs": "b86b67e53fcf3fdb55b7824077b829644246dee0",
+    "packages/companion/bootstrap/recovery-install.cjs": "da90eeea1ce29fbd3ecaabccd71ab6053a61be20",
     "packages/companion/bootstrap/recovery-intent.cjs": "3dfd3b7d1fc277b00f45782e81acde781b1aa3cc",
     "packages/companion/bootstrap/recovery-launcher.cjs": "35c134278d9440d39e6d5af3b74e6944531c2db0",
     "packages/companion/bootstrap/recovery-local.cjs": "f50ca7688973a1381b03dc6b21b54a7899643042",

@@ -4,7 +4,7 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const { relayOwnedNodePath } = require("./owned-node-runtime.cjs");
+const { relayOwnedNodePath, renameWithRetry } = require("./owned-node-runtime.cjs");
 const { atomicFile } = require("./mac-registration-transaction.cjs");
 const { associatedBundleIdentifiersPlist } = require("./mac-background-identity.cjs");
 const { read, write, compare } = require("./recovery-runner.cjs");
@@ -20,27 +20,6 @@ function commandDetail(r) {
   const text = r?.error?.message || String(r?.stderr || r?.out || r?.stdout || "").trim();
   return `${r?.error ? "" : `exit ${r?.status ?? "unknown"}`}${text ? `${r?.error ? "" : ": "}${text}` : ""}`.slice(0, 600);
 }
-// Windows refuses to rename a directory or file while an antivirus scanner or
-// indexer still holds a handle on something it just wrote. Those holds last
-// milliseconds to a couple of seconds and then clear on their own, so a short
-// bounded retry turns a spurious EPERM into the rename that was asked for. The
-// same install step, run by hand a minute later, succeeded on the first try on
-// Dino's machine (2026-09-13) after eight consecutive worker failures.
-const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
-const RENAME_RETRY_TOTAL_MS = 3000;
-function renameWithRetry(from, to, { fsImpl = fs, totalMs = RENAME_RETRY_TOTAL_MS, sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } = {}) {
-  const started = Date.now();
-  let wait = 50;
-  for (;;) {
-    try { fsImpl.renameSync(from, to); return; }
-    catch (error) {
-      if (!RENAME_RETRY_CODES.has(error?.code) || Date.now() - started + wait > totalMs) throw error;
-      sleep(wait);
-      wait = Math.min(500, wait * 2);
-    }
-  }
-}
-
 // Task Scheduler reads this XML as UTF-16 (the caller adds the BOM). The settings
 // that differ from schtasks' `/SC MINUTE` defaults are the load-bearing ones: both
 // battery flags, StartWhenAvailable for missed ticks, and a run-time limit that

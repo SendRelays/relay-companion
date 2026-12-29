@@ -139,6 +139,20 @@ test("interrupted owned Node publication leaves its previous executable at the r
   assert.equal(fs.readFileSync(owned, "utf8"), "previous bytes");
 });
 
+test("a copy Windows still holds after it ran is published once the hold clears", (t) => {
+  const root = tempRoot(t), source = path.join(root, "source-node.exe");
+  fs.writeFileSync(source, "stock node");
+  let refused = 0;
+  const owned = relayOwnedNodePath(source, { platform: "win32", runtimeRoot: path.join(root, "runtime"), isTemporary: () => true,
+    runCommand: () => ({ status: 0, stdout: "22.14.0" }),
+    fsImpl: { ...fs, renameSync: (from, to) => {
+      if (refused < 3) { refused += 1; throw Object.assign(Error("EBUSY: resource busy or locked, rename"), { code: "EBUSY" }); }
+      fs.renameSync(from, to);
+    } } });
+  assert.equal(refused, 3);
+  assert.equal(fs.readFileSync(owned, "utf8"), "stock node");
+});
+
 test("the actual host Node executes before and after owned-runtime publication", t => {
   const root = tempRoot(t);
   const owned = relayOwnedNodePath(process.execPath, { runtimeRoot: root, isTemporary: () => true });

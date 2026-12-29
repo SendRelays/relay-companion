@@ -4,7 +4,8 @@
 // memory they asked for, not what was in RAM: on a full computer much of a
 // compiler is written out to disk, and would look small.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
 
 // Listing every process takes Windows about a quarter of a second.
 const LOOK_EVERY_MS = 2_000;
@@ -14,13 +15,31 @@ const SMALL_BUILD_MS = 5_000;
 // in the build's own processes: such a build would look small and is not.
 const ELSEWHERE = /^(?:wsl|docker|docker-compose|docker-buildx|podman|buildctl|nerdctl)(?:\.exe)?$/i;
 
+// Memory and swap file not yet promised to a program, in kilobytes.
+const WINDOWS_LEFT = "(Get-CimInstance -Query 'SELECT FreeVirtualMemory FROM Win32_OperatingSystem').FreeVirtualMemory";
+
 // One line for each process, its parent, its bytes and its name, then a line with
 // a dot and the kilobytes the computer can still promise, swap file included.
 // Written straight to the console, so it ends by itself when nobody reads it.
 const WINDOWS_LOOK = "$ErrorActionPreference='Stop'; while ($true) { "
   + "foreach ($p in Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,PrivatePageCount,Name FROM Win32_Process') { [Console]::Out.WriteLine(\"$($p.ProcessId) $($p.ParentProcessId) $($p.PrivatePageCount) $($p.Name)\") }; "
-  + `[Console]::Out.WriteLine(\". $((Get-CimInstance -Query 'SELECT FreeVirtualMemory FROM Win32_OperatingSystem').FreeVirtualMemory)\"); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${LOOK_EVERY_MS} }`;
+  + `[Console]::Out.WriteLine(\". $(${WINDOWS_LEFT})\"); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${LOOK_EVERY_MS} }`;
 const LINUX_LOOK = `while ps -axo pid=,ppid=,rss=,comm= && awk '/^(MemAvailable|SwapFree):/ { left += $2 } END { print ".", left }' /proc/meminfo; do sleep ${LOOK_EVERY_MS / 1_000}; done`;
+
+/** What the computer can still promise programs, swap file included. Null when it does not say. */
+export async function memoryLeft({ platform = process.platform } = {}) {
+  let left = 0;
+  try {
+    if (platform === "win32") {
+      left = Number(await new Promise((resolve, reject) => {
+        execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_LEFT], { windowsHide: true, timeout: 20_000 }, (error, out) => (error ? reject(error) : resolve(out)));
+      }));
+    } else if (platform === "linux") {
+      for (const [, amount] of fs.readFileSync("/proc/meminfo", "utf8").matchAll(/^(?:MemAvailable|SwapFree):\s+(\d+)/gm)) left += Number(amount);
+    }
+  } catch {}
+  return left > 0 ? left * 1024 : null;
+}
 
 /**
  * Adds up one build's processes, look after look. A process stays the build's

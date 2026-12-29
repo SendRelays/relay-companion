@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildHolds } from "../src/build-files.js";
-import { memoryTally, watchMemory } from "../src/build-memory.js";
+import { memoryLeft, memoryTally, watchMemory } from "../src/build-memory.js";
 import { buildKey, currentBuilds, launchPlan, parseBuildArgs, turnFor } from "../src/build-queue.js";
 
 const queueModule = new URL("../src/build-queue.js", import.meta.url).href;
@@ -55,11 +55,11 @@ function workspace(t, name = "game") {
   };
   const env = { ...process.env, RELAY_HOME: home, TEST_LOG: log };
   for (const key of Object.keys(env)) if (/^(?:CLAUDE|CODEX|RELAY_BUILD)/.test(key)) delete env[key];
-  /** Ask as a session would. Memory is reported as free, so the test does not depend on this computer's. */
+  /** Ask as a session would. Memory is reported as left, so the test does not depend on this computer's. */
   const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, roomWaitMs = 600_000 } = {}) => {
     const script = `import { requestBuild, parseBuildArgs } from ${JSON.stringify(queueModule)};
       const free = JSON.parse(process.env.TEST_FREE);
-      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { freeBytes: () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: (pid, { onLook }) => { onLook(${used}, 64 * 1024 ** 3); return { stop: () => ${used} }; } });
+      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { roomPollMs: 100, bytesLeft: async () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: (pid, { onLook }) => { onLook(${used}, 64 * 1024 ** 3); return { stop: () => ${used} }; } });
       process.stderr.write("RESULT " + JSON.stringify(result) + "\\n");`;
     const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms)], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free) }, windowsHide: true });
     running.add(child);
@@ -202,7 +202,7 @@ test("a build waits for memory before it starts", async (t) => {
   const { first, ask } = workspace(t);
   const result = await ask(first.root, [], { free: [1e8, 1e8, 1e8, 64 * 1024 ** 3] }).done;
   assert.equal(result.how, "built");
-  assert.match(result.output, /of memory is free, so waiting/);
+  assert.match(result.output, /of memory and swap file is left, so waiting/);
 });
 
 const GB = 1024 ** 3;
@@ -293,6 +293,15 @@ test("a build that works in a virtual machine or a service is not measured by it
   assert.equal(tally.elsewhere(), false);
   tally.look([{ pid: 10, ppid: 1, bytes: 5, name: "bash.exe" }, { pid: 11, ppid: 10, bytes: 5, name: "wsl.exe" }]);
   assert.equal(tally.elsewhere(), true);
+});
+
+test("this computer says what it can still promise, and one that cannot is not waited for", async (t) => {
+  const left = await memoryLeft();
+  if (process.platform === "darwin") assert.equal(left, null);
+  else assert.ok(left > 1e8 && left < 1e13, `left ${left}`);
+  assert.equal(await memoryLeft({ platform: "darwin" }), null);
+  const { first, ask } = workspace(t);
+  assert.doesNotMatch((await ask(first.root, [], { free: null }).done).output, /waiting for/);
 });
 
 test("a build's memory is all its processes at their fullest moment, with ones whose parent has ended", () => {

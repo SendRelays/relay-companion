@@ -26,17 +26,18 @@ import path from "node:path";
 import { nativeIdentityBirth, nativeProcessIdentity } from "../bootstrap/recovery-launcher.cjs";
 import { atomicWriteJsonSync } from "./atomic-json.cjs";
 import { buildHolds, changedBetween, coveredBy, fileVersions, relativeToRoot } from "./build-files.js";
-import { watchMemory } from "./build-memory.js";
+import { memoryLeft, watchMemory } from "./build-memory.js";
 import { resolveCommand } from "./command-path.js";
 import { storeDir } from "./host-paths.js";
 import { sessionCheckout } from "./session-workspace.js";
 import stateLock from "./state-lock.cjs";
 
 const POLL_MS = 1_000;
+const ROOM_POLL_MS = 5_000;
 const KEPT_BUILDS = 20;
 const LOG_TAIL_LINES = 40;
 const LISTED_FILES = 15;
-// Room to start in. A build that starts with less is likely to be killed part-way.
+// Memory and swap file a build starts with. One with less is likely to fail part-way.
 // This much when nobody knows what the build needs, and never more.
 const ROOM_BYTES = 4 * 1024 ** 3;
 // Memory is looked at every two seconds, so a short build can use a little unseen.
@@ -393,7 +394,7 @@ const defaultIo = {
  * { exitCode, how: "reused" | "joined" | "built" | "inside" }.
  */
 export async function requestBuild(options, {
-  cwd = process.cwd(), env = process.env, io = defaultIo, freeBytes = os.freemem, roomWaitMs = ROOM_WAIT_MS, onStopper = () => {}, watch = watchMemory,
+  cwd = process.cwd(), env = process.env, io = defaultIo, bytesLeft = memoryLeft, roomWaitMs = ROOM_WAIT_MS, roomPollMs = ROOM_POLL_MS, onStopper = () => {}, watch = watchMemory,
 } = {}) {
   const say = (line) => io.err(`Relay: ${line}\n`);
   const { command, fresh } = options;
@@ -558,16 +559,21 @@ export async function requestBuild(options, {
     }
     if (turn !== "alone") say("there is memory for this build beside what is running, so starting now.");
 
-    // macOS counts memory it would hand back at once as used, so its figure says nothing.
-    if (turn === "alone" && process.platform !== "darwin") {
+    // Idle programs fill memory and move to disk when a build needs it, so only
+    // the hard limit is worth waiting for: past it the build fails.
+    if (turn === "alone") {
       const from = Date.now();
       const used = usedBefore({ key, project });
       const needed = roomNeeded(used);
-      for (let first = true; freeBytes() < needed && Date.now() - from < roomWaitMs && !stopped; first = false) {
-        if (first) say(`only ${gigabytes(freeBytes())} of memory is free, so waiting for ${gigabytes(needed)} before starting${used === null ? ", as it has not measured this project yet" : ""}.`);
-        await sleep(POLL_MS);
+      // A computer that does not say is not waited for.
+      const short = async () => { const left = await bytesLeft(); return left !== null && left < needed ? left : null; };
+      let left = await short();
+      if (left !== null) say(`only ${gigabytes(left)} of memory and swap file is left, so waiting for ${gigabytes(needed)} before starting${used === null ? ", as it has not measured this project yet" : ""}.`);
+      while (left !== null && Date.now() - from < roomWaitMs && !stopped) {
+        await sleep(roomPollMs);
+        left = await short();
       }
-      if (freeBytes() < needed && !stopped) say("memory is still short after waiting. Starting anyway.");
+      if (left !== null && !stopped) say("memory is still short after waiting. Starting anyway.");
     }
     if (stopped) return { exitCode: 130, how: "stopped" };
 

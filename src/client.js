@@ -560,7 +560,7 @@ export class RelayClient {
     return this.#req("PATCH", "/v1/chat-agents/preferences", payload);
   }
 
-  /** The person's agent settings, held on the account: { milestoneRelays: boolean | null }. */
+  /** The person's agent settings, held on the account: { milestoneRelays, sessionBoards }, each true, false or null (never set). */
   agentSettings() {
     return this.#req("GET", "/v1/me/agent-settings");
   }

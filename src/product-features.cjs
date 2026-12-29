@@ -35,6 +35,14 @@ function productFeatures(options = {}) {
   // deployment. Either proves the account; only the environment decides which
   // tier of capability it unlocks below.
   const developerAccount = user?.accountKind === "human" && (user?.developerAccount === true || user?.isDeveloper === true);
+  // Session boards are the person's own choice (2026-12-29). The server says
+  // whether they are on and what the person answered; one from before the
+  // choice says neither, and its boards are on the developer-account tier. It
+  // reports the answer only to someone boards are offered to (its
+  // RELAY_SESSION_BOARDS), so releasing them needs no new Companion.
+  const human = user?.accountKind === "human";
+  const boards = human && typeof user.sessionBoards === "boolean" ? user.sessionBoards : developerAccount;
+  const boardsOffered = human && user.sessionBoardsChoice !== undefined;
   const developer = (environment === "local" || environment === "dev") && developerAccount;
   return Object.freeze({
     environment,
@@ -93,15 +101,24 @@ function productFeatures(options = {}) {
     // Work face: a private local run of your own agent — the requests layer
     // wearing a composer.
     relayWork: developer,
-    // Agents: session boards, the direct lane between a person's own
-    // sessions, relay_ai_sessions / relay_ai_session and the daemon's session
-    // controller (the observations upload that tells boards which repository
-    // each session works in, and remote session operations). One feature with
-    // one switch (Shane, 2026-12-08): a developer account on any build. Until
-    // then the session controller ran on local/dev only, so a developer on a
-    // production build got boards whose sessions never reported their
-    // repository, and a shared repository board could not find theirs.
-    sessionBoards: developerAccount,
+    // Agents: session boards and notes between a person's own sessions, and
+    // the daemon's session controller behind them (the observations upload
+    // that tells boards which repository each session works in, and note
+    // delivery). Anyone who turned them on, on any build (Shane, 2026-12-29);
+    // while they are off nothing about the person's sessions is uploaded.
+    sessionBoards: boards,
+    // The switch in You exists; the launch that asks once, for anyone new to
+    // boards; and the same launch for someone who had them already, who is
+    // shown where they are instead of being asked.
+    sessionBoardsOffered: boardsOffered,
+    sessionBoardsAsk: boardsOffered && user.sessionBoardsChoice === null && !boards,
+    sessionBoardsWelcome: boardsOffered && boards && user.sessionBoardsWelcome === true,
+    // Sharing a board with other people is still on the developer-account
+    // tier, and nobody off it is told a board can be shared.
+    sharedBoards: developerAccount,
+    // relay_ai_sessions / relay_ai_session: one agent starting, reading and
+    // driving another session. Also still on the tier.
+    aiSessions: developerAccount && boards,
     // Editing or deleting a message you sent is ordinary messaging, on every
     // channel and for every account, the same as sending it (David,
     // 2026-09-17). The flag stays as the one switch the MCP catalog, the

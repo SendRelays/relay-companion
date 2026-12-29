@@ -2955,6 +2955,66 @@
   .tp-banner .mandate { margin:8px 0 10px; padding:9px 11px; border-left:2px solid var(--accent); background:var(--bg); color:var(--ink-2); font:12.5px/1.55 var(--serif); white-space:pre-wrap; overflow-wrap:anywhere; }
   .tp-banner .acts { display:flex; align-items:center; gap:14px; }
   #settingRequests:empty { display:none; }
+  #boardsIntro:empty { display:none; }
+  /* The launch of session boards takes the whole pill: Claude's orange meets
+     Codex's blue in Relay's pixels, and the two talk. It plays once and rests
+     on the last frame. Only the window's own buttons stay, in white on the art. */
+  #boardsIntro { position:absolute; inset:0; z-index:42; background:var(--bg); }
+  #boardsIntro[hidden], .card.collapsed #boardsIntro, .card.peek #boardsIntro, .card.signup #boardsIntro { display:none; }
+  .card.boards-launch:not(.collapsed):not(.peek):not(.signup) .card-surface:not(.cl-layer-open) .lockup { --ink:#fff; position:relative; z-index:43; }
+  .card.boards-launch:not(.collapsed):not(.peek):not(.signup) .card-surface:not(.cl-layer-open) .lockup .mark rect { fill:#fff; }
+  .card.boards-launch:not(.collapsed):not(.peek):not(.signup) .card-surface:not(.cl-layer-open) .lockup :is(.winbtn, .close-x) { color:#fff; }
+  .card.boards-launch:not(.collapsed):not(.peek):not(.signup) .card-surface:not(.cl-layer-open) .lockup :is(.winbtn, .close-x):hover { background:rgba(255,255,255,.22); }
+  .card.boards-launch:not(.collapsed) .theme-toggle { display:none; }
+  .bi { display:flex; flex-direction:column; height:100%; overflow-y:auto; color:var(--ink); font:14px/1.45 var(--sans); }
+  .bi-stage { position:relative; flex:1 1 0; min-height:206px; overflow:hidden; background:#DD6B45; }
+  .bi-px { position:absolute; inset:0; width:100%; height:100%; }
+  .bi-px rect { fill:#4F63F0; transform-box:fill-box; transform-origin:center; }
+  .bi-px rect.hi { fill:#7B8CFF; } .bi-px rect.lo { fill:#F39A72; }
+  .bi-talk { position:relative; display:flex; flex-direction:column; justify-content:center; gap:12px; height:100%; max-width:400px; margin:0 auto; padding:40px 16px 8px; box-sizing:border-box; }
+  .bi-say { display:flex; align-items:center; gap:8px; }
+  .bi-say.codex { flex-direction:row-reverse; }
+  .bi-say img { width:34px; height:34px; border-radius:10px; flex:none; box-shadow:0 3px 10px rgba(20,14,10,.28); }
+  .bi-say span { padding:9px 13px; border-radius:15px 15px 15px 4px; background:#fff; color:#241E1A; font-size:13.5px; font-weight:500; line-height:1.3; box-shadow:0 4px 14px rgba(20,14,10,.2); }
+  .bi-say.codex span { border-radius:15px 15px 4px 15px; }
+  .bi-body { flex:0 0 auto; padding:20px 20px 16px; }
+  .bi-new { display:inline-block; margin-bottom:7px; color:var(--brand-anthropic); font-size:11px; font-weight:650; }
+  .bi h2 { margin:0; color:var(--ink); font:500 31px/1.06 var(--serif); letter-spacing:-.02em; text-wrap:balance; }
+  .bi p { margin:9px 0 0; color:var(--ink-2); font-size:14px; text-wrap:pretty; }
+  .bi-go { appearance:none; display:block; width:100%; margin-top:18px; padding:13px 14px; border:0; border-radius:11px; background:var(--ink); color:var(--bg); font:600 14px/1.2 var(--sans); cursor:pointer; transition:transform var(--t-fast) var(--settle), opacity var(--t-fast) var(--settle); }
+  .bi-go:hover { transform:translateY(-1px); } .bi-go:active { transform:none; }
+  .bi-go:disabled { opacity:.55; cursor:default; transform:none; }
+  .bi-foot { display:flex; align-items:center; justify-content:space-between; margin-top:10px; }
+  .bi-link { appearance:none; padding:3px 0; border:0; background:transparent; color:var(--muted); font:12px/1.4 var(--sans); cursor:pointer; }
+  .bi-link:hover { color:var(--ink); }
+  .bi-go:focus-visible, .bi-link:focus-visible, .bi a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:6px; }
+  .bi .bi-fine { margin-top:8px; color:var(--muted); font-size:12px; }
+  .bi .bi-fine a { color:inherit; text-decoration:underline; cursor:pointer; }
+  .bi .bi-failed { color:var(--danger); font-size:12px; }
+  .bi.play .bi-px rect { animation:biPixel .5s var(--soft) both; animation-delay:var(--d); }
+  .bi.play .bi-say { animation:biSay .5s var(--soft) both; }
+  .bi.play .bi-say:nth-child(1) { animation-delay:.7s; } .bi.play .bi-say:nth-child(2) { animation-delay:1.7s; } .bi.play .bi-say:nth-child(3) { animation-delay:2.9s; }
+  @keyframes biPixel { from { transform:scale(0); } }
+  @keyframes biSay { from { opacity:0; transform:translateY(10px) scale(.94); } }
+  /* The full window has room for the art beside the words. */
+  .card.wide .bi { flex-direction:row; }
+  .card.wide .bi-stage { flex:1.35 1 0; }
+  .card.wide .bi-talk { max-width:560px; gap:22px; }
+  .card.wide .bi-say { gap:12px; }
+  .card.wide .bi-say img { width:52px; height:52px; border-radius:15px; }
+  .card.wide .bi-say span { padding:14px 20px; font-size:19px; border-radius:22px 22px 22px 6px; }
+  .card.wide .bi-say.codex span { border-radius:22px 22px 6px 22px; }
+  .card.wide .bi-body { flex:1 1 0; align-self:center; max-width:440px; margin:0 auto; padding:60px 40px 24px; }
+  .card.wide .bi-new { font-size:13px; margin-bottom:12px; }
+  .card.wide .bi h2 { font-size:52px; }
+  .card.wide .bi p { font-size:17px; margin-top:16px; }
+  .card.wide .bi .bi-fine { font-size:13px; }
+  .card.wide .bi-go { margin-top:28px; padding:15px; font-size:15px; }
+  .card.wide .bi-link { font-size:13px; }
+  /* The buttons sit on the plain side when the art is beside the words. */
+  .card.boards-launch.wide:not(.collapsed):not(.peek):not(.signup) .card-surface:not(.cl-layer-open) .lockup :is(.winbtn, .close-x) { color:var(--muted); }
+  .card.boards-launch.wide:not(.collapsed):not(.peek):not(.signup) .card-surface:not(.cl-layer-open) .lockup :is(.winbtn, .close-x):hover { background:var(--wash-2); }
+  @media (prefers-reduced-motion:reduce) { .bi.play .bi-px rect, .bi.play .bi-say { animation:none; } .bi-go { transition:none; } }
   /* In view wherever the page under it is scrolled to. */
   #settingRequests { position:sticky; top:0; z-index:6; flex:none; padding:12px 0 4px; background:var(--bg); }
   #settingRequests .tp-banner { margin:0 12px; }
@@ -5246,6 +5306,8 @@
     <div id="agentsLayer" hidden></div>
     <!-- Custom instructions (custom-instructions.js): the editor, over whichever page it was opened from. -->
     <div id="customLayer" hidden></div>
+    <!-- The launch of session boards (renderBoardsIntro): the whole pill, once. -->
+    <div id="boardsIntro" role="region" aria-label="New in Relay" aria-live="polite" hidden></div>
     <div id="guideLayer" role="region" aria-label="Steps" hidden></div>
     <!-- The expanded app's sidebar: the list you know from the small card,
          beside whatever you open. Empty in the small card; its pieces are
@@ -8414,12 +8476,14 @@
     relaysIntroEl.hidden = !visible;
     relaysLayoutEl.hidden = true;
     if (visible) renderSetupNudge();
+    renderBoardsIntro(visible);
     // The filter row belongs to the two item lists only: gone with the
     // segments, and gone on Chats.
     if (relaysFilterEl) relaysFilterEl.hidden = !visible || relaysLayout === "chats";
     const smartTips = payload.features?.smartTips === true;
     relayAnyoneTip.setTeaching({ smart: smartTips, usage: payload.usage, people: smartTips ? teachingPeople() : {} });
-    relayAnyoneTip.setVisible(visible);
+    // One card at a time: the tips wait while session boards are being offered.
+    relayAnyoneTip.setVisible(visible && !boardsIntroWanted());
     relayAnyoneTip.setActive(visible && rendererSurfaceActive());
   }
   continuousMotionListeners.add(syncRelayAnyoneTip);
@@ -10976,6 +11040,143 @@
     const label = String(change.label || change.setting || "A setting");
     return change.type === "boolean" ? `${label} turned ${change.valueLabel === "on" ? "on" : "off"}.` : `${label} set to ${change.valueLabel || change.value}.`;
   }
+  // SESSION BOARDS, OFFERED ONCE (boards-intro.cjs). Nothing about a person's
+  // sessions leaves the computer until they press Turn on here or in You, so
+  // it says what is kept. "Not now" is an answer: it does not come back.
+  // What Relay keeps is one press away, and said in full there.
+  let boardsIntroDetails = false;
+  let boardsIntroPlayed = "";
+  // Claude's side turns into Codex's, pixel by pixel. The same picture every time.
+  const boardsIntroPixels = (() => {
+    const cols = 24, rows = 22;
+    let seed = 7, out = "";
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let x = 0; x < cols; x += 1) for (let y = 0; y < rows; y += 1) {
+      const blue = random() < Math.min(1, Math.max(0, (x - 7) / 10));
+      const spark = random() < .07 && y > 2; // the name and the window's buttons sit on the top rows
+      if (!blue && !spark) continue;
+      const wait = blue ? (cols - x) * 22 + random() * 160 : 0;
+      out += `<rect x="${x}" y="${y}" width="1.02" height="1.02"${spark ? ` class="${blue ? "hi" : "lo"}"` : ""} style="--d:${Math.round(wait)}ms"/>`;
+    }
+    return `<svg class="bi-px" viewBox="0 0 ${cols} ${rows}" preserveAspectRatio="xMidYMin slice" shape-rendering="crispEdges" aria-hidden="true">${out}</svg>`;
+  })();
+  function boardsIntroStage(lines) {
+    return `<div class="bi-stage" aria-hidden="true">${boardsIntroPixels}<div class="bi-talk">${lines.map(([who, words]) =>
+      `<div class="bi-say ${who}"><img src="${who === "codex" ? "codexMark.svg" : "claudeCodeMark.svg"}" alt="" draggable="false"><span>${words}</span></div>`).join("")}</div></div>`;
+  }
+  let boardsIntroState = "";
+  function boardsIntroWanted() {
+    return payload.features?.sessionBoardsAsk === true || boardsWelcomeWanted() || boardsIntroState === "done";
+  }
+  // Someone who had boards before this: nothing to turn on, so straight to where they are.
+  let boardsWelcomeClosed = "";
+  function boardsWelcomeWanted() {
+    return payload.features?.sessionBoardsWelcome === true && boardsWelcomeClosed !== String(payload.account?.userId || "me");
+  }
+  function renderBoardsIntro(visible) {
+    const host = document.getElementById("boardsIntro");
+    if (!host) return;
+    const wanted = boardsIntroWanted();
+    const ready = payload.account?.paired !== false && payload.ui?.onboardingRequired !== true;
+    // It covers the Inbox, so it waits for an open chat, for setup, and for a
+    // setting an agent is asking about.
+    const asking = (storedSettings().pending || []).some((request) => request && !answeredSettingRequests.has(request.id));
+    const taken = wanted && ready && visible && !asking;
+    host.hidden = !taken;
+    cardEl.classList.toggle("boards-launch", taken);
+    for (const under of [document.querySelector(".card-surface > .tabs"), document.getElementById("wideSide"), document.getElementById("scroll")]) if (under) under.inert = taken;
+    if (!wanted) { if (host.innerHTML) host.innerHTML = ""; host.dataset.rendered = ""; return; }
+    if (ready && boardsIntroState !== "done") {
+      window.relay.boardsIntroReady?.()?.then?.((raised) => {
+        if (raised === true && (collapsed || peeking || cardEl.classList.contains("offstage") || cardEl.classList.contains("bye"))) trayOpen();
+      }).catch?.(() => {});
+    }
+    if (taken && rendererSurfaceActive() && boardsIntroState !== "done") window.relay.boardsIntroEvent?.(boardsWelcomeWanted() ? "welcome_shown" : "card_shown");
+    const busy = boardsIntroState === "busy";
+    const welcome = boardsIntroState !== "done" && boardsWelcomeWanted();
+    const html = boardsIntroState === "done" ? `<div class="bi" role="status" data-stop="1">
+        ${boardsIntroStage([["claude", "Hey Codex 👋"], ["codex", "Hey! What are we building?"]])}
+        <div class="bi-body">
+          <h2>They’re connected</h2>
+          <p>Start a new session and watch them team up.</p>
+          <button class="bi-go" type="button" data-boards-open>See them in Agents</button>
+          <div class="bi-foot"><button class="bi-link" type="button" data-boards-close>Done</button></div>
+        </div>
+      </div>` : `<div class="bi" role="status" data-stop="1">
+        ${boardsIntroStage([["claude", "I’m fixing login right now"], ["codex", "Cool, I’ll take checkout"], ["claude", "Login’s done, all yours"]])}
+        <div class="bi-body">
+          <span class="bi-new">New in Relay</span>
+          <h2>Your agents can talk to each other</h2>
+          <p>Claude Code and Codex, now one team.</p>
+          ${welcome ? '<button class="bi-go" type="button" data-boards-open>See them in Agents</button>'
+            : `<button class="bi-go" type="button" data-boards-answer="1"${busy ? " disabled" : ""}>${busy ? "Turning on…" : "Turn it on"}</button>`}
+          ${boardsIntroState === "failed" ? '<p class="bi-failed">That didn’t go through. Check your connection and try again.</p>' : ""}
+          <div class="bi-foot">
+            ${welcome ? '<button class="bi-link" type="button" data-boards-close>Done</button>'
+              : `<button class="bi-link" type="button" data-boards-answer="0"${busy ? " disabled" : ""}>Not now</button>`}
+            <button class="bi-link" type="button" data-boards-details aria-expanded="${boardsIntroDetails}">What Relay saves</button>
+          </div>
+          ${boardsIntroDetails ? '<p class="bi-fine">Your sessions’ titles, the folders and files they work in, and what they post. Your contacts can’t see it. A note can wake a session that has finished. <a role="link" tabindex="0" data-boards-privacy>Privacy</a></p>' : ""}
+        </div>
+      </div>`;
+    // It plays when it is first seen, not while the pill is still folded, and
+    // again only for the scene that follows Turn on.
+    const scene = boardsIntroState === "done" ? "done" : "offer";
+    const seen = taken && rendererSurfaceActive();
+    const play = () => {
+      if (!seen || boardsIntroPlayed === scene) return;
+      boardsIntroPlayed = scene;
+      host.querySelector(".bi")?.classList.add("play");
+    };
+    if (host.dataset.rendered === html) { play(); return; }
+    host.dataset.rendered = html;
+    host.innerHTML = html;
+    play();
+    for (const button of host.querySelectorAll("[data-boards-answer]")) button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const on = button.getAttribute("data-boards-answer") === "1";
+      boardsIntroState = "busy"; syncRelayAnyoneTip();
+      let result = null;
+      try { result = await window.relay.setSessionBoards?.(on, "card"); } catch {}
+      boardsIntroState = result?.ok !== true ? "failed" : on ? "done" : "";
+      // Main's refreshed features follow; the card does not wait for them.
+      if (result?.ok === true) payload.features = { ...payload.features, sessionBoardsAsk:false, sessionBoards:on };
+      syncRelayAnyoneTip();
+      syncTabs();
+    });
+    const close = (opened = false) => {
+      if (welcome) {
+        // Gone at once, whatever the network says; the account remembers for every computer.
+        boardsWelcomeClosed = String(payload.account?.userId || "me");
+        window.relay.boardsWelcomed?.(opened)?.catch?.(() => {});
+      }
+      boardsIntroState = ""; syncRelayAnyoneTip();
+    };
+    host.querySelector("[data-boards-close]")?.addEventListener("click", (event) => { event.stopPropagation(); close(); });
+    host.querySelector("[data-boards-open]")?.addEventListener("click", (event) => { event.stopPropagation(); close(true); activeView = "sessions"; commitNavigation(); });
+    host.querySelector("[data-boards-details]")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      boardsIntroDetails = !boardsIntroDetails; syncRelayAnyoneTip();
+      host.querySelector("[data-boards-details]")?.focus({ preventScroll:true });
+    });
+    const privacy = host.querySelector("[data-boards-privacy]");
+    const openPrivacy = (event) => { event.stopPropagation(); window.relay.openUrl?.("/privacy"); };
+    privacy?.addEventListener("click", openPrivacy);
+    privacy?.addEventListener("keydown", (event) => { if (event.key === "Enter") openPrivacy(event); });
+  }
+  // The switch in You, for anyone whose Relay offers boards at all.
+  function sessionBoardsRowHtml() {
+    if (payload.features?.sessionBoardsOffered !== true) return "";
+    const on = payload.features.sessionBoards === true;
+    return `
+          <div class="sv-row" id="sessionBoardsRow">
+            <span class="sv-row-copy">
+              <span class="sv-row-name">Session boards</span>
+              <span class="sv-row-sub">${on ? "Your AI sessions see each other’s work" : "Off. Nothing about your sessions is sent."}</span>
+            </span>
+            ${svSwitchHtml("sessionBoards", on, { label:"Session boards" })}
+          </div>`;
+  }
   function renderSettingRequests() {
     const host = document.getElementById("settingRequests");
     if (!host) return;
@@ -11342,7 +11543,8 @@
   }
   function sessionsErrorText(res) {
     if (res?.code === "person_required") return "Relay did not take this from the app. You can do it on the Agents page of the website for now.";
-    if (res?.code === "developer_account_required") return "Agents is available to Relay developer accounts.";
+    if (res?.code === "session_boards_off") return "Session boards are off. Turn them on in You.";
+    if (res?.code === "developer_account_required") return "Sharing a board is not available on your account yet.";
     return res?.error || "That did not go through. Try again shortly.";
   }
   async function sessionsCall(fn, ...args) {
@@ -16343,7 +16545,7 @@
             <button type="button" id="qrSend">Send</button>
           </span>
         </div>
-      </div></div>`;
+      </div>`;
     }
     // Keep the reply dock connected while polling refreshes the letter and its
     // actions. Replacing readerBody destroyed the focused textarea every few
@@ -24030,7 +24232,7 @@
       // for developer accounts.
       const aeRow = aeSettingsRowHtml();
       if (aeRow) html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${aeRow}</div></div>`;
-      html += `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">${quietPrefsHtml(info)}${milestoneRelaysHtml(info)}${diagnosticsHtml(info)}</div></div>`;
+      html += `<div class="sv-group" id="quietPrefs" data-stop="1"><div class="sv-open-list">${quietPrefsHtml(info)}${sessionBoardsRowHtml()}${milestoneRelaysHtml(info)}${diagnosticsHtml(info)}</div></div>`;
       html += `<div class="sv-group" data-stop="1"><div class="sv-open-list">${blockedPeopleHtml()}${accountRowHtml()}</div></div>`;
       html += accountNotes;
     }
@@ -24279,6 +24481,8 @@
     try {
       result = key === "pillHidden"
         ? await window.relay.setPillHidden(next)
+        : key === "sessionBoards"
+          ? await window.relay.setSessionBoards(next, "settings")
         : key === "milestoneRelays"
           ? await window.relay.setSetting("milestone_relays", next)
           : key === "sendDiagnostics"
@@ -24289,6 +24493,7 @@
     }
     const applied = result?.ok === true ? next : Boolean(result?.[key]);
     settingsInfo = { ...settingsInfo, [key]: applied };
+    if (key === "sessionBoards") { payload.features = { ...payload.features, sessionBoards:applied, sessionBoardsAsk:false }; syncTabs(); }
     if (key === "soundsMuted") soundsMuted = applied;
     renderSettings();
   }

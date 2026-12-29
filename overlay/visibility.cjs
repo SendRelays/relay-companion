@@ -161,7 +161,7 @@ function sentRefreshDelayMs({ testMode = false, engaged = false, showActive = fa
 // never erases a newer version's choices.
 const OWNED_OVERLAY_PREF_KEYS = new Set([
   "dismissed", "minimizedAway", "attentionLatched", "pillHidden", "soundsMuted", "notifyStyle", "onboardingVersions",
-  "onboardingAgents", "networkOnboardingCompleted", "networkOnboardingPresented", "setupConnections",
+  "onboardingAgents", "networkOnboardingCompleted", "networkOnboardingPresented", "boardsIntroRaisedFor", "setupConnections",
   "presentedRelayIds", "activeAttentionIds", "dismissSnoozedIds", "pendingAttention",
 ]);
 

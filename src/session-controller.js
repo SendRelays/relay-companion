@@ -1385,7 +1385,11 @@ export async function runSessionDirectoryOnce({
   const claim = async (operation) => {
     // Opening a Relay for reading is unchanged. Device-triggered inference,
     // including @agent, needs this account's explicit opt-in on this device.
-    if (!(operation.kind === "start" && operation.input?.relayMessageId) && !executionAllowed()) {
+    // A note from the person's own session is what turning on session boards
+    // agreed to (the card says a note can wake a session), so it needs no more.
+    const openingRelay = operation.kind === "start" && operation.input?.relayMessageId;
+    const ownNote = !tasksOnly && operation.kind === "send" && operation.input?.ownBoardNote === true;
+    if (!openingRelay && !ownNote && !executionAllowed()) {
       // A Task asked for from another device says why at once, so the person
       // who asked is not left waiting on a computer that will never start it.
       if (operation.input?.taskRelayId) await refuseTaskRun(client, operation);

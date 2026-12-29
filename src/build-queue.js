@@ -165,6 +165,42 @@ export function buildKey({ command, cwd, env = process.env }) {
   return createHash("sha256").update(JSON.stringify([folder, programName(program), args, settings])).digest("hex").slice(0, 32);
 }
 
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Finds paths inside the computer's temporary folders, written with either slash. */
+function temporaryPaths() {
+  const roots = [os.tmpdir(), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Temp"), ...(process.platform === "win32" ? [] : ["/tmp", "/private/tmp", "/var/tmp"])].filter(Boolean);
+  for (const root of [...roots]) { try { roots.push(fs.realpathSync.native(root)); } catch { /* not on this computer */ } }
+  const anySlash = [...new Set(roots.map((root) => root.replace(/[\\/]+$/, "")))].filter(Boolean).sort((a, b) => b.length - a.length)
+    .map((root) => root.split(/[\\/]+/).map(escaped).join("[\\\\/]+"));
+  return new RegExp(`(?<![\\w.\\\\/-])(?:${anySlash.join("|")})((?:[\\\\/]+[^\\\\/\\s"'\\x60;,|<>]+)+)`, process.platform === "win32" ? "gi" : "g");
+}
+
+const SCRIPT_FILE = /\.(?:ps1|sh|bash|bat|cmd|py|js|mjs|cjs|ts|rb|pl)$/i;
+const MOST_SCRIPT_BYTES = 1024 * 1024;
+
+/**
+ * What a build's memory is remembered under. Sessions keep their logs, output
+ * folders and scripts in temporary folders of their own, so the same build
+ * never has the same command twice: only the last name of such a path counts,
+ * and for a script what is in it. A finished build is never reused on this:
+ * that takes `buildKey`.
+ */
+export function memoryKey({ command, cwd, env = process.env }) {
+  const temporary = temporaryPaths();
+  const shorten = (text) => String(text).replace(temporary, (_, rest) => `<temp>/${rest.split(/[\\/]+/).pop()}`);
+  const steady = command.map((word, at) => (at === 0 ? word : String(word).replace(temporary, (file, rest) => {
+    let inside = "";
+    if (SCRIPT_FILE.test(file)) {
+      try {
+        if (fs.statSync(file).size <= MOST_SCRIPT_BYTES) inside = `#${createHash("sha256").update(shorten(fs.readFileSync(file, "utf8"))).digest("hex").slice(0, 16)}`;
+      } catch { /* the build may write it itself */ }
+    }
+    return `<temp>/${rest.split(/[\\/]+/).pop()}${inside}`;
+  })));
+  return buildKey({ command: steady, cwd, env });
+}
+
 const showCommand = (command) => command.map((word) => (/^[\w@%+=:,./\\-]+$/.test(word) ? word : JSON.stringify(word))).join(" ");
 
 export function parseBuildArgs(argv) {
@@ -297,7 +333,7 @@ function usedBefore({ key, project }) {
   return others.length ? Math.max(...others) : null;
 }
 
-/** The most this exact build used in its last few runs. Null when not measured: it then runs alone. */
+/** The most this build used in its last few runs. Null when not measured: it then runs alone. */
 function measuredPeak(key) {
   const recent = memoryUsed().find((build) => build.key === key)?.recent;
   return recent?.length ? Math.max(...recent) : null;
@@ -427,6 +463,7 @@ export async function requestBuild(options, {
     mine = [...new Set([...mine, ...(await editedBySession({ worktree, cwd, env }))])];
   }
   const key = buildKey({ command, cwd, env });
+  const memoryName = memoryKey({ command, cwd, env });
   const root = worktree || path.resolve(cwd);
   const project = process.platform === "win32" ? path.resolve(root).toLowerCase() : root;
 
@@ -500,7 +537,7 @@ export async function requestBuild(options, {
         entries.push({
           id, pid: process.pid, key, state: "waiting", shares: Boolean(asked), askedAt: Date.now(),
           command: showCommand(command).slice(0, 300), folder, cwd, ...(repo ? { repo } : {}),
-          project, peak: measuredPeak(key),
+          project, peak: measuredPeak(memoryName),
           session: String(env.CODEX_THREAD_ID || env.CLAUDE_CODE_SESSION_ID || ""),
         });
         return null;
@@ -540,7 +577,7 @@ export async function requestBuild(options, {
         const at = entries.findIndex((entry) => entry.id === id);
         const own = entries[at];
         // The same build can have been measured while this one waited.
-        own.peak = measuredPeak(key);
+        own.peak = measuredPeak(memoryName);
         turn = turnFor(entries, id);
         if (turn) {
           own.state = "starting";
@@ -552,7 +589,7 @@ export async function requestBuild(options, {
       });
       if (!ahead) break;
       const { first, count } = ahead;
-      const line = `waiting for a turn. ${count === 1 ? "One build is" : `${count} builds are`} ahead; ${first.state === "waiting" ? "first" : "running now"} is ${first.command} in ${first.folder}${first.startedAt ? `, running for ${minutes(Date.now() - first.startedAt)}` : ""}.${!told && ahead.unmeasured ? " Relay has not measured this exact command yet, so it will run alone." : ""}`;
+      const line = `waiting for a turn. ${count === 1 ? "One build is" : `${count} builds are`} ahead; ${first.state === "waiting" ? "first" : "running now"} is ${first.command} in ${first.folder}${first.startedAt ? `, running for ${minutes(Date.now() - first.startedAt)}` : ""}.${!told && ahead.unmeasured ? " Relay has not measured this build yet, so it will run alone." : ""}`;
       if (told !== `${first.id}:${count}`) say(line);
       told = `${first.id}:${count}`;
       await sleep(POLL_MS);
@@ -563,7 +600,7 @@ export async function requestBuild(options, {
     // the hard limit is worth waiting for: past it the build fails.
     if (turn === "alone") {
       const from = Date.now();
-      const used = usedBefore({ key, project });
+      const used = usedBefore({ key: memoryName, project });
       const needed = roomNeeded(used);
       // A computer that does not say is not waited for.
       const short = async () => { const left = await bytesLeft(); return left !== null && left < needed ? left : null; };
@@ -612,7 +649,7 @@ export async function requestBuild(options, {
     const bytes = memory ? memory.stop() : null;
     if (stopped) return { exitCode: 130, how: "stopped" };
     const finishedAt = Date.now();
-    if (bytes !== null) await withQueue(() => rememberMemory({ key, project, bytes, complete: exitCode === 0 && !nothingNew }));
+    if (bytes !== null) await withQueue(() => rememberMemory({ key: memoryName, project, bytes, complete: exitCode === 0 && !nothingNew }));
     const after = built ? await fileVersions(worktree).catch(() => null) : null;
     const stamps = Object.fromEntries(outputs.map((file) => [file, fileStamp(file)]).filter(([, stamp]) => stamp));
     if (built && after) {

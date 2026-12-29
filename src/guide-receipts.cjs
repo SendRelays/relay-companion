@@ -87,14 +87,17 @@ function matches(expected, supplied) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function topicsFor({ developer }) {
+// `developer` is the developer-account tier, which also covers sharing a
+// board; `boards` is whether this account has session boards on at all.
+function topicsFor({ developer, boards = developer }) {
   return CONTRACT.topics
-    .filter((topic) => topic.scope === "all" || topic.scope === "local" || (topic.scope === "developer" && developer))
+    .filter((topic) => topic.scope === "all" || topic.scope === "local" || (topic.scope === "boards" && boards))
     .map((topic) => topic.id);
 }
 
-function guideTool({ developer }) {
-  return developer ? CONTRACT.tools.developer : CONTRACT.tools.ordinary;
+function guideTool({ developer, boards = developer }) {
+  if (!boards) return CONTRACT.tools.ordinary;
+  return developer ? CONTRACT.tools.developer : CONTRACT.tools.boards;
 }
 
 function mintGuideReceipt(topics, now = Date.now()) {
@@ -162,15 +165,16 @@ function requirementFor(name, args = {}) {
 }
 
 function documentFor(topics, channel) {
-  return topics.map((topic) => CONTRACT.texts[channel][topic]).join("\n\n");
+  // Only the developer tier reads the dev texts, and only it can share a board.
+  return topics.map((topic) => (channel === "prod" && CONTRACT.soloTexts[topic]) || CONTRACT.texts[channel][topic]).join("\n\n");
 }
 
 const union = (...lists) => [...new Set(lists.flat())];
 const textResult = (text, isError) => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
 
 /** The relay_guide answer: the receipt first, then the requested parts. */
-function guideResult(args = {}, { developer, now = Date.now() } = {}) {
-  const offered = topicsFor({ developer });
+function guideResult(args = {}, { developer, boards = developer, now = Date.now() } = {}) {
+  const offered = topicsFor({ developer, boards });
   const requested = Array.isArray(args.topics) && args.topics.length ? args.topics.map(String) : [...CONTRACT.defaultTopics];
   const unknown = requested.filter((topic) => !offered.includes(topic));
   if (unknown.length) throw new Error(`relay_guide has no ${unknown.join(", ")} part here. Its parts are: ${offered.join(", ")}.`);
@@ -202,10 +206,10 @@ function unread(items, now) {
  * without a receipt gets the general guide attached, or on a session board
  * result a short pointer to it.
  */
-async function callWithGuides(name, args, run, { developer, now = Date.now(), reading = async () => [] } = {}) {
+async function callWithGuides(name, args, run, { developer, boards = developer, now = Date.now(), reading = async () => [] } = {}) {
   const channel = developer ? "dev" : "prod";
   const { guideReceipt, boardReadReceipt, ...toolArgs } = args || {};
-  if (name === "relay_guide") return guideResult(args, { developer, now });
+  if (name === "relay_guide") return guideResult(args, { developer, boards, now });
   const checked = checkGuideReceipt(guideReceipt, now);
   const held = checked.topics || null;
   const required = requirementFor(name, toolArgs);
@@ -224,7 +228,9 @@ async function callWithGuides(name, args, run, { developer, now = Date.now(), re
   const extra = [];
   const told = unread(items, now);
   if (told.length) extra.push(READING.agentReadingText(told));
-  if (name === "relay_board" && String(toolArgs.action || "read") === "read") {
+  // relay_session_updates reads the board too, unless it did not answer.
+  const updatesBoard = name === "relay_session_updates" && result.content.some((item) => String(item?.text || "").includes('"boardRulesVersion":'));
+  if (updatesBoard || (name === "relay_board" && String(toolArgs.action || "read") === "read")) {
     extra.push(`boardReadReceipt: ${mintBoardReadReceipt(now)}\n\nPass it to relay_board_post; it lasts two hours.`);
   }
   // An unescaped "sessionBoard" key: relay_session_updates brought a board too.

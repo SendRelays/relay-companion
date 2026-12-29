@@ -330,6 +330,29 @@ const SETTINGS = [
     raises: (_current, next) => next === true,
   },
   {
+    id: "session_boards",
+    label: "Session boards",
+    where: "You › Session boards",
+    description: "Whether this person's Claude Code and Codex sessions, on every computer, see each other's work on session boards and leave each other notes. On, Relay keeps their sessions' titles, the folders and files they work in, and what they post. Off, nothing about their sessions is sent. A change reaches sessions started after it.",
+    confirmNote: "Relay then keeps your AI sessions' titles, the folders and files they work in, and what they post. Your contacts can't see any of it. A note from one session can wake another that has finished.",
+    type: "boolean",
+    scope: "account",
+    // Hidden from an API that has no such choice yet.
+    available: (ctx) => ctx.features?.sessionBoardsOffered === true,
+    read: async (ctx) => {
+      // The features a session holds date from its start: ask the account.
+      const live = await Promise.resolve(ctx.client?.agentSettings?.()).catch(() => null);
+      return typeof live?.sessionBoards === "boolean" ? live.sessionBoards : ctx.features?.sessionBoards === true;
+    },
+    write: async (ctx, value) => {
+      if (typeof ctx.client?.updateAgentSettings !== "function") throw new Error("Relay is not connected, so this could not be changed.");
+      await ctx.client.updateAgentSettings({ sessionBoards: value === true });
+      // The background service watches this and follows at once.
+      patchDevice({ sessionBoardsSetAt: new Date().toISOString() }, ctx.options);
+    },
+    raises: (_current, next) => next === true,
+  },
+  {
     id: "show_automatically",
     label: "Show Relay automatically",
     where: "You › Notifications (Menu bar only turns it off)",

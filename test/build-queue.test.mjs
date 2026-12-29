@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildHolds } from "../src/build-files.js";
 import { memoryLeft, memoryTally, watchMemory } from "../src/build-memory.js";
-import { buildKey, currentBuilds, launchPlan, parseBuildArgs, turnFor } from "../src/build-queue.js";
+import { buildKey, currentBuilds, launchPlan, memoryKey, parseBuildArgs, turnFor } from "../src/build-queue.js";
 
 const queueModule = new URL("../src/build-queue.js", import.meta.url).href;
 const relayBin = fileURLToPath(new URL("../bin/relay.js", import.meta.url));
@@ -252,7 +252,7 @@ test("measured builds of different projects overlap when both fit, and one not m
   const fresh = await ask(second.root, ["--fresh"], { ms: 10, used: GB }).done;
   await big.done;
   assert.deepEqual(order().slice(from + 4), ["start", "end", "start", "end"]);
-  assert.match(fresh.output, /has not measured this exact command/);
+  assert.match(fresh.output, /has not measured this build yet/);
 });
 
 test("whose turn it is", () => {
@@ -362,6 +362,34 @@ test("two builds are the same only with the same folder, command and compiler se
   assert.notEqual(key(["cargo", "build"]), key(["cargo", "build"], { cwd: "/other" }));
   assert.notEqual(key(["cargo", "build"]), key(["cargo", "build"], { env: { RUSTFLAGS: "-Cdebuginfo=0" } }));
   assert.equal(key(["cargo", "build"]), key(["cargo", "build"], { env: { CLAUDE_CODE_SESSION_ID: "x" } }));
+});
+
+test("a build is known by its memory whatever temporary folder a session keeps its files in", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-memory-key-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = (session, name, text) => {
+    const at = path.join(root, session, name);
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    if (text !== undefined) fs.writeFileSync(at, text);
+    return at;
+  };
+  const key = (...args) => memoryKey({ command: ["tool", ...args], cwd: "/game", env: {} });
+  const log = (session) => file(session, "web.log");
+
+  assert.equal(key("-target", "WebGL", "-logFile", log("one")), key("-target", "WebGL", "-logFile", log("two").replaceAll("\\", "/")));
+  assert.equal(key(`--out=${file("one", "winout")}`), key(`--out=${file("two", "winout")}`));
+  assert.notEqual(key("-target", "WebGL", "-logFile", log("one")), key("-target", "Android", "-logFile", log("one")));
+  assert.notEqual(key(file("one", "small")), key(file("one", "large")), "the last name still counts");
+
+  const script = (session, text) => file(session, "release.ps1", text);
+  const first = key("-File", script("one", `build > "${log("one")}"`));
+  assert.equal(first, key("-File", script("two", `build > "${log("two")}"`)), "the same script, writing to its own session's folder");
+  assert.notEqual(first, key("-File", script("three", "build everything")), "another script of the same name");
+
+  const plain = { command: ["cargo", "build", "--release"], cwd: "/game", env: {} };
+  assert.equal(memoryKey(plain), buildKey(plain), "what was measured before still counts");
+  const [one, two] = ["one", "two"].map((session) => buildKey({ command: ["tool", log(session)], cwd: "/game", env: {} }));
+  assert.notEqual(one, two, "a finished build is reused only for the exact command");
 });
 
 test("the build's own options are never read as Relay's", () => {

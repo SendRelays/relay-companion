@@ -13,7 +13,7 @@ const ORDINARY_USER = { id: "usr_test", accountKind: "human", isDeveloper: false
 const DEVELOPER_SURFACES = {
   developerAccount: true, taskExecution: true,
   topics: true, peopleMentions: true, agentMentions: true,
-  relayWork: true, sessionBoards: true, messageMutations: true,
+  relayWork: true, sessionBoards: true, sharedBoards: true, aiSessions: true, sessionBoardsOffered: false, sessionBoardsAsk: false, sessionBoardsWelcome: false, messageMutations: true,
 };
 // Editing and deleting one's own sent messages ship to every account on every
 // channel (David, 2026-09-17), so the flag reads true on both rows.
@@ -21,14 +21,14 @@ const DEVELOPER_SURFACES = {
 const ORDINARY_SURFACES = {
   developerAccount: false, taskExecution: false,
   topics: false, peopleMentions: true, agentMentions: false,
-  relayWork: false, sessionBoards: false, messageMutations: true,
+  relayWork: false, sessionBoards: false, sharedBoards: false, aiSessions: false, sessionBoardsOffered: false, sessionBoardsAsk: false, sessionBoardsWelcome: false, messageMutations: true,
 };
 // The developer-account tier (Shane and David, 2026-09-21): on staging and
 // production a developer keeps the ordinary product surface except for the
 // capabilities that ride the role alone. Native Execute is the first.
 // The developer-account tier: the role on every deployment (Task Execute
 // 2026-09-21; Topics and session boards 2026-12-01).
-const PRODUCTION_DEVELOPER_SURFACES = { ...ORDINARY_SURFACES, developerAccount: true, taskExecution: true, topics: true, sessionBoards: true };
+const PRODUCTION_DEVELOPER_SURFACES = { ...ORDINARY_SURFACES, developerAccount: true, taskExecution: true, topics: true, sessionBoards: true, sharedBoards: true, aiSessions: true };
 
 test("developer capabilities require both the server-owned role and a non-production environment", async () => {
   assert.deepEqual(productFeatures({ env: { NODE_ENV: "development" }, user: ORDINARY_USER }), {
@@ -119,7 +119,8 @@ test("developer status brings the complete Task substrate on dev but never Cowor
       topics: features.topics, peopleMentions: features.peopleMentions, agentMentions: features.agentMentions,
       developerAccount: features.developerAccount, taskExecution: features.taskExecution,
       relayWork: features.relayWork,
-      sessionBoards: features.sessionBoards, messageMutations: features.messageMutations,
+      sessionBoards: features.sessionBoards, sharedBoards: features.sharedBoards, aiSessions: features.aiSessions,
+      sessionBoardsOffered: features.sessionBoardsOffered, sessionBoardsAsk: features.sessionBoardsAsk, sessionBoardsWelcome: features.sessionBoardsWelcome, messageMutations: features.messageMutations,
     },
     DEVELOPER_SURFACES,
   );
@@ -136,7 +137,8 @@ test("an explicit production environment wins over a local API URL, so the clone
       topics: clone.topics, peopleMentions: clone.peopleMentions, agentMentions: clone.agentMentions,
       developerAccount: clone.developerAccount, taskExecution: clone.taskExecution,
       relayWork: clone.relayWork,
-      sessionBoards: clone.sessionBoards, messageMutations: clone.messageMutations,
+      sessionBoards: clone.sessionBoards, sharedBoards: clone.sharedBoards, aiSessions: clone.aiSessions,
+      sessionBoardsOffered: clone.sessionBoardsOffered, sessionBoardsAsk: clone.sessionBoardsAsk, sessionBoardsWelcome: clone.sessionBoardsWelcome, messageMutations: clone.messageMutations,
     },
     ORDINARY_SURFACES,
   );

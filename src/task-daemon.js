@@ -7,7 +7,7 @@ import { createDaemonComponents, runningComponents } from "./daemon-components.j
 import { startRecoveryMaintenance } from "./recovery-maintenance.js";
 import { startApplicationMaintenance } from "./application-maintenance.js";
 import { startPillSupervisor } from "./pill-supervisor.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { RelayClient, relayTransportHealth, secureRelayApiUrl } from "./client.js";
 import { hasActiveTurns, readTaskLedger, writeTaskLedger } from "./runtime.js";
@@ -34,6 +34,7 @@ import { executionEnabled } from "./native-task-launch.js";
 import { AUTO_EXECUTE_BUSY_MS, AUTO_EXECUTE_IDLE_MS, autoExecuteTick } from "./auto-execute.js";
 import { AGENT_CHAT_IDLE_MS, agentChatTick } from "./agent-chat.js";
 import { productFeatures } from "./product-features.js";
+import relaySettings from "./relay-settings.cjs";
 import { startRunsHere } from "./task-run-here.js";
 import { migratePersistedContentFields } from "./content-field-migration.js";
 import { startReleaseTidy } from "./release-tidy.js";
@@ -560,14 +561,13 @@ function sendFirstScan() {
 
 // The session controller — publish this machine's session directory, then
 // claim and execute remote session operations — is the substrate under
-// relay_ai_sessions / relay_ai_session. On the product row it shares with
-// Tasks (prod v1: send · receive · open — Sven, 2026-08-17) it is off
-// for ordinary accounts: nothing is uploaded, nothing is listened for, the
-// receiver loop is all that runs. A tick never throws either way: session
+// session boards, their notes, and relay_ai_sessions / relay_ai_session. It is
+// off until the person turns session boards on: nothing is uploaded, nothing
+// is listened for, the receiver loop is all that runs. A tick never throws either way: session
 // directory failure must never stop ordinary Relay delivery or a developer's
 // Task runtime while a new API release rolls through.
 export async function sessionControllerTick({ client, log, features, run = runSessionDirectoryOnce } = {}) {
-  // AI sessions are part of Agents, for developer accounts on any build. A
+  // Sessions are uploaded only while the person has session boards on. A
   // Task run asked for from another device needs only the Execute tier, so
   // those accounts still answer Task operations everywhere, without the scan.
   const tasksOnly = Boolean(features && features.sessionBoards === false);
@@ -647,14 +647,38 @@ export async function taskCheckInTick({ client, log, features, sweep = runTaskCh
 
 function daemonProductFeatures(log, user) {
   const features = productFeatures({ env: process.env, config: readConfig(), apiUrl: apiUrl(), user });
-  // The gate covers a developer-only extra. Say what stays on: a reader who
+  // The gate covers session boards. Say what stays on: a reader who
   // meets this line while debugging an agent must not read it as "your Relay
   // tools were removed" — ordinary MCP tools and delivery are untouched.
-  if (!features.sessionBoards) log("remote session operations off (developer-only feature); ordinary Relay tools and delivery unaffected");
+  if (!features.sessionBoards) log("session boards are off for this account, so nothing about its AI sessions is sent; ordinary Relay tools and delivery unaffected");
   return features;
 }
 
 const ACCOUNT_FEATURE_REFRESH_MS = 5 * 60 * 1000;
+
+/**
+ * True once after the person flips session boards on this computer (the time is
+ * in settings.json), so the daemon starts or stops sending sessions at once
+ * rather than at its next five-minute refresh. One stat a tick.
+ */
+export function sessionBoardsSwitch({ settings = relaySettings } = {}) {
+  let mtime = -1;
+  let seen = null;
+  return function changed() {
+    try {
+      const next = statSync(settings.settingsPath()).mtimeMs;
+      if (next === mtime) return false;
+      mtime = next;
+      const at = String(settings.readStore().sessionBoardsSetAt || "");
+      const flipped = seen !== null && at !== seen;
+      seen = at;
+      return flipped;
+    } catch {
+      if (seen === null) seen = "";
+      return false;
+    }
+  };
+}
 
 async function refreshDaemonProductFeatures(client, current, log) {
   try {
@@ -1032,6 +1056,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
   // the recovery check can tell "waiting on the network" from "stuck"
   // (2026-12-11: a patchy connection stalled this loop and Relay restarted).
   let featureRefresh = null;
+  const boardsSwitched = sessionBoardsSwitch();
   // A step the loop must wait for is named, so a stall says what it waited on.
   const during = (name, operation) => (typeof health?.during === "function" ? health.during(name, operation) : operation());
   let topicsPolledAt = 0;
@@ -1052,7 +1077,7 @@ export async function runReceiverLoop({ client, me, intervalMs = 4000, log = () 
       features = getFeatures(log, rebound.user);
       meId = rebound.user?.id || "";
       featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
-    } else if (Date.now() >= featureRefreshAt && !featureRefresh) {
+    } else if (!featureRefresh && (boardsSwitched() || Date.now() >= featureRefreshAt)) {
       featureRefreshAt = Date.now() + ACCOUNT_FEATURE_REFRESH_MS;
       const refreshedFrom = features;
       featureRefresh = Promise.resolve()

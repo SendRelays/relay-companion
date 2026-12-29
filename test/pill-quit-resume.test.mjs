@@ -165,7 +165,7 @@ test("nothing shows the pill or saves it as open once Quit Relay has started", (
   // Anything these functions touch past their quit guard is undefined here and throws.
   const pill = new Function("saved", `
     let quittingRelay = false, dismissed = false, minimizedAway, attentionLatched, pillHidden, soundsMuted, notifyStyle;
-    let onboardingVersions, onboardingAgents, networkOnboardingCompleted, networkOnboardingPresented, setupConnections;
+    let onboardingVersions, onboardingAgents, networkOnboardingCompleted, networkOnboardingPresented, boardsIntroRaisedFor, setupConnections;
     let lastPrefsSerialized = "";
     const presentedRelayIds = new Set(), activeAttentionIds = new Set(), dismissSnoozedIds = new Set(), attentionQueue = new Map();
     const attention = { saveQueue: (_queue, prefs) => prefs }, perf = { inc() {} }, OVERLAY_PREFS_PATH = "";

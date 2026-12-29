@@ -29,6 +29,7 @@ const { createAgentConnections } = require("./agent-connections.cjs");
 const { createOrgRepoSync } = require("./org-repos.cjs");
 const { createNetworkOnboarding } = require("./network-onboarding.cjs");
 const { createTeachingTelemetry } = require("./teaching-telemetry.cjs");
+const { createBoardsIntro } = require("./boards-intro.cjs");
 const { createViewTelemetry } = require("./view-telemetry.cjs");
 // What people do with the inbox's Five ways card, for engagement telemetry.
 const teachingTelemetry = createTeachingTelemetry({
@@ -361,6 +362,17 @@ let attentionLatched = overlayPrefs.attentionLatched === true;
 // Both default false, so every install that predates them is untouched.
 let pillHidden = overlayPrefs.pillHidden === true;
 let soundsMuted = overlayPrefs.soundsMuted === true;
+// The accounts Relay has brought itself up for, once each, to offer session
+// boards (boards-intro.cjs).
+let boardsIntroRaisedFor = Array.isArray(overlayPrefs.boardsIntroRaisedFor) ? overlayPrefs.boardsIntroRaisedFor.map(String) : [];
+const boardsIntro = createBoardsIntro({
+  raisedFor: boardsIntroRaisedFor,
+  remember(ids) { boardsIntroRaisedFor = ids; writeOverlayPrefs(); },
+  async send(event, context) {
+    if (process.env.RELAY_OVERLAY_TEST === "1" || !deviceToken()) return;
+    await (await relayClient()).onboardingEvent(event, "companion_inbox", context);
+  },
+});
 // Settings → Notifications → "New messages": which arrivals present a banner.
 // "all" (every message), "direct" (direct messages, mentions and Tasks; busy
 // groups only count) or "count" (nothing pops up; the count still moves).
@@ -605,6 +617,7 @@ function writeOverlayPrefs() {
       onboardingAgents,
       networkOnboardingCompleted,
       networkOnboardingPresented,
+      boardsIntroRaisedFor,
       setupConnections,
       presentedRelayIds: [...presentedRelayIds],
       activeAttentionIds: [...activeAttentionIds],
@@ -1488,6 +1501,7 @@ function resetAccountViewCaches() {
   linkChatsCache = null;
   linkChatsUnsupportedUntil = 0;
   teachingTelemetry.reset();
+  boardsIntro.reset();
   sentLoadedOnce = null;
   contactsCache = [];
   contactsFingerprint = "";
@@ -10137,6 +10151,59 @@ function showForGuide() {
   syncTray();
   writePillStatus();
 }
+// The card that offers session boards is ready in the window: bring Relay up
+// for it, one time. "Keep Relay hidden" is not turned off: this opens Relay as a
+// click on its icon would, and putting it away hides it again.
+function raiseForBoardsIntro() {
+  if (!win || win.isDestroyed() || quittingRelay) return false;
+  const user = account();
+  const raise = boardsIntro.raise(user.userId, {
+    ask: currentProductFeatures().sessionBoardsAsk,
+    welcome: currentProductFeatures().sessionBoardsWelcome,
+    away: userIsAway(),
+    busy: Boolean(currentShow) || onboardingVersionFor() < COMPANION_ONBOARDING_VERSION,
+    onScreen: win.isVisible() && !dismissed,
+    keptHidden: pillHidden,
+  });
+  if (!raise) return false;
+  if (pillHidden) explicitlyOpened = true;
+  showForGuide();
+  return true;
+}
+ipcMain.handle("relay:boardsIntroReady", (event) => fromRelayWindow(event) && raiseForBoardsIntro());
+ipcMain.on("relay:boardsIntroEvent", (event, name) => {
+  if (fromRelayWindow(event) && (name === "card_shown" || name === "welcome_shown")) boardsIntro.record(name);
+});
+// Someone who had boards already is done with the introduction.
+ipcMain.handle("relay:boardsWelcomed", async (event, opened) => {
+  if (!fromRelayWindow(event)) return { ok: false };
+  boardsIntro.record(opened === true ? "welcome_opened" : "welcome_closed");
+  try {
+    await (await relayClient()).updateAgentSettings({ sessionBoardsWelcomed: true });
+    await refreshAccountProductFeatures();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: (error && error.message) || String(error) };
+  }
+});
+// The person's answer on the card, or the switch in You.
+ipcMain.handle("relay:setSessionBoards", async (event, on, from) => {
+  if (!fromRelayWindow(event)) return { ok: false };
+  const card = from === "card";
+  try {
+    const client = await relayClient();
+    // Straight to the account: "Not now" is an answer even though boards were
+    // off already, and an unchanged setting would not be written.
+    await client.updateAgentSettings({ sessionBoards: on === true });
+    saveDeviceSetting({ sessionBoardsSetAt: new Date().toISOString() });
+    boardsIntro.record(card ? (on === true ? "card_turned_on" : "card_declined") : on === true ? "setting_on" : "setting_off");
+    await refreshAccountProductFeatures();
+    return { ok: true, sessionBoards: on === true };
+  } catch (error) {
+    if (card) boardsIntro.record("card_failed");
+    return { ok: false, error: (error && error.message) || String(error), sessionBoards: currentProductFeatures().sessionBoards };
+  }
+});
 ipcMain.on("relay:guideShow", (event) => { if (fromRelayWindow(event)) showForGuide(); });
 ipcMain.handle("relay:cloud", async (event, method, ...args) => {
   if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
@@ -10839,11 +10906,11 @@ ipcMain.handle("relay:contactsSearch", (_e, q) => groupCall((c) => c.searchConta
 // (docs/CLOUD_SESSION_RELAY_PLAN.md, section 11). Thin proxies over the API
 // behind the sessionBoards row. The four writes name this app relay-app in
 // the client; the API accepts a person's act from this device only then.
-// Failures carry the server's code (person_required, developer_account_required,
+// Failures carry the server's code (person_required, session_boards_off,
 // not_found) so the renderer can say what happened.
 const sessionBoardCall = async (fn) => {
   if (currentProductFeatures().sessionBoards !== true) {
-    return { ok: false, error: "Sessions are available only to Relay developer accounts on dev.", code: "developer_account_required" };
+    return { ok: false, error: "Session boards are off. Turn them on in You.", code: "session_boards_off" };
   }
   try {
     const client = await relayClient();
@@ -11394,7 +11461,7 @@ ipcMain.handle("relay:setSetting", async (_event, id, value) => {
   try {
     // milestone_relays is held on the account: the pill writes it there too.
     const context = settingsContext();
-    if (id === "milestone_relays") context.client = await relayClient();
+    if (id === "milestone_relays" || id === "session_boards") context.client = await relayClient();
     const result = await relaySettings.setSetting(context, id, value, { actor: "person" });
     onSettingsFileChanged();
     return { ok: true, ...result, milestoneRelays: milestoneRelaysEnabled(), sendDiagnostics: diagnosticsEnabled() };

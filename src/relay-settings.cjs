@@ -9,16 +9,15 @@
 //
 // Local values live in ~/.relay/settings.json. The pill writes it, agents
 // write it (through the MCP server, a different process) and the pill watches
-// it, so an agent's change reaches an open pill within a second or two. There
-// is no cross-process lock: the only one Relay has resolves a process identity
-// through PowerShell on Windows, far too slow for the pill's main thread.
-// Every write instead re-reads the file and changes one key, so two writers
+// it, so an agent's change reaches an open pill within a second or two.
+// Only yes answers that also write Claude's settings are serialized here.
+// Other writes re-read the file and change one key, so two writers
 // lose an update only if they land within the same few milliseconds, on
 // settings a person changes by hand.
 //
 // What an agent may do, per change, is one of three answers:
 //   agent      it applies at once and the agent tells the person;
-//   confirm    the agent asks and the pill shows the person Allow / Not now;
+//   confirm    the pill asks, or for Claude messages the person answers in chat;
 //   pill_only  the agent tells the person where to find it.
 // The rule is the direction of the change. An agent can always make agents
 // do less; it cannot give agents more freedom on its own, because the tool
@@ -30,6 +29,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { atomicWriteJsonSync } = require("./atomic-json.cjs");
+const { withJsonLockStrict } = require("./state-lock.cjs");
 const relayRules = require("../bootstrap/relay-rules.cjs");
 const claudeInbound = require("./claude-inbound.cjs");
 
@@ -451,7 +451,7 @@ const SETTINGS = [
     raises: (_current, next) => next === true,
     yesInChat: claudeInbound.QUESTION,
     changedNote: "Claude now delivers messages from other sessions and programs on this computer to every Claude session here, including ones that skip permission prompts.",
-    before: (ctx) => claudeInbound.inboundSetting(ctx.options),
+    applyWithUndo: (ctx, saveUndo) => claudeInbound.setAccept(true, ctx.options, "", saveUndo),
     undo: (ctx, before) => claudeInbound.setAccept(false, ctx.options, before),
   },
   taskMode("claude", "Claude Code"),
@@ -541,16 +541,7 @@ async function setSetting(ctx, id, rawValue, { actor = "agent", requestedBy = ""
       return { status: "declined", setting: setting.id, value: current };
     }
     if (mode === "confirm" && setting.yesInChat && personAnswer === "yes") {
-      const before = setting.before(ctx);
-      await setting.write(ctx, value);
-      updateStore((store) => {
-        settled(store, setting.id, true);
-        store.changes = [...recentChanges(store).filter((item) => item.setting !== setting.id), {
-          id: `chg_${crypto.randomBytes(6).toString("hex")}`,
-          setting: setting.id, label: setting.label, type: setting.type, value, valueLabel: valueLabel(setting, value), before,
-          note: setting.changedNote, requestedBy: String(requestedBy || "").slice(0, 60) || "An agent", changedAt: new Date().toISOString(),
-        }];
-      }, ctx.options);
+      if (!applyChatAnswer(ctx, setting, value, requestedBy)) return { status: "unchanged", setting: setting.id, value };
       return { status: "changed", setting: setting.id, value, previous: current, where: setting.where, ...(setting.outsideApp ? { outsideApp: true } : {}), undoShown: true };
     }
     if (mode === "confirm") {
@@ -565,6 +556,35 @@ async function setSetting(ctx, id, rawValue, { actor = "agent", requestedBy = ""
     updateStore((store) => { store.changes = recentChanges(store).filter((item) => item.setting !== setting.id); }, ctx.options);
   }
   return { status: "changed", setting: setting.id, value, previous: current, where: setting.where, ...(setting.outsideApp ? { outsideApp: true } : {}) };
+}
+
+// Two agents can pass on the same yes. Only the first should save Undo,
+// and it must be on disk before Claude starts accepting messages.
+function applyChatAnswer(ctx, setting, value, requestedBy) {
+  const file = settingsPath(ctx.options);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const result = withJsonLockStrict(file, () => {
+    const id = `chg_${crypto.randomBytes(6).toString("hex")}`;
+    let saved = false;
+    try {
+      return setting.applyWithUndo(ctx, (before) => {
+        updateStore((store) => {
+          settled(store, setting.id, true);
+          store.changes = [...recentChanges(store).filter((item) => item.setting !== setting.id), {
+            id, setting: setting.id, label: setting.label, type: setting.type, value, valueLabel: valueLabel(setting, value), before,
+            note: setting.changedNote, requestedBy: String(requestedBy || "").slice(0, 60) || "An agent", changedAt: new Date().toISOString(),
+          }];
+        }, ctx.options);
+        saved = true;
+      });
+    } catch (error) {
+      // Claude's write failed. Do not show a change that never happened.
+      if (saved) updateStore((store) => { store.changes = recentChanges(store).filter((item) => item.id !== id); }, ctx.options);
+      throw error;
+    }
+  });
+  if (!result.ok) throw new Error("Relay could not save Undo. Claude's settings have not changed.");
+  return result.value;
 }
 
 function valueLabel(setting, value) {
@@ -629,7 +649,8 @@ function recentChanges(store) {
 
 /** The person's answer to such a notice: Undo puts back what was there before. */
 async function answerChange(ctx, changeId, undo) {
-  const change = recentChanges(readStore(ctx.options)).find((item) => item.id === changeId);
+  // A locked file is not an expired notice. Let the pill offer another try.
+  const change = recentChanges(readStoreForWrite(ctx.options)).find((item) => item.id === changeId);
   if (!change) return { status: "expired" };
   if (undo) await findSetting(ctx, change.setting).undo(ctx, change.before);
   updateStore((store) => {
@@ -663,6 +684,7 @@ module.exports = {
   pendingRequests,
   pillSnapshot,
   readStore,
+  readStoreForWrite,
   savePillChoices,
   setSetting,
   settingsPath,

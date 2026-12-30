@@ -15,7 +15,7 @@
 .frt-k { font-family:var(--mono); font-size:9.5px; letter-spacing:.13em; text-transform:uppercase; color:var(--brand-anthropic); }
 .frt-skip { appearance:none; border:0; background:none; padding:2px 4px; margin:-2px -4px; border-radius:6px; font:inherit; font-size:11px; color:var(--muted-2); cursor:pointer; }
 .frt-skip:hover { color:var(--ink); background:var(--wash-2); }
-.frt-skip:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+.frt-skip:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
 .frt-text { position:relative; margin-top:5px; }
 .frt-in.frt-out { position:absolute; left:0; right:0; top:0; pointer-events:none; animation:frt-out .26s cubic-bezier(.22,1,.28,1) both; }
 .frt-in.frt-enter { animation:frt-in .52s cubic-bezier(.22,1,.28,1) .14s both; }
@@ -32,7 +32,7 @@
   transition:transform .16s cubic-bezier(.22,1,.28,1), filter .16s; }
 .frt-go:hover { filter:brightness(1.06); }
 .frt-go:active { transform:scale(.97); }
-.frt-go:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+.frt-go:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
 .frt-go span { font-size:14px; line-height:1; transform:translateY(-.5px); }
 @media (prefers-reduced-motion:reduce) {
   .frt-in.frt-out, .frt-in.frt-enter { animation:none; }

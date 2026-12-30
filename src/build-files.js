@@ -7,6 +7,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -97,11 +98,28 @@ export function changedBetween(before, after) {
 
 /** The names a session gave with --mine, relative to the checkout; "" is the whole of it. */
 export function relativeToRoot(given, { root, cwd }) {
+  const inside = (from, full) => {
+    const relative = path.relative(from, full).replace(/\\/g, "/");
+    return relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) ? null : relative;
+  };
   return given.map((name) => {
-    const relative = path.relative(root, path.resolve(cwd, name)).replace(/\\/g, "/");
-    if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) throw new Error(`${name} is outside this checkout`);
+    const full = path.resolve(cwd, name);
+    // git names the real folder, also for a session that came in through a link to it.
+    const relative = inside(root, full) ?? inside(realFolder(root), realFolder(full));
+    if (relative === null) throw new Error(`${name} is outside this checkout`);
     return relative;
   });
+}
+
+/** A path with the links in its folders followed. A deleted file, or a link that is itself the file, keeps its name. */
+function realFolder(full) {
+  const parent = path.dirname(full);
+  if (parent === full) return full;
+  try {
+    const real = realpathSync.native(full);
+    if (statSync(real).isDirectory()) return real;
+  } catch { /* deleted */ }
+  return path.join(realFolder(parent), path.basename(full));
 }
 
 export function coveredBy(name, owned) {

@@ -7,15 +7,15 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildHolds } from "../src/build-files.js";
+import { buildHolds, relativeToRoot } from "../src/build-files.js";
 import { memoryLeft, memoryTally, watchMemory } from "../src/build-memory.js";
-import { buildKey, currentBuilds, launchPlan, memoryKey, parseBuildArgs, turnFor } from "../src/build-queue.js";
+import { buildKey, currentBuilds, ensureBuildLauncher, launchPlan, memoryKey, parseBuildArgs, turnFor } from "../src/build-queue.js";
 
 const queueModule = new URL("../src/build-queue.js", import.meta.url).href;
 const relayBin = fileURLToPath(new URL("../bin/relay.js", import.meta.url));
 
 // Stands in for a compiler: takes a while, reads a.txt and b.txt, writes out.txt.
-const COMPILER = `
+const compilerScript = (afterWrite = "") => `
 const fs = require("node:fs");
 const log = (line) => fs.appendFileSync(process.env.TEST_LOG, line + "\\n");
 log("start " + process.cwd());
@@ -23,6 +23,7 @@ const parts = ["a.txt", "b.txt"].map((name) => { try { return fs.readFileSync(na
 setTimeout(() => {
   fs.mkdirSync("target", { recursive: true });
   fs.writeFileSync("target/out.txt", parts.join("|"));
+  ${afterWrite}
   console.log("compiled " + parts.join("|"));
   log("end " + process.cwd());
   process.exit(parts[0].includes("broken") ? 3 : 0);
@@ -46,7 +47,7 @@ function workspace(t, name = "game") {
     const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, stdio: "ignore", windowsHide: true });
     git("init", "-q");
     fs.writeFileSync(path.join(root, ".gitignore"), "target/\n");
-    fs.writeFileSync(path.join(root, "compile.cjs"), COMPILER);
+    fs.writeFileSync(path.join(root, "compile.cjs"), compilerScript());
     fs.writeFileSync(path.join(root, "a.txt"), "a1");
     fs.writeFileSync(path.join(root, "b.txt"), "b1");
     git("add", ".");
@@ -56,12 +57,12 @@ function workspace(t, name = "game") {
   const env = { ...process.env, RELAY_HOME: home, TEST_LOG: log };
   for (const key of Object.keys(env)) if (/^(?:CLAUDE|CODEX|RELAY_BUILD)/.test(key)) delete env[key];
   /** Ask as a session would. Memory is reported as left, so the test does not depend on this computer's. */
-  const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, roomWaitMs = 600_000 } = {}) => {
+  const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, roomWaitMs = 600_000, extraEnv = {} } = {}) => {
     const script = `import { requestBuild, parseBuildArgs } from ${JSON.stringify(queueModule)};
       const free = JSON.parse(process.env.TEST_FREE);
       const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { roomPollMs: 100, bytesLeft: async () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: (pid, { onLook }) => { onLook(${used}, 64 * 1024 ** 3); return { stop: () => ${used} }; } });
       process.stderr.write("RESULT " + JSON.stringify(result) + "\\n");`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms)], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free) }, windowsHide: true });
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms)], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free), ...extraEnv }, windowsHide: true });
     running.add(child);
     let output = "";
     child.stdout.on("data", (chunk) => { output += chunk; });
@@ -96,7 +97,7 @@ test("builds in different projects run one at a time", async (t) => {
 
 test("sessions that ask for the same build together share one, and all get its result", async (t) => {
   const { first, ask, events } = workspace(t);
-  const results = await Promise.all([1, 2, 3].map(() => ask(first.root, [], { ms: 1_500 }).done));
+  const results = await Promise.all([[], ["--check"], ["--out", "target/out.txt"]].map((options) => ask(first.root, options, { ms: 1_500 }).done));
   assert.equal(starts(events()), 1);
   assert.deepEqual(results.map((result) => result.how).sort(), ["built", "joined", "joined"]);
   for (const result of results) assert.match(result.output, /compiled a1\|b1/);
@@ -157,6 +158,40 @@ test("a file that changes during a build does not count as in it", async (t) => 
   assert.equal(result.how, "built");
 });
 
+test("a failed repeat check supersedes an older pass for the same files", async (t) => {
+  const { first, ask, events } = workspace(t);
+  // The same test can start failing without any source edits.
+  first.write("compile.cjs", compilerScript('if (fs.existsSync("target/fail")) process.exit(3);'));
+  const check = ["--check"];
+  assert.equal((await ask(first.root, check).done).exitCode, 0);
+  first.write("target/fail", "");
+  assert.equal((await ask(first.root, [...check, "--fresh"]).done).exitCode, 3);
+  const retry = await ask(first.root, check).done;
+  assert.deepEqual([retry.how, retry.exitCode], ["built", 3]);
+  fs.unlinkSync(path.join(first.root, "target/fail"));
+  assert.equal((await ask(first.root, check).done).exitCode, 0);
+  assert.equal((await ask(first.root, check).done).how, "reused");
+  assert.equal(starts(events()), 4);
+});
+
+test("a session joining a build checks that its requested output survived", async (t) => {
+  const { first, ask, events, until } = workspace(t);
+  // The first caller only wants a check. Its output is moved away once.
+  first.write("compile.cjs", compilerScript(`
+    if (!fs.existsSync("target/first.txt")) fs.renameSync("target/out.txt", "target/first.txt");
+  `));
+  const timing = { ms: 2000 };
+  const running = ask(first.root, ["--check"], timing);
+  await until(() => starts(events()) === 1, "the build starting");
+  const joiner = ask(first.root, ["--out", "target/out.txt"], timing);
+  await until(() => /same build is running/.test(joiner.output()), "the second session joining");
+  assert.equal((await running.done).exitCode, 0);
+  const result = await joiner.done;
+  assert.deepEqual([result.how, result.exitCode], ["built", 0]);
+  assert.equal(fs.readFileSync(path.join(first.root, "target/out.txt"), "utf8"), "a1|b1");
+  assert.equal(starts(events()), 2);
+});
+
 test("a failed build is shared with those waiting for it but never reused", async (t) => {
   const { first, ask, events, until } = workspace(t);
   first.write("a.txt", "broken");
@@ -196,6 +231,98 @@ test("a compiler that outlived its session keeps the turn, but another process w
   };
   assert.equal(await shown(spawnedAt), 1);
   assert.equal(await shown(spawnedAt - 3_600_000), 0);
+});
+
+test("sessions with temporary folders of their own find each other, and each keeps its place", async (t) => {
+  const { base, project, ask, events, until } = workspace(t);
+  const session = (name) => {
+    const own = path.join(base, `tmp-${name}`);
+    fs.mkdirSync(own);
+    return ask(project(name).root, [], { ms: 3_000, extraEnv: { TMPDIR: own, TEMP: own, TMP: own } });
+  };
+  const all = [session("one")];
+  await until(() => starts(events()) === 1, "the first build starting");
+  all.push(session("two"));
+  await until(() => /waiting for a turn/.test(all[1].output()), "the second waiting");
+  all.push(session("three"));
+  const results = await Promise.all(all.map((one) => one.done));
+  assert.deepEqual(results.map((result) => [result.how, result.exitCode]), Array(3).fill(["built", 0]), results.map((result) => result.output).join("\n"));
+  assert.deepEqual(events().map((line) => line.replace(/ .*[\\/]/, " ")), ["one", "two", "three"].flatMap((name) => [`start ${name}`, `end ${name}`]));
+});
+
+test("a waiting build asks again when the queue is lost, and waits out a program that holds it", async (t) => {
+  const { home, first, project, ask, events, until } = workspace(t);
+  const second = project("other");
+  const queue = path.join(home, "builds", "queue.json");
+  const running = ask(first.root, [], { ms: 6_000 });
+  await until(() => starts(events()) === 1, "the first build starting");
+  const waiting = ask(second.root);
+  await until(() => /waiting for a turn/.test(waiting.output()), "the second waiting");
+  if (process.platform === "win32") {
+    // As a virus scanner does: nobody else may open it meanwhile.
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$file = [IO.File]::Open($env:HELD, 'Open', 'Read', 'None'); Start-Sleep -Milliseconds 1500; $file.Close()"], { env: { ...process.env, HELD: queue }, windowsHide: true });
+    assert.equal(starts(events()), 1);
+  }
+  await running.done;
+  assert.equal((await waiting.done).how, "built", waiting.output());
+
+  const again = ask(first.root, ["--fresh"], { ms: 3_000 });
+  await until(() => starts(events()) === 3, "another build starting");
+  const patient = ask(second.root, ["--fresh"]);
+  await until(() => /waiting for a turn/.test(patient.output()), "one waiting for it");
+  fs.writeFileSync(queue, "damaged");
+  assert.equal((await patient.done).how, "built", patient.output());
+  assert.equal((await again.done).exitCode, 0);
+});
+
+test("a helper that a build leaves running does not keep its turn", async (t) => {
+  const { base, first, ask } = workspace(t);
+  const pidFile = path.join(base, "helper.pid");
+  first.write("compile.cjs", `
+    const helper = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "inherit", windowsHide: true });
+    require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(helper.pid));
+    helper.unref();
+    process.stdout.write("x".repeat(300000) + "last words\\n", () => process.exit(4));
+  `);
+  const from = Date.now();
+  try {
+    const result = await ask(first.root).done;
+    assert.deepEqual([result.how, result.exitCode], ["built", 4]);
+    assert.match(result.output, /x{300000}last words/);
+    assert.ok(Date.now() - from < 30_000, "it waited for the helper");
+  } finally {
+    // Before the workspace is removed: on Windows a running helper holds its folder.
+    try { process.kill(Number(fs.readFileSync(pidFile, "utf8"))); } catch {}
+  }
+});
+
+test("a build started by the short command has the session's own environment", async (t) => {
+  const { home, first, env } = workspace(t);
+  const before = process.env.RELAY_HOME;
+  process.env.RELAY_HOME = home;
+  t.after(() => { if (before === undefined) delete process.env.RELAY_HOME; else process.env.RELAY_HOME = before; });
+  ensureBuildLauncher({ bin: relayBin });
+  const launcher = path.join(home, "bin", process.platform === "win32" ? "relay-build.cmd" : "relay-build");
+  // Set, it makes Electron run as Node: an Electron app's build or test could not start the app.
+  const seen = (own) => {
+    const from = { ...env, RELAY_BUILD_ID: "outer", ...own };
+    if (!own.ELECTRON_RUN_AS_NODE) delete from.ELECTRON_RUN_AS_NODE;
+    const plan = launchPlan([launcher, "--", process.execPath, "-p", "Object.keys(process.env).filter((name) => /ELECTRON/.test(name)).join()"], { env: from });
+    return execFileSync(plan.file, plan.args, { cwd: first.root, env: from, encoding: "utf8", windowsHide: true, ...plan.options, detached: false }).trim();
+  };
+  assert.equal(seen({}), "");
+  assert.equal(seen({ ELECTRON_RUN_AS_NODE: "1" }), "ELECTRON_RUN_AS_NODE");
+});
+
+test("a session's own files are known when it came in through a link to the folder", (t) => {
+  const { base, first } = workspace(t);
+  const link = path.join(base, "link");
+  fs.symlinkSync(first.root, link, "junction");
+  for (const given of ["a.txt", "gone/deleted.txt", path.join(link, "a.txt")]) {
+    assert.deepEqual(relativeToRoot([given], { root: first.root, cwd: link }), [given.startsWith("gone") ? given : "a.txt"]);
+  }
+  assert.deepEqual(relativeToRoot(["."], { root: first.root, cwd: link }), [""]);
+  assert.throws(() => relativeToRoot(["../log.txt"], { root: first.root, cwd: link }), /outside this checkout/);
 });
 
 test("a build waits for memory before it starts", async (t) => {

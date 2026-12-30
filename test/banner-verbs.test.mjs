@@ -120,7 +120,7 @@ test("the room's composer sits under the row from the start, and only while peek
   const wiring = between(inbox, "function wireBannerComposers(carriedDrafts = new Map())", "function bannerReplyNote(rowEl, message)");
   assert.match(wiring, /prepareMentionComposer\(field, \[\], carried \? carried\.value : ""\);/);
   assert.match(wiring, /dressComposer\(field, submit\);/);
-  assert.match(wiring, /if \(e\.key !== "Escape"\) return;/);
+  assert.match(wiring, /if \(e\.key !== "Escape" \|\| e\.isComposing\) return;/);
   assert.match(inbox, /const banner = field\.closest\("\.relay-arrival"\);\n\s+if \(banner\) return "banner:" \+ \(banner\.getAttribute\("data-thread"\) \|\| ""\);/);
 });
 

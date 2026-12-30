@@ -11,7 +11,7 @@ import words from "../overlay/cloud-words.cjs";
 
 const MODEL = "claude-sonnet-5-6";
 const TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"];
-const LIMIT_MS = 5 * 60_000;
+const LIMIT_MS = 10 * 60_000; // each repository Claude can’t reach takes another call
 
 /** What Relay Tasks is told each time a Task starts it. The person can read and edit it in Claude. */
 export const RELAY_TASKS_PROMPT = `You carry out Relay Tasks for me in the cloud. I set this up in the Relay app, and nobody is here to answer you while you work.
@@ -49,13 +49,22 @@ export function setupPrompt({ repositories, triggerId = "", relayUrl }) {
 2. ${triggerId ? `Call RemoteTrigger action update with trigger_id ${triggerId} and the body below. Only if that task no longer exists, use ${create} instead.` : `Call ${create}.`} Put the environment's id in place of ENVIRONMENT_ID and change nothing else.
 3. Look at mcp_connections in the answer. Find the one whose url is ${relayUrl}, or else another https address on sendrelays.com that ends in /mcp. If there is none, stop. If there are others beside it, call RemoteTrigger action update for the same task with the body {"mcp_connections": [{"connector_uuid": ..., "name": ..., "url": ...}]} holding only that one.
 
-If Claude refuses a call, stop: don't look for another way. Nobody reads your messages, so keep them to a word.
+If Claude refuses a call because it can't reach a repository, and names it, take only that repository out of sources and make the same call again. It names one at a time, so do this as often as it takes, and stop if none is left. The app shows the person which were left out. If Claude refuses for any other reason, stop: don't look for another way. Nobody reads your messages, so keep them to a word.
 
 ${body}`;
 }
 
 const isRelay = (url) => { try { const at = new URL(url); return at.protocol === "https:" && /(^|\.)sendrelays\.com$/.test(at.hostname) && /\/mcp\/?$/.test(at.pathname); } catch { return false; } };
 const lower = (list) => list.map((entry) => entry.toLowerCase()).sort();
+
+/** The repository Claude's refusal names, and its page for giving Claude access. */
+export function refusedRepository(message, repositories) {
+  const named = (String(message).replace(/https?:\/\/\S+/g, " ").match(/[\w.-]+\/[\w.-]+/g) || []).map((name) => name.replace(/\.+$/, "").toLowerCase());
+  const repo = repositories.find((entry) => named.includes(entry.toLowerCase()));
+  if (!repo) return null;
+  const [url = ""] = /https:\/\/claude\.ai\/customize\/connectors\/[^\s"<>]+/.exec(message) || [];
+  return { repo, url };
+}
 
 /** The scheduled task in one of Claude's answers, or why it refused. */
 export function readAnswer(text) {
@@ -82,10 +91,16 @@ const NOTES = {
   create: "Claude Code didn’t finish setting it up. Try again.",
 };
 
-/** Follows the agent's calls and says what they showed: `report({ checks?, triggerId? })`. */
+/**
+ * Follows the agent's calls and says what they showed: `report({ checks?, triggerId? })`.
+ * `leftOut` holds the repositories Claude can't reach, which it goes on without.
+ */
 export function followSetup({ repositories, report }) {
   const said = {};
   let task = null, over = false;
+  const leftOut = [];
+  const reached = () => repositories.filter((repo) => !leftOut.some((entry) => entry.repo === repo));
+  const blocked = () => say("github", "failed", leftOut.length ? `Claude can’t reach ${leftOut.length === 1 ? leftOut[0].repo : `${leftOut.length} of these repositories`} on GitHub.` : NOTES.github);
   const say = (check, state, note) => {
     if (over || said[check] === state) return;
     said[check] = state;
@@ -95,6 +110,8 @@ export function followSetup({ repositories, report }) {
   say("plan", "doing");
   return {
     get over() { return over; },
+    get leftOut() { return leftOut; },
+    get reached() { return reached(); },
     get taskId() { return task?.id || ""; },
     tools(names) { if (!names.includes("RemoteTrigger")) say("plan", "failed", NOTES.plan); },
     text(value) {
@@ -106,11 +123,15 @@ export function followSetup({ repositories, report }) {
       const answer = readAnswer(value);
       if (!answer) return;
       if (answer.refused !== undefined) {
-        if (answer.refused === "repo_access_denied") say("github", "failed", NOTES.github);
+        if (answer.refused === "repo_access_denied") {
+          const named = refusedRepository(answer.message, repositories);
+          if (named && !leftOut.some((entry) => entry.repo === named.repo)) leftOut.push(named);
+          if (!named || !reached().length) blocked();
+        }
         else if (answer.status !== 404) say("create", "failed", answer.message.slice(0, 280) || NOTES.create);
         return;
       }
-      if (JSON.stringify(lower(answer.repositories)) !== JSON.stringify(lower(repositories))) return;
+      if (JSON.stringify(lower(answer.repositories)) !== JSON.stringify(lower(reached()))) return;
       task = answer;
       say("plan", "done");
       say("github", "done");
@@ -121,6 +142,7 @@ export function followSetup({ repositories, report }) {
     end(error = "") {
       if (over) return;
       if (task && !task.schedule && task.connectors.length === 1 && isRelay(task.connectors[0])) { over = true; report({ triggerId: task.id }); return; }
+      if (leftOut.length && !task) { blocked(); return; }
       if (/log ?in|sign ?in|authenticat|api key/i.test(error)) say("plan", "failed", NOTES.signIn);
       else if (!said.plan || said.plan === "doing") say("plan", "failed", NOTES.plan);
       else say("create", "failed", NOTES.create);
@@ -170,5 +192,5 @@ export function runCloudSetup({ repositories, triggerId = "", relayUrl, report, 
     child.stdin.on("error", () => {});
     child.stdin.end(setupPrompt({ repositories, triggerId, relayUrl }));
   });
-  return { done, stop() { stopped = true; try { child?.kill(); } catch {} } };
+  return { done, follow, stop() { stopped = true; try { child?.kill(); } catch {} } };
 }

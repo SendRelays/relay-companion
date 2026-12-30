@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { claudeNoteHold } from "../src/session-controller.js";
+import { claudeNoteHold, createSessionPublishLedger, recordPublishedObservations, sourceSession } from "../src/session-controller.js";
+import { deliverToLiveClaudeSession } from "../src/session-delivery.js";
 
 const require = createRequire(import.meta.url);
 const inbound = require("../src/claude-inbound.cjs");
@@ -34,6 +35,45 @@ test("the last mode the session itself recorded counts, not one it quotes", (t) 
   assert.equal(inbound.sessionModeClass(conversation(homeDir, "b", "bypassPermissions")), "bypass");
   assert.equal(inbound.sessionModeClass(conversation(homeDir, "c", "plan")), "", "plan can be either, so Relay does not say");
   assert.equal(inbound.sessionModeClass(path.join(homeDir, "none")), "");
+});
+
+test("an empty or oversized conversation never supplies a mode from outside the readable tail", (t) => {
+  const { homeDir } = home(t);
+  const file = path.join(homeDir, "large.jsonl");
+  fs.writeFileSync(file, "");
+  assert.equal(inbound.sessionModeClass(file), "");
+  fs.appendFileSync(file, '{"type":"user","permissionMode":"bypassPermissions"}\n');
+  fs.appendFileSync(file, JSON.stringify({ type: "assistant", text: "x".repeat(4 * 1024 * 1024) }));
+  assert.equal(inbound.sessionModeClass(file), "");
+  fs.appendFileSync(file, '\n{"type":"permission-mode","permissionMode":"default"}\n{"type":"user","permissionMode":');
+  assert.equal(inbound.sessionModeClass(file), "prompting");
+});
+
+test("a public session id finds the local Claude sender and its mode reaches the inbox", async (t) => {
+  const { homeDir, options } = home(t);
+  const claudeHome = path.join(homeDir, ".claude");
+  conversation(homeDir, "sender", "bypassPermissions");
+  const transcriptPath = conversation(homeDir, "target", "bypassPermissions");
+  const session = { id: "rs_sender", provider: "claude", placement: "local", title: "Work" };
+  const local = { ...session, nativeId: "sender" };
+  const ledger = createSessionPublishLedger();
+  recordPublishedObservations(ledger, { rows: [local], full: true }, { sessions: [local] });
+  const client = { getSession: async (id) => ({ session: { ...session, id } }) };
+  const lookup = async (sourceSessionId) => claudeNoteHold(
+    await sourceSession(client, { sourceSessionId }, ledger), transcriptPath, { ...options, claudeHome },
+  );
+  assert.equal((await lookup("rs_elsewhere")).senderClass, "", "same title elsewhere is not a match");
+  const result = await lookup(session.id);
+  assert.deepEqual(result, { senderClass: "bypass", held: "" });
+  let sent;
+  await deliverToLiveClaudeSession({ nativeRef: { transcriptPath, messagingSocketPath: transcriptPath } }, "A note", {
+    senderClass: result.senderClass,
+    sendClaude: async (_socket, content) => {
+      sent = content;
+      fs.appendFileSync(transcriptPath, "\n" + JSON.stringify({ type: "user", origin: { kind: "peer" }, message: { role: "user", content } }));
+    },
+  });
+  assert.match(sent, /^<cross-session-message from="Relay" from-mode="bypass">/);
 });
 
 test("Claude's rule, as measured on 2.1.356", () => {
@@ -120,6 +160,57 @@ test("a yes in the conversation is enough, only here, and Undo puts back what wa
   await say("yes");
   await settings.setSetting(ctx, inbound.SETTING_ID, false);
   assert.deepEqual(changes(), [], "turned off since: nothing left to undo");
+});
+
+test("two simultaneous yes answers keep the original choice for Undo", async (t) => {
+  const { options, file, ctx } = home(t);
+  fs.writeFileSync(file, JSON.stringify({ crossSessionInbound: "refuse" }));
+  const sayYes = () => settings.setSetting(ctx, inbound.SETTING_ID, true, { personAnswer: "yes" });
+  await Promise.all([sayYes(), sayYes()]);
+  const changes = settings.pillSnapshot("usr_self", options).changes;
+  assert.equal(changes.length, 1);
+  await settings.answerChange(ctx, changes[0].id, true);
+  assert.equal(inbound.inboundSetting(options), "refuse");
+});
+
+test("a temporarily unreadable Undo notice can be tried again", async (t) => {
+  const { options, file, ctx } = home(t);
+  fs.writeFileSync(file, JSON.stringify({ crossSessionInbound: "hold" }));
+  await settings.setSetting(ctx, inbound.SETTING_ID, true, { personAnswer: "yes" });
+  const [{ id }] = settings.pillSnapshot("usr_self", options).changes;
+  const store = settings.settingsPath(options);
+  fs.renameSync(store, store + ".saved");
+  fs.mkdirSync(store);
+  await assert.rejects(settings.answerChange(ctx, id, true));
+  assert.equal(inbound.inboundSetting(options), "accept");
+  fs.rmdirSync(store);
+  fs.renameSync(store + ".saved", store);
+  assert.equal((await settings.answerChange(ctx, id, true)).status, "undone");
+  assert.equal(inbound.inboundSetting(options), "hold");
+});
+
+test("a yes cannot leave messages enabled when Relay cannot save Undo", async (t) => {
+  const { options, file, ctx } = home(t);
+  fs.writeFileSync(file, JSON.stringify({ crossSessionInbound: "hold", model: "opus" }));
+  fs.mkdirSync(settings.settingsPath(options), { recursive: true });
+  await assert.rejects(settings.setSetting(ctx, inbound.SETTING_ID, true, { personAnswer: "yes" }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { crossSessionInbound: "hold", model: "opus" });
+});
+
+test("a failed Claude write leaves no notice claiming the change succeeded", async (t) => {
+  const { options, file, ctx } = home(t);
+  fs.writeFileSync(file, JSON.stringify({ crossSessionInbound: "refuse" }));
+  const rename = fs.renameSync;
+  const failure = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === fs.realpathSync(file)) throw new Error("Claude write interrupted");
+    return rename(from, to);
+  });
+  const sayYes = () => settings.setSetting(ctx, inbound.SETTING_ID, true, { personAnswer: "yes" });
+  await assert.rejects(sayYes(), /Claude write interrupted/);
+  assert.equal(inbound.inboundSetting(options), "refuse");
+  assert.equal(settings.pillSnapshot("usr_self", options).changes, undefined);
+  failure.mock.restore();
+  assert.equal((await sayYes()).status, "changed");
 });
 
 test("no other setting takes an agent's word for the person's yes", async (t) => {

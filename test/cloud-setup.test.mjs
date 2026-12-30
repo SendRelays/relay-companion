@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { cloudTaskBody, followSetup, readAnswer, runCloudSetup, setupPrompt } from "../src/cloud-setup.js";
+import { cloudTaskBody, followSetup, readAnswer, refusedRepository, runCloudSetup, setupPrompt } from "../src/cloud-setup.js";
 
 const repositories = ["dana/plantpal", "sa/chess"];
 const relay = { connector_uuid: "u1", name: "Relay", url: "https://sendrelays.com/mcp" };
@@ -57,6 +57,33 @@ test("the part Claude refused is the one that failed, and nothing is said after 
   const signedOut = follow();
   signedOut.it.end("Invalid API key · Please run /login");
   assert.match(signedOut.last().checks.plan.note, /isn’t signed in/);
+});
+
+// Claude's own words, 2026-12-30: it names one repository at a time.
+const refuses = (repo) => answer({ error: { type: "permission_error", sub_reason: "repo_access_denied", message: `You don't have access to a repository this scheduled task uses, or Claude doesn't: ${repo}. Fix access at https://claude.ai/customize/connectors/integration-github?check_repo=${encodeURIComponent(repo)}&open_in_browser=1 or correct the name, then try again.` } }, 403);
+const reaching = (...repos) => answer({ trigger: task({ job_config: { ccr: { session_context: { sources: repos.map((repo) => ({ git_repository: { url: `https://github.com/${repo}` } })) } } } }) });
+
+test("a repository Claude can't reach is left out, and the rest is set up", () => {
+  const { it, reports, states } = follow();
+  it.text(environments); it.answer(refuses("Dana/PlantPal"));
+  assert.equal(states().github, "doing", "one refusal does not end it");
+  it.answer(reaching("sa/chess")); it.end();
+  assert.deepEqual(reports.at(-1), { triggerId: task().id });
+  assert.deepEqual(it.reached, ["sa/chess"]);
+  assert.deepEqual(it.leftOut, [{ repo: "dana/plantpal", url: "https://claude.ai/customize/connectors/integration-github?check_repo=Dana%2FPlantPal&open_in_browser=1" }]);
+});
+
+test("one dropped without a refusal is not taken for a setup, and one refused then given up on is named", () => {
+  const dropped = follow();
+  dropped.it.text(environments); dropped.it.answer(reaching("sa/chess")); dropped.it.end();
+  assert.equal(dropped.last().checks.create.state, "failed");
+  const gaveUp = follow();
+  gaveUp.it.text(environments); gaveUp.it.answer(refuses("dana/plantpal")); gaveUp.it.end();
+  assert.match(gaveUp.last().checks.github.note, /dana\/plantpal/);
+  const none = follow();
+  none.it.text(environments); none.it.answer(refuses("dana/plantpal")); none.it.answer(refuses("sa/chess"));
+  assert.equal(none.last().checks.github.state, "failed");
+  assert.equal(refusedRepository("no access: sa/chess-two.", repositories), null, "a longer name is another repository");
 });
 
 test("an answer about another scheduled task is not taken for this one", () => {

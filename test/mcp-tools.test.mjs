@@ -2321,6 +2321,29 @@ test("share measurement tools preserve owner-scoped arguments without sending co
 
 // ---------- relay_settings ----------
 
+test("relay_settings never turns an array containing yes into approval", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "relay-answer-"));
+  const file = path.join(dir, "claude.json");
+  for (const [key, value] of Object.entries({ RELAY_HOME: dir, RELAY_CONFIG_DIR: dir, CLAUDE_SETTINGS: file })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(file, JSON.stringify({ crossSessionInbound: "hold" }));
+  const sessionContext = createMcpSessionContext({ env: {}, argv: [], cwd: dir });
+  const ask = async (personAnswer) => JSON.parse((await handleCall({}, "relay_settings", {
+    action: "set", setting: "claude_session_messages", value: true, personAnswer,
+  }, { features: {}, sessionContext })).content[0].text);
+  assert.equal((await ask(["yes"])).status, "awaiting_approval");
+  assert.equal(JSON.parse(await fs.readFile(file, "utf8")).crossSessionInbound, "hold");
+  assert.equal((await ask("no")).status, "declined");
+  assert.equal((await ask("yes")).undoShown, true);
+});
+
 test("relay_settings lists the person's settings and changes them within what an agent may do", async (t) => {
   const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "relay-settings-mcp-"));
   const previous = { config: process.env.RELAY_CONFIG_DIR, home: process.env.RELAY_HOME };

@@ -41,8 +41,9 @@ test("no answer from the OS, or a throwing one, means the web app", () => {
 });
 
 // ChatGPT registers no chatgpt:// on a computer (only codex://, which is the
-// Codex surface), so the tile stays chatgpt.com in Work mode whatever the OS says.
-test("the ChatGPT tile is always the web app, in Work mode", () => {
+// Codex surface), so the tile stays chatgpt.com whatever the OS says. ChatGPT's
+// /work address redirects to a marketing page.
+test("the ChatGPT tile is always the web app, in an ordinary chat", () => {
   for (const schemeOwner of [owns, ownsNothing, () => "ChatGPT"]) {
     const t = chatAppTargets("chatgpt", PROMPT, { schemeOwner });
     assert.equal(t.via, "web");
@@ -50,24 +51,14 @@ test("the ChatGPT tile is always the web app, in Work mode", () => {
     const url = new URL(t.primary);
     assert.equal(url.origin, "https://chatgpt.com");
     assert.equal(url.searchParams.get("q"), PROMPT);
-    assert.equal(url.pathname, "/work", "the home page ignores ?mode=work and opens Chat");
+    assert.equal(url.pathname, "/", "/work drops the prompt");
   }
 });
 
-// RELAY_CHATGPT_APP (2026-10-09): Relay's ChatGPT app works in an ordinary
-// chat, so with the server's switch on a Relay opens there, not in Work.
-test("with the ChatGPT app on, the ChatGPT tile opens an ordinary chat; off, Work as before", () => {
-  const on = chatAppTargets("chatgpt", PROMPT, { schemeOwner: owns, chatGptApp: true });
-  assert.deepEqual(on, { primary: `https://chatgpt.com/?q=${encodeURIComponent(PROMPT)}`, fallback: "", via: "web" });
-  assert.equal(new URL(on.primary).searchParams.get("q"), PROMPT);
-  assert.equal(new URL(chatAppTargets("chatgpt", PROMPT, { chatGptApp: false }).primary).pathname, "/work");
-  // Claude is untouched by ChatGPT's switch.
-  assert.deepEqual(chatAppTargets("claude", PROMPT, { schemeOwner: ownsNothing, chatGptApp: true }),
-    chatAppTargets("claude", PROMPT, { schemeOwner: ownsNothing }));
-  const fn = main.slice(main.indexOf("async function openChatApp("), main.indexOf("ipcMain.handle(\"relay:openChatApp\""));
-  assert.match(fn, /chatGptApp: currentProductFeatures\(\)\.chatGptApp === true/, "main reads the server's switch at the click");
+test("a preload from before the bridge opens the same ordinary ChatGPT chat", () => {
   const opener = inbox.slice(inbox.indexOf("  function openChatApp(app, message)"), inbox.indexOf("  function hostOptions("));
-  assert.match(opener, /payload\.features\?\.chatGptApp === true \? `https:\/\/chatgpt\.com\/\?q=\$\{q\}` : `https:\/\/chatgpt\.com\/work\?q=\$\{q\}`/);
+  assert.match(opener, /`https:\/\/chatgpt\.com\/\?q=\$\{q\}`/);
+  assert.doesNotMatch(opener, /chatgpt\.com\/work/);
 });
 
 test("main asks the OS at the click, opens the app first, and falls back to the web link only when the app refused", () => {

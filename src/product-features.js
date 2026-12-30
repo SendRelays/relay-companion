@@ -1,3 +1,4 @@
+import accountState from "./account-feature-state.cjs";
 import policy from "./product-features.cjs";
 
 export const { runtimeEnvironment, productFeatures } = policy;
@@ -50,7 +51,7 @@ export async function accountProductFeatures(options = {}) {
 }
 
 /** How long a session waits between profile checks it could not complete. */
-export const PROFILE_RETRY_DELAYS_MS = Object.freeze([5_000, 15_000, 30_000, 60_000, 120_000, 300_000]);
+export const { PROFILE_RETRY_DELAYS_MS } = accountState;
 
 /**
  * A session whose first profile check went unheard (the app had just

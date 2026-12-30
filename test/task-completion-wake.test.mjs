@@ -388,6 +388,34 @@ test("an unobserved Claude Desktop socket handoff refreshes only that stale sess
   assert.equal(readTaskCompletionWakeState(stateFile).completions.relay_completion_stale_claude.state, "delivered");
 });
 
+test("a silent Claude hold neither reopens the session nor sends another completion", async (t) => {
+  const dir = tempDir("relay-completion-silent-");
+  const previous = process.env.CLAUDE_SETTINGS;
+  process.env.CLAUDE_SETTINGS = path.join(dir, "settings.json");
+  t.after(() => {
+    if (previous === undefined) delete process.env.CLAUDE_SETTINGS;
+    else process.env.CLAUDE_SETTINGS = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const stateFile = path.join(dir, "wake.json");
+  const transcriptPath = path.join(dir, "claude.jsonl");
+  const messagingSocketPath = path.join(dir, "live.sock");
+  fs.writeFileSync(messagingSocketPath, "live");
+  writeJsonLines(transcriptPath, [{ ...user(), permissionMode: "bypassPermissions" }, assistant()]);
+  const origin = { provider: "claude", nativeId: "silent", cwd: dir, nativeRef: { transcriptPath, messagingSocketPath, entrypoint: "claude-desktop" } };
+  seedCompletion({ stateFile, origin });
+  let at = Date.now(), sends = 0;
+  const pass = () => processTaskCompletionWakes({
+    stateFile, platform: "darwin", discover: () => [origin], now: () => at,
+    sendClaude: async () => { sends += 1; },
+    refreshClaude: async () => assert.fail("a hold does not mean Claude needs reopening"),
+  });
+  assert.equal((await pass())[0].reason, "claude-holds-message");
+  at += 60 * 60_000;
+  await pass();
+  assert.equal(sends, 1);
+});
+
 test("on Windows an unobserved note never closes the person's Claude session, and a held one is not sent again", async () => {
   const dir = tempDir("relay-completion-windows-claude-");
   const stateFile = path.join(dir, "wake.json");

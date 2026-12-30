@@ -33,12 +33,14 @@ function pageSetup({ executes = true, theme = "dark" } = {}) {
     step:(step) => ({ state:"setup", step, checks:{}, repositories:REPOS, taskUrl, waiting:0 }),
     testing:() => ({ state:"testing", checks:{}, repositories:REPOS, taskUrl, tokenAddedAt:ago(0), test:test(), waiting:0 }),
     ready:(extra = {}) => ({ state:"ready", checks:{}, repositories:REPOS, taskUrl, tokenAddedAt:ago(0), test:test({ state:"passed", opened:true, seconds:48, finishedAt:ago(0), ...extra }), waiting:0 }),
+    app:(reason) => ({ kind:"app", id:"agt_night", name:"Nightshift", reason, task:{ id:"task-app", title:"Build the score screen", repository:"sa/ringshot" } }),
+    first:(extra = {}, risk = "low") => ({ kind:"person", id:"usr_dana", name:"Dana Reyes", first:true, where:{ deviceId:"cloud", name:"Cloud", folder:"dana/plantpal" }, risk:"low", perDay:5, task:{ id:"task-1", title:"Add a watering reminder to PlantPal", ...(risk ? { risk } : {}) }, ...extra }),
     needs:(problem = "approval", waiting = 0) => ({ state:"needs_you", problem, checks:{}, repositories:REPOS, taskUrl, tokenAddedAt:ago(9), test:test({ state:"failed", finishedAt:ago(6) }), waiting }),
     permission:{ id:"aep_plant", name:"plantpal", boardId:"brd_plant", boardName:"plantpal", principals:[{ kind:"person", ...dana }], excludedUserIds:[], deviceId:"cloud", deviceName:"Cloud", folders:[{ path:"github.com/dana/plantpal", repo:"dana/plantpal" }], provider:"claude", permissionMode:"auto", instructions:"", holdHighRisk:true, risk:"low", hours:null, perDay:5, counts:{ working:0 }, startedToday:1, createdAt:ago(100) },
     run:(extra = {}) => ({ id:"aer_1", relayId:"task-1", taskTitle:"Add a watering reminder to PlantPal", senderUserId:"usr_dana", senderName:"Dana Reyes", permissionId:"aep_plant", permissionName:"plantpal", boardId:"brd_plant", boardName:"plantpal", place:"cloud", deviceId:"cloud", deviceName:"Cloud", trigger:"auto", provider:"claude", permissionMode:"auto", folder:"github.com/dana/plantpal", state:"running", sessionUrl:"https://claude.ai/code/session_2",
       steps:[{ at:ago(12), text:"Risk check: looks safe" }, { at:ago(12), text:"Started in the cloud" }, { at:ago(10), text:"Told Dana: Implementing the reminder" }], activity:"Testing the reminder on one plant", createdAt:ago(12), startedAt:ago(12), updatedAt:ago(0), usage:{ activeMs:0, inputTokens:0, outputTokens:0, cacheReadTokens:0, cacheWriteTokens:0, costUsd:0 }, ...extra }),
   };
-  const ok = () => ({ ok:true, result:structuredClone(window.cloudState), running:window.agentRuns !== false });
+  const ok = () => ({ ok:true, result:structuredClone(window.cloudState), running:window.agentRuns !== false, leftOut:window.leftOut || [] });
   const cloud = async (method, arg, patch) => {
     window.calls.push([method, ...(arg === undefined ? [] : [arg]), ...(patch === undefined ? [] : [patch])]);
     if (window.fail === method) return { ok:false, error:"Relay didn’t answer." };
@@ -48,6 +50,8 @@ function pageSetup({ executes = true, theme = "dark" } = {}) {
     if (method === "cloudReport") window.cloudState = { ...fx.step(arg.step) };
     if (method === "cloudToken" || method === "cloudTest") window.cloudState = fx.testing();
     if (method === "cloudReplaceToken") window.cloudState = fx.step("edit");
+    if (method === "cloudOwn") { if (window.ownMissing) return { ok:false, status:404, error:"Not found" }; window.cloudState = { ...window.cloudState, own:arg.setup && window.cloudState.own ? window.cloudState.own : { on:arg.on, risk:"medium", perDay:20 } }; }
+    if (method === "cloudAsk") { const { ask, ...rest } = window.cloudState; window.cloudState = { ...rest, ...(ask.kind === "app" && arg.answer === "yes" ? { own:{ on:true, risk:"medium", perDay:20 } } : {}) }; }
     if (method === "cloudCancel" || method === "cloudOff") window.cloudState = { state:"off", checks:{}, repositories:fx.REPOS, waiting:0 };
     return ok();
   };
@@ -89,7 +93,7 @@ async function openPage(options = {}, viewport = { width:344, height:600 }) {
   return page;
 }
 const settle = (page) => page.waitForTimeout(260);
-const shot = async (page, name, clip) => { if (!process.env.RELAY_SHOTS) return; await settle(page); await page.screenshot({ path:`${process.env.RELAY_SHOTS}/${name}.png`, ...(clip ? { clip } : {}) }); };
+const shot = async (page, name, clip) => { if (!process.env.RELAY_SHOTS) return; await settle(page); await page.screenshot({ path:`${process.env.RELAY_SHOTS}/${name}${page.shotSuffix || ""}.png`, ...(clip ? { clip } : {}) }); };
 const calls = (page, method) => page.evaluate((name) => window.calls.filter((call) => call[0] === name).map((call) => call.slice(1)), method);
 const title = (page) => page.locator("#guideLayer .cl-title").innerText();
 const become = async (page, make) => { await page.evaluate(make); await page.evaluate(() => window.events.onGuide()); await settle(page); };
@@ -107,6 +111,16 @@ const sections = {
     assert.equal(await title(page), "Run Tasks while your computer is off");
     assert.deepEqual(await page.locator("[data-cl-repo]:checked").evaluateAll((boxes) => boxes.map((box) => box.getAttribute("data-cl-repo"))), ["dana/plantpal", "sa/chess-system-pro"], "what Auto-execute already uses is ticked");
     await keep("Main");
+    const ticked = () => page.locator("[data-cl-repo]:checked").count();
+    const all = page.locator("[data-cl-all]");
+    assert.equal(await all.evaluate((box) => box.indeterminate), true, "some of the list is a dash");
+    await all.click(); assert.equal(await ticked(), 3, "Select all ticks every repository");
+    assert.equal(await page.evaluate(() => document.activeElement.hasAttribute("data-cl-all")), true, "and keeps the focus");
+    await keep("Main-all");
+    await all.click(); assert.equal(await ticked(), 0, "pressed again, it clears them");
+    assert.equal(await page.locator('#guideLayer [data-cl-act="setup"]').isDisabled(), true);
+    await all.click(); await page.locator('[data-cl-repo="sa/tax-notes"]').click();
+    assert.equal(await all.evaluate((box) => box.indeterminate), true);
     await press(page, "setup");
     assert.deepEqual(await calls(page, "cloudSetup"), [[["dana/plantpal", "sa/chess-system-pro"]]]);
     await page.getByText("Creating Relay Tasks").waitFor();
@@ -138,8 +152,16 @@ const sections = {
     assert.match(await page.locator("#guideFold").innerText(), /Cloud is ready/);
     await page.evaluate(() => aeLoad({ force:true }));
     await page.locator("#guideFold button").click();
-    assert.match(await page.locator("#guideLayer").innerText(), /finished in 48 seconds, with nothing to approve[\s\S]*Choose whose Tasks/);
-    await keep("A10");
+    assert.match(await page.locator("#guideLayer").innerText(), /finished in 48 seconds, with nothing to approve[\s\S]*Tasks you send yourself\s+These start here by themselves, up to 20 a day\. That includes Tasks your own AIs and apps send as you\. High-risk ones wait for you\.\s+Tasks from other people still need your yes, one person at a time\.\s+Done\s+Choose other people’s Tasks/);
+    const own = page.locator('#guideLayer [data-cl-act="own"]');
+    assert.equal(await own.getAttribute("aria-checked"), "true");
+    assert.deepEqual((await calls(page, "cloudOwn")).map(([call]) => [call.on, call.setup, typeof call.timeZone]), [[true, true, "string"]], "on once the page that says so is shown, one time");
+    await page.evaluate(() => document.activeElement.blur());
+    await keep("Main-ready");
+    await own.click(); await settle(page);
+    assert.equal(await own.getAttribute("aria-checked"), "false");
+    assert.match(await page.locator("#guideLayer").innerText(), /These wait for you to start them/);
+    await own.click(); await settle(page);
     await press(page, "close"); await settle(page);
     assert.equal(await page.locator("#guideLayer").isHidden(), true);
     await page.locator("#minimizeBtn").click(); await settle(page);
@@ -161,6 +183,22 @@ const sections = {
     assert.match(await page.locator("#guideLayer").innerText(), /Relay didn’t answer/);
     await page.evaluate(() => { window.fail = ""; }); await press(page, "cancel"); await settle(page);
     assert.equal(await page.locator("#guideLayer").isHidden(), true);
+    // Repositories Claude can't reach are named, each with a way to fix it, and never stop the rest.
+    const url = "https://claude.ai/customize/connectors/integration-github?check_repo=dana%2Fplantpal";
+    await page.evaluate((link) => { window.leftOut = [{ repo:"dana/plantpal", url:link }]; }, url);
+    await become(page, () => { window.cloudState = { ...fx.creating(), checks:{ plan:{ state:"done" }, github:{ state:"failed", note:"Claude can’t reach dana/plantpal on GitHub." } } }; });
+    await page.evaluate(() => guide.show("cloud"));
+    assert.match(await page.locator("#guideLayer").innerText(), /can’t reach 1 of 2 repositories[\s\S]*dana\/plantpal\s+Give access[\s\S]*Go on with the other one/);
+    await shot(page, "x-blocked");
+    await press(page, "access-0"); assert.equal(await page.evaluate(() => window.opened.at(-1)), url);
+    await press(page, "without"); await settle(page);
+    assert.deepEqual((await calls(page, "cloudSetup")).at(-1), [["sa/chess-system-pro"]]);
+    await become(page, () => { window.cloudState = { ...fx.step("tools"), repositories:["sa/chess-system-pro"] }; });
+    assert.match(await page.locator("#guideLayer").innerText(), /Set up without this repository[\s\S]*dana\/plantpal/);
+    await shot(page, "x-left-out");
+    await become(page, () => { window.cloudState = { ...fx.ready(), repositories:["sa/chess-system-pro"] }; });
+    await shot(page, "x-left-out-ready");
+    await page.evaluate(() => { window.leftOut = []; });
     for (const problem of ["token", "limit", "other"]) {
       await become(page, `window.cloudState = fx.needs("${problem}", 1)`);
       await page.evaluate(() => guide.show("cloud")); await shot(page, `x-${problem}`);
@@ -253,14 +291,20 @@ const sections = {
     assert.equal(await page.locator('.ae-run [data-ae-answer="answer"]').count(), 0);
     await page.close();
   },
-  async page() {
-    const page = await openPage();
-    await page.evaluate(() => { window.permissions = [fx.permission]; return aeLoad({ force:true }); });
-    await become(page, () => { window.cloudState = fx.ready({ reason:"update" }); });
+  async page(theme = "dark") {
+    const page = await openPage({ theme });
+    if (theme !== "dark") page.shotSuffix = `-${theme}`;
+    // Their own permission is the switch, not one of other people's.
+    await page.evaluate(() => { window.permissions = [fx.permission, { ...fx.permission, id:"aep_me", name:"Tasks you send yourself", boardId:undefined, boardName:undefined, principals:[{ kind:"person", userId:"usr_self", name:"Shane Acton" }] }]; return aeLoad({ force:true }); });
+    await become(page, () => { window.cloudState = { ...fx.ready({ reason:"update" }), own:{ on:true, risk:"medium", perDay:20 } }; });
     await page.evaluate(() => aeOpenPage("settings", { view:"relays" })); await settle(page); await shot(page, "x-settings");
     await page.locator('[data-ae-cloud="page"]').click(); await page.locator(".cl-own").waitFor();
-    assert.match((await page.locator(".cl-own").innerText()).replace(/\s+/g, " "), /Working Tested today at .*, after a Relay update Test Repositories dana\/plantpal, sa\/chess-system-pro Change Token Added .* It can only start Relay Tasks Replace Relay Tasks .* Open Whose Tasks run here plantpal: Dana Reyes, low risk, 5 a day Edit Turn off Cloud/);
+    assert.match((await page.locator(".cl-own").innerText()).replace(/\s+/g, " "), /Working Tested today at .*, after a Relay update Test Tasks you send yourself Start by themselves, up to 20 a day\. High-risk ones wait for you Other people’s Tasks plantpal: Dana Reyes, low risk, 5 a day Edit Repositories dana\/plantpal, sa\/chess-system-pro Change Token Added .* It can only start Relay Tasks Replace Relay Tasks .* Open Turn off Cloud/);
     await shot(page, "C6");
+    await page.locator('.cl-own [data-cl-act="own"]').click(); await settle(page);
+    assert.deepEqual((await calls(page, "cloudOwn")).map(([call]) => [call.on, call.setup]), [[false, undefined]]);
+    assert.match((await page.locator(".cl-own").innerText()).replace(/\s+/g, " "), /Tasks you send yourself Wait for you to start them Other people’s Tasks/);
+    await page.evaluate(() => document.activeElement.blur()); await shot(page, "CloudOff");
     await page.locator('.cl-own [data-cl-act="replace"]').click(); assert.equal(await title(page), "Open the menu and choose Edit");
     await press(page, "back"); await settle(page);
     await become(page, () => { window.cloudState = fx.ready({ reason:"update" }); });
@@ -275,9 +319,100 @@ const sections = {
     await page.locator('.cl-notice [data-cl-act="test"]').click(); assert.equal(await title(page), "Testing it with a small Task");
     await page.close();
   },
+  async asks(theme = "dark") {
+    const page = await openPage({ theme });
+    const keep = (name) => shot(page, theme === "dark" ? name : `${name}-${theme}`);
+    const text = async () => (await page.locator("#guideLayer").innerText()).replace(/\s+/g, " ");
+    const ask = async (make) => { await become(page, make); await page.evaluate(() => document.activeElement.blur()); };
+    // 3a: it comes up by itself, folded or not, and leads into setup.
+    await page.locator("#minimizeBtn").click(); await settle(page);
+    await ask(() => { window.cloudState = { state:"off", checks:{}, repositories:[], waiting:0, ask:fx.app("not_set_up") }; });
+    assert.equal(await title(page), "Nightshift has work for the cloud");
+    assert.match(await text(), /It sent you a Task that can run with your computer off\. Cloud isn’t set up yet, so the Task is waiting\. Build the score screen sa\/ringshot Tasks run in your own Claude account, on your plan’s usage\. Once Cloud is set up, Tasks you send yourself start by themselves, up to 20 a day\. High-risk ones wait for you\. Set up Cloud Not now Relay asks once for each app\./);
+    await page.waitForTimeout(600); await keep("AskSetup");
+    await press(page, "ask-setup"); await settle(page);
+    assert.deepEqual((await calls(page, "cloudAsk")).map(([call]) => [call.kind, call.id, call.taskId, call.answer]), [["app", "agt_night", "task-app", "setup"]]);
+    assert.equal(await title(page), "Run Tasks while your computer is off");
+    await press(page, "close"); await settle(page);
+    // 3b.
+    await ask(() => { window.cloudState = { ...fx.ready({ reason:"update" }), own:{ on:false, risk:"medium", perDay:20 }, ask:fx.app("off") }; });
+    assert.match(await text(), /Nightshift’s Task is waiting You turned off starting your own Tasks by themselves\. Turn it on again and this one starts now\. Build the score screen sa\/ringshot It covers every Task you send yourself, not only Nightshift’s, up to 20 a day\. High-risk ones wait for you\. Turn it back on Keep it off Relay asks once for each app\./);
+    await keep("AskOff");
+    await press(page, "ask-yes"); await settle(page);
+    assert.equal(await page.locator("#guideLayer").isHidden(), true, "it is on, and out of the way");
+    await ask(() => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.app("never_on") }; });
+    assert.match(await text(), /don’t start by themselves yet[\s\S]*Turn it on Keep it off/, "someone who never chose is not told they turned it off");
+    await press(page, "ask-no"); await settle(page);
+    // 4a and 4b.
+    await ask(() => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.first() }; });
+    assert.match(await text(), /DR Dana sent you a first Task Add a watering reminder to PlantPal Risk check: looks safe Should Dana’s Tasks start by themselves\? Where Cloud, in dana\/plantpal Change Limit Low risk only, up to 5 a day Change If you say yes, this Task starts too\. Riskier ones always wait for you\. No, I’ll start them Yes, start them Read the Task first Relay asks once for each person\./);
+    await keep("FirstTask");
+    await press(page, "ask-yes"); await settle(page);
+    assert.match(await text(), /Dana’s Tasks now start by themselves Low risk only, up to 5 a day In Cloud, in dana\/plantpal This Task is starting now Dana sees that the Task started, and never sees your settings\. Done Change or turn off/);
+    await page.evaluate(() => document.activeElement.blur()); await keep("FirstYes");
+    await press(page, "close"); await settle(page);
+    // Reading it first puts the question away until they leave the Task.
+    await page.evaluate(() => { onPayload(window.fixturePayload = basePayload([relayRow({ id:"task-1", threadId:"t-dana", kind:"task", relayNotificationKind:"task", title:"Add a watering reminder to PlantPal", senderName:"Dana Reyes", senderEmail:"dana@example.com", senderUserId:"usr_dana" })])); });
+    await ask(() => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.first({ first:false }, "high") }; });
+    assert.match(await text(), /Dana sent you a Task Add [\s\S]* Risk check: high risk [\s\S]* This Task waits for you either way/);
+    await press(page, "ask-read"); await settle(page);
+    assert.equal(await page.locator("#guideLayer").isHidden(), true);
+    assert.equal(await page.evaluate(() => activeView), "reader");
+    await become(page, () => {}); assert.equal(await page.locator("#guideLayer").isHidden(), true, "not over what they are reading");
+    await page.evaluate(() => { activeView = "relays"; commitNavigation(); }); await settle(page);
+    assert.equal(await title(page), "Dana sent you a Task");
+    // Nowhere to run it yet: a yes goes through the editor, which says so.
+    await ask(() => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.first({ where:undefined }, "") }; });
+    assert.match(await text(), /Risk check: not finished yet [\s\S]* Where Not chosen yet Choose/);
+    await page.locator('#guideLayer .cl-even button').last().click();
+    await page.locator(".cu-dialog").waitFor(); await settle(page);
+    assert.equal(await page.locator("#guideLayer").isHidden(), true);
+    assert.equal((await calls(page, "cloudAsk")).length, 4, "opening the editor answers nothing");
+    await page.evaluate(() => cu.open("person:usr_dana", { name:"Dana Reyes" })); await settle(page);
+    await page.locator("[data-cu-close]").first().click(); await page.waitForTimeout(500);
+    assert.equal(await title(page), "Dana sent you a first Task", "closed without saving, it still asks");
+    await press(page, "ask-no"); await settle(page);
+    // Never over what they are typing.
+    await page.evaluate(() => { const box = document.createElement("textarea"); box.id = "typing"; box.value = "Half a mess"; document.body.append(box); box.focus(); });
+    await become(page, () => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.first() }; });
+    assert.equal(await page.locator("#guideLayer").isHidden(), true);
+    await page.evaluate(() => document.getElementById("typing").remove());
+    await page.locator("#guideLayer .cl-title").waitFor();
+    await page.close();
+  },
+  async wideAsks() {
+    const page = await openPage({}, { width:1440, height:900 });
+    await page.locator("#wideToggle").click(); await page.waitForFunction(() => document.getElementById("card").classList.contains("wide"));
+    await become(page, () => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.first() }; });
+    assert.equal(await title(page), "Dana sent you a first Task");
+    assert.equal(await page.evaluate(() => document.getElementById("card").classList.contains("wide")), true, "it stays in the big window");
+    const box = await page.locator("#guideLayer .cl-page").boundingBox(), layer = await page.locator("#guideLayer").boundingBox();
+    assert.ok(box.width <= 421 && Math.abs((box.x + box.width / 2) - (layer.x + layer.width / 2)) < 2, "one centred column");
+    await page.evaluate(() => document.activeElement.blur()); await shot(page, "x-wide-ask");
+    await press(page, "ask-no"); await settle(page);
+    // A server from before the switch: the page that ends setup is the old one.
+    await page.evaluate(() => { window.ownMissing = true; });
+    await become(page, () => { window.cloudState = fx.ready(); }); await page.evaluate(() => guide.show("cloud")); await settle(page);
+    assert.match(await page.locator("#guideLayer").innerText(), /No Task starts by itself yet[\s\S]*Choose whose Tasks/);
+    await page.close();
+  },
+  async widePage() {
+    const page = await openPage({}, { width:1440, height:900 });
+    await page.locator("#wideToggle").click(); await page.waitForFunction(() => document.getElementById("card").classList.contains("wide"));
+    await page.evaluate(() => aeOpenPage("settings", { view:"settings" }));
+    await page.locator('[data-ae-cloud="page"]').click();
+    await page.locator(".cl-own").waitFor(); await settle(page);
+    assert.equal(await page.locator("#setupPage").count(), 0, "Your AIs is not shown in its place");
+    assert.match(await page.locator(".cl-own").innerText(), /Set up/, "Cloud can be set up from here");
+    await shot(page, "x-wide-page");
+    await page.locator('[data-cl-act="page-back"]').click();
+    await page.locator('[data-ae-cloud="page"]').waitFor();
+    assert.equal(await page.locator(".cl-own").count(), 0, "Back returns to Settings");
+    await page.close();
+  },
 };
 const only = process.env.RELAY_SECTION?.split(",");
-const chosen = Object.entries({ ...sections, light:() => sections.setup("light") }).filter(([name]) => !only || only.includes(name));
+const chosen = Object.entries({ ...sections, light:() => sections.setup("light"), asksLight:() => sections.asks("light"), pageLight:() => sections.page("light") }).filter(([name]) => !only || only.includes(name));
 try {
   const results = await Promise.allSettled(chosen.map(([, run]) => run()));
   if (process.env.RELAY_SHOTS) for (const [index, page] of pages.entries()) if (!page.isClosed()) await page.screenshot({ path:`${process.env.RELAY_SHOTS}/failed-${index}.png` }); // where a failed section stopped

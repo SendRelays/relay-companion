@@ -213,7 +213,7 @@ const {
   shouldIgnoreOverlayMouse,
   usesFixedOverlaySurface,
 } = require("./window-fit.cjs");
-const { accountFeatureKey, createAccountFeatureState } = require("../src/account-feature-state.cjs");
+const { accountFeatureKey, createAccountFeatureState, createProfileRetry, profileCheckAnswered } = require("../src/account-feature-state.cjs");
 const { createOutbox } = require("../src/outbox.cjs");
 const {
   RELAY_TRAY_DEFAULT_POSITION,
@@ -1241,7 +1241,7 @@ function deviceExecutionConsentOptions(conductorOffered = false) {
 
 async function executeTaskInNativeApp(event, id, choice) {
   if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false, error: "Not the Relay window." };
-  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Execute is available only to Relay developer accounts." };
+  if (!currentProductFeatures().taskExecution) return developerRefusal("Execute is available only to Relay developer accounts.");
   try {
     const modules = await nativeTaskModulesPromise;
     const snapshot = featureAccountSnapshot();
@@ -1346,7 +1346,7 @@ async function stopWaitingForNativeApp(event, id) {
 // accepted.
 async function taskRunPlan(event, id) {
   if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false, error: "Not the Relay window." };
-  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Execute is available only to Relay developer accounts." };
+  if (!currentProductFeatures().taskExecution) return developerRefusal("Execute is available only to Relay developer accounts.");
   try {
     const modules = await nativeTaskModulesPromise;
     const key = String(id || "");
@@ -1485,6 +1485,10 @@ function featureAccountSnapshot() {
 function currentProductFeatures() {
   return accountFeatureState.current(featureAccountSnapshot());
 }
+function developerRefusal(message) {
+  if (remoteCredentialRejected) return { ok: false, error: "Reconnect your Relay account first." };
+  return accountFeatureState.refusal(featureAccountSnapshot(), message);
+}
 function adoptCurrentAccountFeatures(registration) {
   const snapshot = featureAccountSnapshot();
   const token = process.env.RELAY_DEVICE_TOKEN || snapshot.config.deviceToken || "";
@@ -1598,6 +1602,7 @@ function isRemoteCredentialRejection(error) {
   return code.includes("missing_authorization") || code.includes("unauthorized") || code.includes("invalid_token");
 }
 
+const profileRetry = createProfileRetry({ check: () => { refreshAccountProductFeatures().catch(() => {}); } });
 async function refreshAccountProductFeatures() {
   const requestSnapshot = featureAccountSnapshot();
   accountFeatureState.current(requestSnapshot);
@@ -1607,10 +1612,11 @@ async function refreshAccountProductFeatures() {
   try {
     const client = await relayClient({ url: requestSnapshot.apiUrl, token });
     const me = await client.me();
+    profileRetry.answered();
     const latestSnapshot = featureAccountSnapshot();
     const result = accountFeatureState.apply(requestSnapshot, me?.user, latestSnapshot);
     if (!result.applied) {
-      if (requestIdentity === accountFeatureKey(latestSnapshot) && accountFeatureState.clear(latestSnapshot)) await pushInbox(true);
+      if (requestIdentity === accountFeatureKey(latestSnapshot) && accountFeatureState.clear(latestSnapshot, { answered: true })) await pushInbox(true);
       return false; // an account switch or profile mismatch won the race
     }
     const credentialRecovered = remoteCredentialRejected;
@@ -1622,7 +1628,15 @@ async function refreshAccountProductFeatures() {
   } catch (error) {
     const latestSnapshot = featureAccountSnapshot();
     if (requestIdentity !== accountFeatureKey(latestSnapshot)) return false;
-    const roleCleared = accountFeatureState.clear(latestSnapshot);
+    if (!profileCheckAnswered(error)) {
+      // Nobody answered, so nothing is known to have changed: a role the server
+      // already verified for this account stands. Ask again soon.
+      console.error("[overlay] developer profile refresh failed:", error && error.message);
+      profileRetry.unanswered();
+      return false;
+    }
+    profileRetry.answered();
+    const roleCleared = accountFeatureState.clear(latestSnapshot, { answered: true });
     if (isRemoteCredentialRejection(error)) {
       const changed = roleCleared || !remoteCredentialRejected;
       remoteCredentialRejected = true;
@@ -5437,7 +5451,6 @@ function openUrlTarget(url) {
 async function openChatApp(chatApp, prompt) {
   const targets = chatAppTargets(chatApp === "chatgpt" ? "chatgpt" : "claude", prompt, {
     schemeOwner: (scheme) => app.getApplicationNameForProtocol(scheme),
-    chatGptApp: currentProductFeatures().chatGptApp === true,
   });
   // Sandboxed harness runs must never pop the user's real browser or apps.
   if (process.env.RELAY_OVERLAY_TEST_NO_HOST_OPEN === "1") {
@@ -7727,7 +7740,7 @@ function agentWorkEnabledForRow(row) {
 }
 
 function agentWorkUnavailable() {
-  return { ok: false, running: false, error: "Agent work is currently available only to Relay developer accounts on dev." };
+  return { running: false, ...developerRefusal("Agent work is currently available only to Relay developer accounts on dev.") };
 }
 
 // --- THE HAND-OFF ---------------------------------------------------------------
@@ -10065,7 +10078,7 @@ ipcMain.handle("relay:taskExecuteStopWaiting", stopWaitingForNativeApp);
 // next tick.
 ipcMain.handle("relay:executionEnable", async (event) => {
   if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false };
-  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Device execution is available only to Relay developer accounts." };
+  if (!currentProductFeatures().taskExecution) return developerRefusal("Device execution is available only to Relay developer accounts.");
   const snapshot = featureAccountSnapshot();
   if (!accountFeatureKey(snapshot)) return { ok: false, error: "Reconnect your Relay account first." };
   const { launch } = await nativeTaskModulesPromise;
@@ -10087,7 +10100,7 @@ function fromRelayWindow(event) {
   return Boolean(win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === event.sender.mainFrame);
 }
 async function autoExecuteCall(method, args = []) {
-  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Auto-execute is available only to Relay developer accounts.", code: "developer_account_required" };
+  if (!currentProductFeatures().taskExecution) return developerRefusal("Auto-execute is available only to Relay developer accounts.");
   return relayClientCall(method, args, "Auto-execute");
 }
 async function relayClientCall(method, args, what) {
@@ -10112,14 +10125,16 @@ ipcMain.handle("relay:autoExecute", async (event, method, ...args) => {
 // every account, Cloud for those with Auto-execute. Setting Cloud up starts the
 // person's own Claude Code here (src/cloud-setup.js); the token goes from the
 // pill's field to the API and is kept and logged nowhere on this computer.
-const CLOUD_CALLS = new Set(["cloud", "cloudSetup", "cloudCancel", "cloudReport", "cloudToken", "cloudReplaceToken", "cloudTest", "cloudOff"]);
+const CLOUD_CALLS = new Set(["cloud", "cloudSetup", "cloudCancel", "cloudReport", "cloudToken", "cloudReplaceToken", "cloudTest", "cloudOwn", "cloudAsk", "cloudOff"]);
 const GUIDE_CALLS = new Set(["guidedSteps", "guidedStepsMove"]);
 let cloudSetupRun = null;
+let cloudLeftOut = []; // [{ repo, url }]: what Claude can’t reach, which the last setup went on without
 let cloudTaskId = ""; // made by a setup that then stopped: the next one goes on with it
 function sayGuide() { if (win && !win.isDestroyed()) win.webContents.send("guide"); }
 function stopCloudSetup() { cloudSetupRun?.stop(); cloudSetupRun = null; }
 async function startCloudSetup(repositories) {
   stopCloudSetup();
+  cloudLeftOut = [];
   const started = await autoExecuteCall("cloudSetup", [repositories]);
   if (!started.ok) return started;
   const { runCloudSetup } = await import(pathToFileURL(path.join(__dirname, "..", "src", "cloud-setup.js")).href);
@@ -10129,6 +10144,13 @@ async function startCloudSetup(repositories) {
     triggerId: String(started.result.taskUrl || "").split("/").pop() || cloudTaskId,
     report: (report) => { reports = reports.then(async () => {
       if (cloudSetupRun !== run) return;
+      cloudLeftOut = [...run.follow.leftOut];
+      // What it reaches is what Claude took, not everything that was ticked.
+      if (report.triggerId && cloudLeftOut.length) {
+        const fewer = await autoExecuteCall("cloudSetup", [run.follow.reached]);
+        if (!fewer.ok) { console.error("[overlay] cloud setup report failed:", fewer.code || fewer.error); return; }
+        if (cloudSetupRun !== run) return;
+      }
       const result = await autoExecuteCall("cloudReport", [report]);
       if (!result.ok) console.error("[overlay] cloud setup report failed:", result.code || result.error);
       sayGuide();
@@ -10211,8 +10233,8 @@ ipcMain.handle("relay:cloud", async (event, method, ...args) => {
   if (GUIDE_CALLS.has(name)) return relayClientCall(name, args.slice(0, 2), "guided steps");
   if (!CLOUD_CALLS.has(name)) return { ok: false, error: "Unknown Cloud call." };
   if (name === "cloudSetup") return startCloudSetup(args[0]).catch((error) => ({ ok: false, error: error.message }));
-  if (name === "cloudCancel" || name === "cloudOff") stopCloudSetup();
-  return { ...await autoExecuteCall(name, args.slice(0, 1)), running: Boolean(cloudSetupRun) };
+  if (name === "cloudCancel" || name === "cloudOff") { stopCloudSetup(); cloudLeftOut = []; }
+  return { ...await autoExecuteCall(name, args.slice(0, 1)), running: Boolean(cloudSetupRun), leftOut: cloudLeftOut };
 });
 // What an agent is told about a Task (docs/TASK_INSTRUCTIONS.md). Every account
 // has it, whether or not this computer may run Tasks by itself.
@@ -10255,7 +10277,7 @@ function runTasksOffOptions(runs) {
 // the first Execute's question (frame C1 on, C2 off while a run is going).
 ipcMain.handle("relay:runTasksSet", async (event, on) => {
   if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
-  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Device execution is available only to Relay developer accounts." };
+  if (!currentProductFeatures().taskExecution) return developerRefusal("Device execution is available only to Relay developer accounts.");
   const snapshot = featureAccountSnapshot();
   if (!accountFeatureKey(snapshot)) return { ok: false, error: "Reconnect your Relay account first." };
   const { launch } = await nativeTaskModulesPromise;
@@ -10290,7 +10312,7 @@ ipcMain.handle("relay:runTasksSet", async (event, on) => {
 // Open session: the run's own conversation in its app.
 ipcMain.handle("relay:autoExecuteOpenSession", async (event, run) => {
   if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
-  if (!currentProductFeatures().taskExecution) return { ok: false, error: "Auto-execute is available only to Relay developer accounts." };
+  if (!currentProductFeatures().taskExecution) return developerRefusal("Auto-execute is available only to Relay developer accounts.");
   const id = String(run?.nativeSessionId || "").trim();
   if (!/^[A-Za-z0-9._:-]{1,240}$/.test(id)) return { ok: false, error: "This run has no session to open yet." };
   const url = run?.provider === "codex" ? `codex://threads/${encodeURIComponent(id)}` : `claude://resume?session=${encodeURIComponent(id)}`;
@@ -11434,7 +11456,8 @@ function milestoneRelaysEnabled() {
 }
 function onSettingsFileChanged() {
   let next;
-  try { next = relaySettings.readStore(); } catch { return; }
+  // Keep the last snapshot (including Undo) through a temporary read failure.
+  try { next = relaySettings.readStoreForWrite(); } catch { return; }
   settingsStoreCache = next;
   try {
     if (typeof next.pillHidden === "boolean" && next.pillHidden !== pillHidden) {

@@ -150,6 +150,59 @@ try {
   await page.keyboard.press('Meta+f');
   assert.equal(await searching(),true);
 
+  // Every chat is reached and opened from the keyboard, with a ring to follow.
+  await page.getByRole('button',{name:'Cancel'}).click();
+  const at=()=>page.evaluate(()=>{ const el=document.activeElement; return el.closest('#relaysList') ? el.dataset.thread : ''; });
+  const tabTo=async()=>{ for(let i=0;i<30;i+=1) { await page.keyboard.press('Tab'); if(await at()) return; } };
+  const ring=async()=>{ await page.waitForTimeout(60); return page.evaluate(()=>getComputedStyle(document.activeElement).boxShadow); };
+  await page.locator('#themeToggle').focus();
+  await tabTo();
+  assert.equal(await at(),'room-g','the newest chat is the first stop in the list');
+  assert.match(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),/^Granular, Shane: The deploy went out twice\., 5m$/);
+  const accent=await page.evaluate(()=>{ const probe=document.createElement('i'); probe.style.color='var(--accent)'; document.body.append(probe); const color=getComputedStyle(probe).color; probe.remove(); return color; });
+  assert.equal(await ring(),`${accent} 0px 0px 0px 2px inset`,'the row says the keyboard is on it');
+  await page.keyboard.press('Tab');
+  const second=await at();
+  assert.ok(second && second!=='room-g');
+  // A time label turning over rebuilds the list; the same chat keeps the focus.
+  await page.evaluate(()=>{ window.oldRow=document.activeElement; window.fixture.relays.find(relay=>relay.id==='relay-g1').unread=true; for(const relay of window.fixture.relays) relay.createdAt=new Date(Date.parse(relay.createdAt)-180000).toISOString(); window.events.onInbox(structuredClone(window.fixture)); });
+  await page.waitForFunction(()=>!window.oldRow.isConnected);
+  assert.equal(await at(),second,'a refresh keeps the place');
+  assert.match(await page.locator('#relaysList [data-thread="room-g"]').getAttribute('aria-label'),/^Granular, 1 unread, Shane: The deploy went out twice\., 8m$/);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>activeView==='threads');
+  assert.equal(await page.evaluate(()=>threadDetailId),second);
+
+  // Pasting past the field's height leaves the caret on screen, at its last line.
+  const field=page.locator('#thQrInput');
+  await field.focus();
+  const composerRing=await ring();
+  assert.ok(!composerRing.includes(accent),'a field keeps its own quiet look');
+  const paste=text=>page.evaluate(text=>{ const data=new DataTransfer(); data.setData('text/plain',text); document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})); },text);
+  const hidden=()=>field.evaluate(el=>Math.round(el.scrollHeight-el.clientHeight-el.scrollTop));
+  await paste(Array.from({length:20},(_,i)=>`Line ${i}`).join('\n'));
+  assert.ok(await field.evaluate(el=>el.scrollHeight>el.clientHeight+100),'it is longer than the field');
+  assert.ok(await hidden()<=1,'the end of the paste is in view');
+  for(let i=0;i<3;i+=1) { await page.keyboard.press('Shift+Enter'); assert.ok(await hidden()<=1,'and so is each new line'); }
+  await page.evaluate(()=>document.getElementById('thQrInput').setSelectionRange(0));
+  await paste('Top. ');
+  assert.equal(await field.evaluate(el=>el.scrollTop),0,'text put in at the top is shown at the top');
+  await page.evaluate(()=>{ const box=document.getElementById('thQrInput'); box.value=''; box.dispatchEvent(new Event('input')); });
+  await page.locator('#thBack').click();
+  await page.waitForFunction(()=>activeView==='relays');
+  // Focus the app moves itself after a click is not the keyboard's: no ring in full.
+  await page.locator('#chatSearchTrigger').evaluate(el=>el.focus());
+  assert.ok(!(await ring()).includes(accent),'the mouse sees what it always saw');
+  // A word still being composed is not an answer.
+  await page.locator('[data-view="contacts"]').click();
+  const people=page.locator('#cvSearch');
+  await people.fill('jordan');
+  await people.evaluate(el=>{ for(const key of ['Enter','Escape']) el.dispatchEvent(new KeyboardEvent('keydown',{key,isComposing:true,bubbles:true,cancelable:true})); });
+  assert.deepEqual([await people.inputValue(),await page.evaluate(()=>activeView)],['jordan','contacts']);
+  await people.fill('');
+  await page.locator('[data-view="relays"]').click();
+  await trigger.click();
+
   // It never overflows the card, at any width, in either theme.
   await input.fill('person');
   for(const width of [320,360,736]) {

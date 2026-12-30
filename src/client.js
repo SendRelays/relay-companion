@@ -1271,6 +1271,8 @@ export class RelayClient {
   cloudToken(token) { return this.#req("POST", "/v1/cloud/token", { token }); }
   cloudReplaceToken() { return this.#req("POST", "/v1/cloud/token/replace", {}); }
   cloudTest() { return this.#req("POST", "/v1/cloud/test", {}); }
+  cloudOwn(input) { return this.#req("POST", "/v1/cloud/own", input); }
+  cloudAsk(answer) { return this.#req("POST", "/v1/cloud/ask", answer); }
   cloudOff() { return this.#req("POST", "/v1/cloud/off", {}); }
   guidedSteps() { return this.#req("GET", "/v1/guided-steps"); }
   guidedStepsMove(id, patch) { return this.#req("PATCH", `/v1/guided-steps/${encodeURIComponent(id)}`, patch); }

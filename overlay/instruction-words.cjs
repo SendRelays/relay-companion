@@ -153,7 +153,7 @@ function allowingLines(input) {
 }
 exports.ALLOWING_FOOT = "Only you, in the Relay app, can turn this on, loosen it or resume it. An agent, a Relay or a board post never can.";
 function autoStartRows(auto) {
-    if (auto.state === "off" || auto.state === "paused" || auto.early)
+    if (auto.state === "off" || auto.state === "paused" || auto.early || auto.chained)
         return [];
     if (auto.notCovered)
         return [{ ok: false, label: "From", text: `${firstNameOf(auto.from)}. You start only some people’s Tasks on ${auto.subject.name}.` }];
@@ -184,6 +184,8 @@ function autoStartWords(auto, { ran = "", instructions = true } = {}) {
         return { title: "Waiting for you", text: `Auto-execute is off for ${who}, so this starts when you press Execute.${still}` };
     if (auto.early)
         return { title: "Waiting for you", text: `It arrived before you turned on Auto-execute for ${who}, so this starts when you press Execute.${still}` };
+    if (auto.chained)
+        return { title: "Waiting for you", text: `An agent sent this while another Task was running by itself, so this starts when you press Execute.${still}` };
     if (auto.notCovered)
         return { title: `Waiting for you: it’s from ${firstNameOf(auto.from)}` };
     const why = auto.risk && !auto.risk.ok ? `${auto.risk.level} risk` : auto.hours && !auto.hours.ok ? `it arrived at ${auto.hours.at}` : auto.today && !auto.today.ok ? `${auto.today.perDay} already started today` : "";

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { chromium } from "playwright";
 const shots = process.env.RELAY_SHOTS || "";
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, ...(process.env.RELAY_CHROMIUM_EXECUTABLE ? { executablePath: process.env.RELAY_CHROMIUM_EXECUTABLE } : {}) });
 try {
   const page = await browser.newPage({ viewport: { width: 700, height: 900 }, reducedMotion: "reduce" });
   const errors = [];
@@ -85,6 +85,10 @@ try {
   await page.locator("#readerActions [data-task-ask]").waitFor();
   assert.equal(await more.count(), 0, "the menu steps aside while it asks");
   if (shots) await page.screenshot({ path: path.join(shots, "pill-reader-rejecting.png") });
+  // Enter and Escape that pick or drop a word still being composed neither send the reason nor lose it.
+  await page.locator("#readerActions [data-task-ask]").fill("No time");
+  await page.locator("#readerActions [data-task-ask]").evaluate((el) => { for (const key of ["Enter", "Escape"]) el.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true })); });
+  assert.equal(await page.locator("#readerActions [data-task-ask]").inputValue(), "No time");
   await page.locator("#readerActions [data-task-verb=keep]").click();
   assert.equal(await page.locator("#readerActions [data-task-ask]").count(), 0);
   await more.waitFor();

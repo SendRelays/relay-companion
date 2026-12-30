@@ -55,6 +55,14 @@
     --ok-soft:color-mix(in srgb, var(--ok) 12%, transparent);
     --edge-accent:color-mix(in srgb, var(--accent) 42%, transparent);
     --focus-ring:0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
+    /* The ring on what you press, and on rows that fill their list, which wear
+       it inside where nothing clips it. A field shows its caret, so its ring can
+       whisper; these have only the ring to say where the keyboard is, so it is
+       full accent (over 6:1 on both papers) once keys are in use (data-keys).
+       With the mouse it stays a whisper: focus that the app itself moves after a
+       click also counts as :focus-visible. */
+    --focus-ring-press:var(--focus-ring);
+    --focus-ring-row:inset var(--focus-ring);
     --av-bg-l:88%; --av-fg-l:34%;   /* sender-disc lightness, day */
     --fs-chip:10px; --fs-meta:11px; --fs-note:12px; --fs-body:13px; --fs-title:15px; --fs-word:19px;
     --r-1:6px; --r-2:9px; --r-3:12px; --r-card:16px; --r-fold:22px; --r-pill:999px;
@@ -64,6 +72,10 @@
     --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,monospace;
     --settle:cubic-bezier(.4,0,.2,1);
     --soft:cubic-bezier(.22,1,.28,1);
+  }
+  :root[data-keys] {
+    --focus-ring-press:0 0 0 1px var(--bg), 0 0 0 3px var(--accent);
+    --focus-ring-row:inset 0 0 0 2px var(--accent);
   }
   /* Night: the same sheet, warm — not inverted gray. Two layers: the pill
      follows the OS appearance until the header toggle ever picks a side —
@@ -1007,9 +1019,13 @@
   .gone { display:none !important; }
 
   /* Keyboard focus is visible on every interactive element — one ring. */
-  button:focus-visible, [role="button"]:focus-visible, textarea:focus-visible, input:focus-visible, [contenteditable="true"]:focus-visible {
+  textarea:focus-visible, input:focus-visible, [contenteditable="true"]:focus-visible {
     outline:none; box-shadow:var(--focus-ring);
   }
+  button:focus-visible, [role="button"]:focus-visible, input:is([type="checkbox"], [type="radio"]):focus-visible {
+    outline:none; box-shadow:var(--focus-ring-press);
+  }
+  :is(.relay-row, .row, .cv-item, .cvg-item, .sp-row, .people-row):focus-visible { box-shadow:var(--focus-ring-row); }
   @media (prefers-reduced-motion: reduce) {
     .card { animation:none; }
     *, *::before, *::after { transition-duration:.001s !important; }
@@ -1646,7 +1662,7 @@
     padding:3px 0; border:0; background:transparent; color:var(--accent); font:600 11.5px/1.35 var(--sans); cursor:pointer; text-align:left; }
   .th-rt-link.mine { margin-left:auto; margin-right:20px; }
   .th-rt-link:hover .th-rt-count { text-decoration:underline; text-underline-offset:2px; }
-  .th-rt-link:focus-visible { outline:none; box-shadow:var(--focus-ring); border-radius:6px; }
+  .th-rt-link:focus-visible { outline:none; box-shadow:var(--focus-ring-press); border-radius:6px; }
   .th-rt-link.strip { flex:1 0 calc(100% + 26px); width:calc(100% + 26px); max-width:none; margin:8px -13px -8px; padding:8px 13px;
     border-top:1px solid var(--hair); border-radius:0 0 14px 14px; }
   .th-rt-link.strip:hover { background:var(--wash-2); }
@@ -1812,7 +1828,7 @@
     appearance:none; border:0; background:transparent; text-align:left; font:inherit; color:inherit; }
   button.sv-row { cursor:pointer; transition:background-color var(--t-fast) var(--settle); }
   button.sv-row:hover:not(:disabled) { background:var(--wash); }
-  button.sv-row:focus-visible { outline:none; box-shadow:inset var(--focus-ring); }
+  button.sv-row:focus-visible { outline:none; box-shadow:var(--focus-ring-row); }
   .sv-open-list > .sv-row + .sv-row, .sv-open-list > * + .sv-row, .sv-row-actions .sv-row + .sv-row { border-top:1px solid var(--edge); }
   .sv-row-copy { display:flex; flex-direction:column; gap:1px; min-width:0; flex:1 1 auto; }
   .sv-row-name { font:500 13.5px/1.3 var(--sans); color:var(--ink); }
@@ -1842,7 +1858,7 @@
   .sv-open-name { font-family:var(--sans); font-size:14px; line-height:1.3; font-weight:600; color:var(--ink); }
   .sv-open-why { margin-top:2px; font-family:var(--sans); font-size:10.5px; line-height:1.4; color:var(--muted-3); }
   .sv-surface-select { flex:0 0 auto; max-width:92px; border:1px solid var(--edge); border-radius:8px; background:var(--paper-2); color:var(--muted); padding:5px 7px; font:11px/1.2 var(--sans); }
-  .sv-surface-select:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .sv-surface-select:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .sv-open-row.off { opacity:.48; }
   .ap-list { margin-top:6px; }
   .ap-row { display:flex; align-items:center; gap:10px; padding:9px 11px; }
@@ -1860,7 +1876,7 @@
     display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; column-gap:10px; align-items:center;
     text-align:left; cursor:pointer; font:inherit; color:inherit; }
   .rd-details-head:hover { background:var(--wash-2); }
-  .rd-details-head:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .rd-details-head:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .rd-details-name { font-family:var(--sans); font-size:12px; font-weight:650; color:var(--ink); }
   .rd-details-meta { grid-column:1; font-family:var(--sans); font-size:10.5px; line-height:1.35; color:var(--muted-2); }
   .rd-details-chev { grid-column:2; grid-row:1; color:var(--muted-2); font-size:16px; line-height:1; transition:transform .18s var(--settle); }
@@ -3716,7 +3732,7 @@
     border:0; background:transparent; color:var(--accent); font:600 11.5px/1.35 var(--sans); cursor:pointer; text-align:left; transition:opacity .22s var(--settle); }
   .th-rt-more .th-rt-dot { top:50%; margin-top:-3px; }
   .th-rt-more:hover .th-rt-more-label { text-decoration:underline; text-underline-offset:2px; }
-  .th-rt-more:focus-visible { outline:none; box-shadow:var(--focus-ring); border-radius:6px; }
+  .th-rt-more:focus-visible { outline:none; box-shadow:var(--focus-ring-press); border-radius:6px; }
   .th-rt-more-chev { opacity:.8; }
   .th-rt-fold { display:grid; grid-template-rows:0fr; transition:grid-template-rows .36s var(--soft); }
   .th-rt-fold-inner { min-height:0; overflow:hidden; margin:0 -10px; padding:0 10px; }
@@ -3737,7 +3753,7 @@
     background:transparent; color:inherit; font:500 12px var(--sans); cursor:pointer; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .th-unread-jump-btn:hover { background:color-mix(in srgb,var(--accent) 7%,transparent); }
   .th-unread-jump-btn:active { background:color-mix(in srgb,var(--accent) 12%,transparent); }
-  .th-unread-jump-btn:focus-visible { outline:none; box-shadow:inset var(--focus-ring); }
+  .th-unread-jump-btn:focus-visible { outline:none; box-shadow:var(--focus-ring-row); }
   .th-unread-jump-btn:disabled, .th-unread-jump-btn[aria-disabled="true"] { cursor:default; }
   .th-unread-jump-btn[aria-disabled="true"]:hover { background:transparent; }
   .th-unread-glyph { position:relative; display:inline-block; width:12px; height:12px; flex:none;
@@ -3853,7 +3869,7 @@
      between the two sizes, so the way back is under the pointer; the word
      lives in its tooltip and its accessible name. */
   .wide-toggle { position:relative; }
-  .wide-toggle:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .wide-toggle:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .wide-toggle .wl { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .wide-toggle .shrink { display:none; }
   .wide-toggle[aria-pressed="true"] .grow { display:none; }
@@ -3949,7 +3965,7 @@
   .sv-account { appearance:none; border:0; background:transparent; width:100%; text-align:left; font:inherit; color:inherit; cursor:pointer; }
   .sv-account-more { flex:0 0 auto; margin-left:auto; font-family:var(--sans); font-size:11px; font-weight:600; color:var(--muted-2); }
   .sv-account:hover .sv-account-more, .sv-account.open .sv-account-more { color:var(--accent); }
-  .sv-account:focus-visible { outline:none; box-shadow:var(--focus-ring); border-radius:var(--r-2); }
+  .sv-account:focus-visible { outline:none; box-shadow:var(--focus-ring-press); border-radius:var(--r-2); }
   .sv-choose { appearance:none; flex:0 0 auto; border:0; background:var(--accent-soft); color:var(--accent);
     font-family:var(--sans); font-size:11px; font-weight:600; padding:5px 10px; border-radius:var(--r-2); cursor:pointer; }
   .sv-choose:hover { background:var(--accent-press); }
@@ -4020,7 +4036,7 @@
     padding:8px 8px; text-align:left; cursor:pointer; font-family:var(--sans); color:inherit; }
   .sv-notify-choice:hover:not(:disabled) { background:var(--wash); }
   .sv-notify-choice:disabled { opacity:.45; cursor:default; }
-  .sv-notify-choice:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .sv-notify-choice:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .sv-notify-dot { flex:none; width:14px; height:14px; margin-top:1px; border-radius:50%; box-sizing:border-box; border:1.5px solid var(--muted-3); transition:border .15s ease; }
   .sv-notify-choice.on .sv-notify-dot { border:4.5px solid var(--accent); }
   .sv-notify-choice .sv-quiet-name { font-weight:550; }
@@ -4038,7 +4054,7 @@
   }
   .sv-switch[aria-checked="true"] { background:var(--accent); }
   .sv-switch[aria-checked="true"]::after { transform:translateX(14px); }
-  .sv-switch:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .sv-switch:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .sv-switch:disabled { opacity:.4; cursor:default; }
   @media (prefers-reduced-motion:reduce) { .sv-switch, .sv-switch::after { transition:none; } }
   /* signed-out call-to-action on the Relays empty state — quiet filled pill (th-count language) */
@@ -4366,7 +4382,7 @@
     display:flex; align-items:center; gap:11px; text-align:left; font:inherit; color:inherit; }
   button.setup-row-open { cursor:pointer; }
   button.setup-row-open:hover .sv-open-name { color:var(--accent); }
-  button.setup-row-open:focus-visible { outline:none; box-shadow:var(--focus-ring); border-radius:var(--r-1); }
+  button.setup-row-open:focus-visible { outline:none; box-shadow:var(--focus-ring-press); border-radius:var(--r-1); }
   /* A coding agent: its row, then (where Relay runs agents) its run settings
      as quiet label and value lines under the name, never a second card. */
   .setup-agent + .setup-agent { border-top:1px solid var(--edge); }
@@ -4381,7 +4397,7 @@
   .setup-kv-select { appearance:none; -webkit-appearance:none; border:0; background:transparent; max-width:100%; padding:4px 15px 4px 6px;
     border-radius:var(--r-1); font:500 12px/1.3 var(--sans); color:var(--ink); text-align:right; text-align-last:right; cursor:pointer; }
   .setup-kv-select:hover { background:var(--wash); }
-  .setup-kv-select:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .setup-kv-select:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .setup-kv-select:disabled { color:var(--muted-2); cursor:default; background:transparent; }
   .setup-kv-select option { background:var(--bg); color:var(--ink); }
   .setup-kv-note { display:flex; align-items:center; gap:7px; min-height:36px; font:12px/1.35 var(--sans); color:var(--warn); }
@@ -4543,7 +4559,7 @@
   .tk-risk.pending .tk-risk-level { color:var(--muted); font-weight:600; }
   .tk-risk summary { display:block; cursor:pointer; list-style:none; border-radius:4px; }
   .tk-risk summary::-webkit-details-marker { display:none; }
-  .tk-risk summary:focus-visible { outline:none; box-shadow:var(--focus-ring); }
+  .tk-risk summary:focus-visible { outline:none; box-shadow:var(--focus-ring-press); }
   .tk-risk-more { margin-left:auto; font-size:11px; font-weight:600; color:var(--muted); }
   .tk-risk-more::after { content:"Details"; }
   .tk-risk details[open] .tk-risk-more::after { content:"Hide"; }
@@ -4604,7 +4620,7 @@
   .xp-row:last-child { border-bottom:0; }
   .xp-row:hover { background:var(--wash); }
   .xp-row:active { background:var(--wash-2); }
-  .xp-row:focus-visible { outline:0; box-shadow:inset 0 0 0 2px var(--edge-accent); }
+  .xp-row:focus-visible { outline:0; box-shadow:var(--focus-ring-row); }
   .xp-row:disabled { cursor:default; opacity:.5; }
   .xp-mark { width:16px; height:16px; border-radius:4px; display:block; flex:0 0 auto; }
   .xp-row .xp-mark { grid-column:1; grid-row:1 / 3; }
@@ -4619,7 +4635,7 @@
     transition:border-color var(--t-fast) var(--settle), background-color var(--t-fast) var(--settle); }
   .xp-chip .xp-mark { width:14px; height:14px; border-radius:3px; }
   .xp-chip:hover { border-color:color-mix(in srgb, var(--edge) 60%, var(--ink)); background:var(--wash-2); }
-  .xp-chip:focus-visible { outline:0; box-shadow:var(--focus-ring); border-color:var(--edge-accent); }
+  .xp-chip:focus-visible { outline:0; box-shadow:var(--focus-ring-press); border-color:var(--edge-accent); }
   .xp-chip:disabled { cursor:default; opacity:.5; }
   .tk-execute-pick .xp-row { animation:spRowIn .30s var(--settle) both; }
   .tk-execute-pick .xp-row:nth-child(1) { animation-delay:.04s; }
@@ -6359,6 +6375,7 @@
   // against what was last painted rather than the live DOM.
   let bannerReplySettling = false;
   let peekListHtml = "";
+  let bannerHasShownRows = false; // this banner has painted a message; empty from here on means it is over
   function dwellFor(meta) {
     const ms = Number(meta && meta.dwellMs);
     return Number.isFinite(ms) && ms >= 250 ? ms : notificationDurationMs;
@@ -6503,6 +6520,21 @@
     springTo(pillSize().w, PILL.h);
     renderAll();
   }
+  // Everything the banner was showing has been read somewhere else (a phone, the
+  // web), often while it waited for the person to come back. It has nothing left
+  // to say, so it leaves now instead of standing there blank until its dwell ends.
+  // Reported as not dwelled: main has already let go of what was read, and
+  // anything still unread stays owed. Deferred, because renderRelays calls this
+  // and folding renders again.
+  function closeEmptiedBanner() {
+    queueMicrotask(() => {
+      if (!peeking || !bannerHasShownRows || bannerReplySettling || relaysListEl.childElementCount) return;
+      if (peekTimer) { clearTimeout(peekTimer); peekTimer = null; }
+      sendAttentionDone(false);
+      if (ghost) dismissOverlay();
+      else foldToPill();
+    });
+  }
   // Any real input on the card is interaction evidence.
   for (const evt of ["pointerdown", "pointermove", "wheel", "keydown"]) {
     document.addEventListener(evt, () => {
@@ -6550,6 +6582,7 @@
     refreshCountLabel();
     cardEl.classList.remove("collapsed", "offstage", "bye");
     ghost = true; peeking = true;
+    bannerHasShownRows = false;
     activeNotificationIds = (Array.isArray(row) ? row : [row]).filter(Boolean).map((item) => item.id).filter(Boolean);
     notifInteracted = false;
     notifSticky = false; // a ghost always fades; it never latches into a pill
@@ -6667,6 +6700,7 @@
       return;
     }
     peeking = true;
+    bannerHasShownRows = false;
     collapsed = false;
     notifInteracted = false;
     cardEl.classList.remove("collapsed", "offstage", "ghost", "bye");
@@ -8246,6 +8280,29 @@
     selection.removeAllRanges();
     selection.addRange(range);
     field.dispatchEvent(new InputEvent("input", { bubbles:true, inputType:"insertText", data:String(text || "") }));
+    revealInsertedText(field, node);
+  }
+
+  // The browser scrolls a field to its caret only for typing it did itself.
+  // Called once the field has grown to what was inserted.
+  function revealInsertedText(field, node) {
+    if (!node.isConnected || !node.data) return;
+    const last = document.createRange();
+    last.setStart(node, node.data.length - 1);
+    last.setEnd(node, node.data.length);
+    const box = [...last.getClientRects()].at(-1);
+    if (!box) return;
+    const style = getComputedStyle(field);
+    const line = parseFloat(style.lineHeight) || box.height;
+    // The letters' box, widened to their whole line; after a line break the
+    // caret is one line further down than the break.
+    const spare = (line - box.height) / 2;
+    const down = node.data.endsWith("\n") ? line : 0;
+    const view = field.getBoundingClientRect();
+    const below = box.bottom + spare + down + (parseFloat(style.paddingBottom) || 0) - view.bottom;
+    const above = view.top + (parseFloat(style.paddingTop) || 0) - (box.top - spare + down);
+    if (below > 0) field.scrollTop += Math.ceil(below);
+    else if (above > 0) field.scrollTop -= Math.ceil(above);
   }
 
   function prepareMentionComposer(field, options, initialValue) {
@@ -8439,6 +8496,11 @@
     return personName(row.senderName || row.fromName || row.personName, row.senderEmail);
   }
 
+  // Which hand is on Relay: the ring on buttons and rows is drawn in full for
+  // the keyboard only (--focus-ring-press).
+  document.addEventListener("keydown", (event) => { if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) document.documentElement.toggleAttribute("data-keys", true); }, true);
+  document.addEventListener("pointerdown", () => document.documentElement.toggleAttribute("data-keys", false), true);
+
   // ---------- state ----------
   let activeView = "relays";
   let payload = { account: { paired: false }, ui: { canDismiss: true, reopenSurface: "the Relay icon", onboardingVersion:1, completedOnboardingVersion:0, onboardingRequired:false }, features: { requests:false, peopleMentions:true, agentMentions:false, cowork:false, messageMutations:false, environment:"production" }, pendingOpen:null, relays: [], sent: [], requests: [], contacts: [] };
@@ -8476,7 +8538,9 @@
     relaysIntroEl.hidden = !visible;
     relaysLayoutEl.hidden = true;
     if (visible) renderSetupNudge();
-    renderBoardsIntro(visible);
+    // In the expanded app the list stays beside an open chat: the launch covers
+    // both, so it waits until the Inbox is all there is, and nobody is searching it.
+    renderBoardsIntro(visible && activeView === "relays" && !chatSearch.open);
     // The filter row belongs to the two item lists only: gone with the
     // segments, and gone on Chats.
     if (relaysFilterEl) relaysFilterEl.hidden = !visible || relaysLayout === "chats";
@@ -9507,6 +9571,17 @@
     for (const verbs of shown.querySelectorAll(".tk-hoververbs")) verbs.remove();
     return shown.innerHTML === next.innerHTML;
   }
+  // A rebuild replaces the row the keyboard is on, and one time label turning
+  // over is enough to cause it. Take note of the row first; call the answer
+  // after, and the same conversation has the focus again wherever it now sits.
+  function heldListRow() {
+    const row = document.activeElement;
+    const key = row && relaysListEl.contains(row) && row.matches(":is(.relay-row, .row):focus-visible")
+      ? ["data-thread", "data-ac-open", "data-id"].find((name) => row.hasAttribute(name)) : "";
+    if (!key) return () => {};
+    const selector = `[${key}="${CSS.escape(row.getAttribute(key))}"][tabindex]`;
+    return () => relaysListEl.querySelector(selector)?.focus({ preventScroll:true });
+  }
   function foldHoverRow() {
     relayLinkTooltip.hide();
     clearTimeout(hoverRestTimer); hoverRestTimer = null;
@@ -9677,10 +9752,15 @@
       // state bleeding through). Say nothing until there is something to say.
       if (!nextNotifHtml) {
         relaysEmptyEl.classList.add("gone");
+        // Someone is answering from the banner: the row and their words stay,
+        // and the banner folds on its own timer once they are done.
+        if (bannerHasShownRows && quickReplyIsActive()) return;
         if (relaysListEl.innerHTML !== "") relaysListEl.innerHTML = "";
         peekListHtml = "";
+        if (bannerHasShownRows) closeEmptiedBanner();
         return;
       }
+      bannerHasShownRows = true;
       // Identical markup means NO DOM write — judged against what was last
       // painted, not the live DOM: dressing the composer (its + button, its
       // measured height) changes the DOM without changing what the rows say.
@@ -9766,7 +9846,9 @@
     const previousPositions = groupedTasks && !REDUCED
       ? new Map([...relaysListEl.querySelectorAll(".row")].map((row) => [row.dataset.id, row.getBoundingClientRect().top])) : null;
     foldHoverRow();
+    const refocus = heldListRow();
     relaysListEl.innerHTML = nextListHtml;
+    refocus();
     if (previousPositions?.size) {
       for (const row of relaysListEl.querySelectorAll(".row")) {
         const previous = previousPositions.get(row.dataset.id);
@@ -9786,6 +9868,11 @@
         startRoomViewTransition(() => {
           openThreadDetail(el.getAttribute("data-thread"), el.getAttribute("data-party") || "");
         }, { motion:"forward" });
+      });
+      el.addEventListener("keydown", (event) => {
+        if (event.target !== el || !["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        el.click();
       });
     }
   }
@@ -10220,6 +10307,8 @@
   // keystroke lands in the field it opens.
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || !chatSearchListShowing() || collapsed || peeking || roomViewTransition) return;
+    // Under the session boards launch there is no inbox to search.
+    if (cardEl.classList.contains("boards-launch")) return;
     if (event.key === "Escape" && chatSearchShowing() && event.target !== chatSearchInput) {
       event.preventDefault();
       if (chatSearchInput.value) { setChatSearchQuery(""); chatSearchInput.focus(); } else closeChatSearch({ restoreFocus:true });
@@ -10461,7 +10550,7 @@
       send.addEventListener("click", (e) => { e.stopPropagation(); submit(); });
       field.addEventListener("input", () => bannerReplyNote(rowEl, ""));
       field.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || e.isComposing) return;
         e.preventDefault(); e.stopPropagation();
         field.value = "";
         clearStagedFiles(field);
@@ -10642,13 +10731,18 @@
     const inThread = !mention && row.textLike && row.inReplyToRelayId && Array.isArray(identity.msgs)
       && replyThreadsEnabled(identity) && replyThreadIndex(identity.msgs).rootOf.has(String(row.id || ""));
     const quietRoom = identity.hasActivity === false;
-    const senderPrefix = quietRoom ? "" : row.direction === "out"
-      ? `<span class="gist-who">${inThread ? "You in a thread:" : "You:"}</span> `
+    const senderWords = quietRoom ? "" : row.direction === "out"
+      ? inThread ? "You in a thread:" : "You:"
       : identity.isGroup
-        ? `<span class="gist-who">${esc(String(row.party || "Someone").split(" ")[0])}${inThread ? " in a thread" : ""}:</span> `
-        : inThread ? '<span class="gist-who">In a thread:</span> ' : "";
+        ? `${String(row.party || "Someone").split(" ")[0]}${inThread ? " in a thread" : ""}:`
+        : inThread ? "In a thread:" : "";
+    const senderPrefix = senderWords ? `<span class="gist-who">${esc(senderWords)}</span> ` : "";
+    // The inbox's own rows are pressed from the keyboard too. A search result is
+    // an option of its field, and a banner row holds a composer: neither is a button.
+    const spoken = [name, identity.unreadCount ? `${identity.unreadCount} unread` : "", [senderWords, gist].filter(Boolean).join(" "), quietRoom ? "" : timeAgo(identity.latestAt)].filter(Boolean).join(", ");
+    const press = peeking || show ? "" : ` role="button" tabindex="0" aria-label="${esc(spoken)}"`;
     return `
-      <div class="relay-row relay-arrival${unreadCls}" data-thread="${esc(roomCoordinate)}" data-party="${esc(name)}" data-opening-id="${esc(row.id)}"${mention ? ` data-mention-target="${esc(mention.id)}"` : ""}${show?.attrs ? ` ${show.attrs}` : ""}>
+      <div class="relay-row relay-arrival${unreadCls}" data-thread="${esc(roomCoordinate)}" data-party="${esc(name)}" data-opening-id="${esc(row.id)}"${press}${mention ? ` data-mention-target="${esc(mention.id)}"` : ""}${show?.attrs ? ` ${show.attrs}` : ""}>
         ${avatar}
         <span class="rk-body">
           <span class="th-top">
@@ -11065,13 +11159,17 @@
       `<div class="bi-say ${who}"><img src="${who === "codex" ? "codexMark.svg" : "claudeCodeMark.svg"}" alt="" draggable="false"><span>${words}</span></div>`).join("")}</div></div>`;
   }
   let boardsIntroState = "";
+  // Who said "Not now" since Relay started. It holds even when the answer could
+  // not be saved; the account was not told then, so the next start asks again.
+  let boardsIntroPutOff = "";
+  const boardsIntroAccount = () => String(payload.account?.userId || "me");
   function boardsIntroWanted() {
-    return payload.features?.sessionBoardsAsk === true || boardsWelcomeWanted() || boardsIntroState === "done";
+    return (payload.features?.sessionBoardsAsk === true && boardsIntroPutOff !== boardsIntroAccount()) || boardsWelcomeWanted() || boardsIntroState === "done";
   }
   // Someone who had boards before this: nothing to turn on, so straight to where they are.
   let boardsWelcomeClosed = "";
   function boardsWelcomeWanted() {
-    return payload.features?.sessionBoardsWelcome === true && boardsWelcomeClosed !== String(payload.account?.userId || "me");
+    return payload.features?.sessionBoardsWelcome === true && boardsWelcomeClosed !== boardsIntroAccount();
   }
   function renderBoardsIntro(visible) {
     const host = document.getElementById("boardsIntro");
@@ -11135,19 +11233,25 @@
     for (const button of host.querySelectorAll("[data-boards-answer]")) button.addEventListener("click", async (event) => {
       event.stopPropagation();
       const on = button.getAttribute("data-boards-answer") === "1";
-      boardsIntroState = "busy"; syncRelayAnyoneTip();
+      const keyed = event.detail === 0; // a press from the keyboard has no click count
+      // "Not now" gives the pill back at once, whatever the network says.
+      if (!on) boardsIntroPutOff = boardsIntroAccount();
+      boardsIntroState = on ? "busy" : ""; syncRelayAnyoneTip();
       let result = null;
       try { result = await window.relay.setSessionBoards?.(on, "card"); } catch {}
-      boardsIntroState = result?.ok !== true ? "failed" : on ? "done" : "";
+      if (on) boardsIntroState = result?.ok === true ? "done" : "failed";
       // Main's refreshed features follow; the card does not wait for them.
-      if (result?.ok === true) payload.features = { ...payload.features, sessionBoardsAsk:false, sessionBoards:on };
+      if (result?.ok === true) payload.features = { ...payload.features, sessionBoardsAsk:false, ...(on ? { sessionBoards:true } : {}) };
       syncRelayAnyoneTip();
       syncTabs();
+      // Each repaint replaced the button that was pressed: the keyboard goes on
+      // from the one in its place, unless the person has moved on themselves.
+      if (keyed && on && document.activeElement === document.body) host.querySelector("[data-boards-answer], [data-boards-open]")?.focus({ preventScroll:true });
     });
     const close = (opened = false) => {
       if (welcome) {
         // Gone at once, whatever the network says; the account remembers for every computer.
-        boardsWelcomeClosed = String(payload.account?.userId || "me");
+        boardsWelcomeClosed = boardsIntroAccount();
         window.relay.boardsWelcomed?.(opened)?.catch?.(() => {});
       }
       boardsIntroState = ""; syncRelayAnyoneTip();
@@ -12358,6 +12462,7 @@
     }
   });
   sessionsViewEl.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
     if (event.target?.getAttribute?.("data-sx-enter") === "rename-save" && (event.key === "Enter" || event.key === "Escape")) {
       event.preventDefault();
       event.stopPropagation();
@@ -12369,6 +12474,7 @@
     if (card && event.target === card && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); card.click(); }
   });
   document.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
     if (event.key === "Escape" && activeView === "sessions" && !sessionsState.modal && sessionsState.openPost && !sessionsEditing()) {
       event.preventDefault();
       sessionsState.openPost = null;
@@ -13913,8 +14019,9 @@
     return `<button class="sv-row" type="button" data-ae-open-settings="1"><span class="sv-row-copy"><span class="sv-row-name">Settings</span><span class="sv-row-sub">${holds}</span></span><svg class="sv-row-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 1.5L6 6l-4.5 4.5"/></svg></button>`;
   }
   function aeUsualPermission() { return { claude:permMode("claude"), codex:permMode("codex") }; }
-  // Which page is over the You page: Settings, your custom instructions, your profile.
+  // Which page is over the You page: Settings, Cloud, your custom instructions, your profile.
   function aePageOpen() {
+    if (ae.page === "cloud") return aeOn() && Boolean(CloudView && guide);
     if (ae.page === "custom" || ae.page === "profile") return cuOn();
     return ae.page === "settings" && (aeOn() || cuOn());
   }
@@ -13977,6 +14084,7 @@
     openList:() => aeOpenPage("custom", { view:"settings" }),
     backToSettings:() => aePage("settings"),
     changed() { tiForget(); void aeLoad({ force:true }); },
+    closed:() => guide?.edited(),
     taskRead(id, data) { Object.assign(tiTask(id), { data, at:Date.now() }); },
   });
 
@@ -13997,6 +14105,14 @@
     form:async () => (await aeCall("autoExecuteForm", {})).result || null,
     usedRepos:() => (ae.overview?.permissions || []).flatMap((permission) => (permission.folders || []).map((folder) => folder.repo || "")),
     used:() => cloudPermissions().length > 0,
+    typing() {
+      const at = document.activeElement;
+      return document.hasFocus() && Boolean(at?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable='true']")) && Boolean(String(at.value ?? at.textContent ?? "").trim());
+    },
+    reading:() => activeView === "reader",
+    read:(taskId) => openReader(taskId, "relay"),
+    edit:(ask) => void cu?.open(`person:${ask.id}`, { name:ask.name, taskId:ask.task.id, turningOn:true, risk:ask.risk }),
+    faceHtml:(name) => `<span class="cl-face person" aria-hidden="true">${esc(CuView.initials(name))}</span>`,
     repaint:aeRepaint,
     pageBack() { if (cloudFromSettings) { cloudFromSettings = false; aeOpenPage("settings", { view:"settings" }); } else if (ae.page === "cloud") aePage("settings"); else compactGo({ screen:null }); },
     whose(repo) {
@@ -14008,8 +14124,8 @@
       window.relay.guideShow?.();
       if (collapsed || peeking || cardEl.classList.contains("offstage") || cardEl.classList.contains("bye")) trayOpen();
     },
-    changed(shown) {
-      if (shown && appExpanded) { guideWidened = true; setAppExpanded(false); }
+    changed(shown, small) {
+      if (shown && small && appExpanded) { guideWidened = true; setAppExpanded(false); }
       else if (!shown && guideWidened) { guideWidened = false; if (!collapsed) setAppExpanded(true); }
       syncCardSize(readerOpenNow);
     },
@@ -14019,7 +14135,9 @@
       if (collapsed && !peeking && !ghost && W.t !== pillSize().w) springTo(pillSize().w, PILL.h);
     },
   });
-  function cloudPermissions() { return (ae.overview?.permissions || []).filter((permission) => permission.deviceId === globalThis.RelayCloudWords?.CLOUD_DEVICE_ID); }
+  // Other people's: the person's own Tasks have their own switch.
+  const onlyMine = (permission) => { const [only, ...more] = permission.principals || []; return !more.length && only?.kind === "person" && only.userId === payload.account?.userId; };
+  function cloudPermissions() { return (ae.overview?.permissions || []).filter((permission) => permission.deviceId === globalThis.RelayCloudWords?.CLOUD_DEVICE_ID && !onlyMine(permission)); }
   function cloudWhose() {
     return cloudPermissions().map((permission) => {
       const limits = CuView.limitsOf(permission);
@@ -14505,6 +14623,7 @@
       input.addEventListener("mousedown", () => { if (typeof setInteractive === "function") setInteractive(true); });
       input.addEventListener("input", () => { const current = taskAsking.get(id); if (current) current.draft = input.value; });
       input.addEventListener("keydown", (event) => {
+        if (event.isComposing) return; // the key is the input method's
         if (event.key === "Enter") { event.preventDefault(); const current = taskAsking.get(id); if (current) submitTaskClose(id, current.kind, rerender); }
         if (event.key === "Escape") { event.preventDefault(); taskAsking.delete(id); rerender(); }
       });
@@ -16939,16 +17058,29 @@
     for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 360;
     return h;
   }
+  // The first characters of a word as a person counts them: an emoji or an
+  // accented letter can be several code units, and half of one is a broken box.
+  const nameCharacters = new Intl.Segmenter(undefined, { granularity:"grapheme" });
+  function leadingCharacters(word, count = 1) {
+    return [...nameCharacters.segment(word)].slice(0, count).map((part) => part.segment).join("");
+  }
+  // The words of a name that can stand for it. "🚀 Launch" is Launch, not a
+  // rocket; only a name that is nothing but emoji is known by them.
+  function initialWords(name) {
+    const words = String(name).trim().split(/\s+/).filter(Boolean);
+    const written = words.map((word) => word.replace(/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{E0020}-\u{E007F}]+/u, "")).filter(Boolean);
+    return written.length ? written : words;
+  }
   function avatarInitials(name) {
     // Four words that are not a person's name. "SL" reads as somebody's
     // initials; ? is this function's own glyph for a person it cannot name.
     if (String(name || "") === "Someone with the link") return "?";
     // The unverified marker is part of a guest's stored name, not of the
     // person: "DK (unverified)" is DK, not "D(".
-    const parts = String(name || "?").replace(/\s*\(unverified\)\s*$/i, "").trim().split(/\s+/).filter(Boolean);
+    const parts = initialWords(String(name || "?").replace(/\s*\(unverified\)\s*$/i, ""));
     if (!parts.length) return "?";
-    if (parts.length === 1) return parts[0].slice(0, 2).replace(/^./, (c) => c.toUpperCase());
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    if (parts.length === 1) return leadingCharacters(parts[0], 2).replace(/^./u, (c) => c.toUpperCase());
+    return (leadingCharacters(parts[0]) + leadingCharacters(parts[parts.length - 1])).toUpperCase();
   }
   function relayById(id) { return (payload.relays || []).find((r) => r.id === id) || null; }
   function showRowError(id, message) {
@@ -17374,10 +17506,9 @@
 
   // ---------- Contacts view ----------
   function cvInitials(name, email) {
-    const base = String(name || email || "?").trim();
-    const parts = base.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return base.slice(0, 2).toUpperCase();
+    const parts = initialWords(name || email || "?");
+    if (parts.length >= 2) return (leadingCharacters(parts[0]) + leadingCharacters(parts[1])).toUpperCase();
+    return leadingCharacters(parts[0] || "", 2).toUpperCase();
   }
   function cvHue(value) {
     let hash = 0;
@@ -18408,7 +18539,7 @@
   // The deck: the group's own square with its letter in front, up to two of
   // its people behind it as blank cards in their own hues.
   function groupAvatarStack(group, roster) {
-    const letter = String(group.name || "?").trim().charAt(0).toUpperCase() || "?";
+    const letter = leadingCharacters(initialWords(group.name || "?")[0] || "?").toUpperCase();
     return `<span class="cv-avatar" style="--cv-h:${cvHue(group.name)}" aria-hidden="true">${esc(letter)}</span>`
       + groupOthers(roster).slice(0, 2).map((member) => `<span class="cv-avatar" style="--cv-h:${cvHue(member.name || member.email || "?")}" aria-hidden="true"></span>`).join("");
   }
@@ -18727,6 +18858,7 @@
   });
   cvEmailEl.addEventListener("input", () => { cvErrorEl.textContent = ""; cvSuggIdx = 0; renderSuggestions(); });
   cvEmailEl.addEventListener("keydown", (ev) => {
+    if (ev.isComposing) return;
     const list = cvSuggestions();
     if (ev.key === "ArrowDown" && list.length) { ev.preventDefault(); cvSuggIdx = Math.min(cvSuggIdx + 1, list.length - 1); renderSuggestions(); }
     else if (ev.key === "ArrowUp" && list.length) { ev.preventDefault(); cvSuggIdx = Math.max(cvSuggIdx - 1, 0); renderSuggestions(); }
@@ -18885,6 +19017,7 @@
   });
   cvSearchEl.addEventListener("mousedown", () => setInteractive(true));
   cvSearchEl.addEventListener("keydown", (ev) => {
+    if (ev.isComposing) return;
     if (ev.key === "Escape" && cvSearchEl.value) {
       ev.preventDefault(); ev.stopPropagation();
       cvSearchEl.value = ""; cvSearchEl.dispatchEvent(new Event("input"));
@@ -21232,15 +21365,14 @@
   // Where the sentence goes is main's call (overlay/chat-app-open.cjs): the
   // Claude app on this computer when the OS says it owns claude://, claude.ai
   // otherwise; ChatGPT has no scheme on a computer and opens chatgpt.com
-  // (an ordinary chat with Relay's ChatGPT app, Work without it).
+  // in an ordinary chat.
   function openChatApp(app, message) {
     const key = app === "chatgpt" ? "chatgpt" : "claude";
     const prompt = chatAppPromptFor(message);
     if (window.relay.openChatApp) return window.relay.openChatApp(key, prompt);
     // A preload from before the bridge existed: the web app, as before.
     const q = encodeURIComponent(prompt);
-    const chatGpt = payload.features?.chatGptApp === true ? `https://chatgpt.com/?q=${q}` : `https://chatgpt.com/work?q=${q}`;
-    window.relay.openUrl(key === "chatgpt" ? chatGpt : `https://claude.ai/new?q=${q}`);
+    window.relay.openUrl(key === "chatgpt" ? `https://chatgpt.com/?q=${q}` : `https://claude.ai/new?q=${q}`);
     return Promise.resolve({ ok: true, via: "web" });
   }
   // What Conductor's new workspace is told: the pull sentence every agent on
@@ -21751,7 +21883,7 @@
     }
   }, true);
   function replyAuthorInitial({ name, mine }) {
-    return (mine ? "Y" : (name.startsWith("My ") ? name.slice(3) : firstName(name)).charAt(0) || "?").toUpperCase();
+    return mine ? "Y" : leadingCharacters(initialWords(name.startsWith("My ") ? name.slice(3) : firstName(name))[0] || "?").toUpperCase();
   }
   // The line under a message with a thread: who replied, how many, when last,
   // and how many are new to you.
@@ -23589,7 +23721,7 @@
         ? `<div class="setup-tray-copy">Relay’s page is open in ChatGPT. Now:</div>${chatGptKeysHtml(false, true)}
           <div class="setup-tray-actions" style="margin-top:10px"><button class="sv-choose" type="button" data-setup-web-connect="chatgpt">Open ChatGPT again</button></div>`
         : run && run.status !== "connected"
-        ? `<div class="setup-tray-copy">${run.open ? `Opens a new ${meta.name} chat with Relay’s setup message. Send it, and this row turns to Connected.` : `Paste Relay’s setup message into a new ${meta.name} chat and send it.`}</div>
+        ? `<div class="setup-tray-copy">${run.open ? `Opens a new ${meta.name} chat with Relay’s setup message. Send it, and this row turns to Connected.${surface === "chatgpt" ? " If the message isn’t there, paste it: Relay copied it for you." : ""}` : `Paste Relay’s setup message into a new ${meta.name} chat and send it.`}</div>
           <div class="setup-tray-actions">${run.open ? `<button class="sv-choose primary" type="button" data-setup-run-open="${surface}">Open ${meta.name}</button>` : ""}<button class="sv-choose${run.open ? "" : " primary"}" type="button" data-setup-run-copy="${surface}">${setupCopied ? "Copied" : "Copy message"}</button></div>
           <div class="setup-tray-status">The message works once, for 15 minutes.</div>`
         : setupPreparing === surface ? `<div class="setup-tray-status" role="status">${setupDotHtml("wait")}Preparing…</div>`
@@ -23599,7 +23731,7 @@
         : !live.length ? `<button class="sv-choose setup-add" type="button" data-setup-web-connect="${surface}">Connect</button>`
         // ChatGPT is connected ONCE (David, 2026-10-09: "you want users to
         // connect each chat instead of connecting ChatGPT once?"): setup saves
-        // Relay in the ChatGPT Library, which every new Work chat reads. Setting
+        // Relay in the ChatGPT Library, which new chats read. Setting
         // up again is only for when that stops working. Claude's connector
         // already covers every Claude chat: nothing to add.
         : connections.length && surface !== "claude" && !appConnects ? `<button class="sv-choose setup-add" type="button" data-setup-web-connect="${surface}">Set up again</button>`
@@ -23610,7 +23742,7 @@
       // the Claude app and Claude Code load it too (measured).
       const whose = surface === "claude" && connections.length ? `<div class="setup-tray-copy">Your Claude account’s connector: claude.ai, the Claude app and Claude Code all use it.</div>`
         : appConnector ? `<div class="setup-tray-copy">Relay’s app in your ChatGPT account: every ChatGPT chat can use it.</div>`
-        : surface === "chatgpt" && connections.length ? `<div class="setup-tray-copy">Saved in your ChatGPT Library: every new chat in Work mode can use it.</div>` : "";
+        : surface === "chatgpt" && connections.length ? `<div class="setup-tray-copy">Saved in your ChatGPT Library for new chats.</div>` : "";
       // Nothing left to show (the last chat was disconnected): fold away.
       tray = items || request ? `<div class="open-actions setup-tray">${whose}${items}${request}</div>` : "";
       if (!tray) setTimeout(() => { if (setupTray === surface) { setupTray = ""; renderSettings(); } }, 0);
@@ -26430,6 +26562,7 @@
     syncTabs();
     renderAll();
     if (outerScrollTop !== null && scrollEl) scrollEl.scrollTop = Math.max(0, Number(outerScrollTop) || 0);
+    guide?.moved();
   }
   // ---------- the expanded app ----------
   const wideSideEl = document.getElementById("wideSide");

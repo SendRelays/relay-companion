@@ -167,7 +167,9 @@ async function relaySettingsCall(client, args, { features, sessionContext }) {
   if (!String(args.setting || "").trim()) throw new Error("action='set' needs setting: an id from action='list'.");
   if (!Object.hasOwn(args, "value")) throw new Error("action='set' needs value: true or false, or one of the setting's options.");
   const requestedBy = SETTINGS_REQUESTER_BY_SURFACE[relayCallingSurface(sessionContext)] || "An agent";
-  const result = await relaySettings.setSetting(ctx, args.setting, args.value, { actor: "agent", requestedBy, personAnswer: String(args.personAnswer || "").trim().toLowerCase() });
+  // Coercing an array such as ["yes"] to text would make it an approval.
+  const personAnswer = typeof args.personAnswer === "string" ? args.personAnswer.trim().toLowerCase() : "";
+  const result = await relaySettings.setSetting(ctx, args.setting, args.value, { actor: "agent", requestedBy, personAnswer });
   const shown = (value) => (typeof value === "boolean" ? (value ? "on" : "off") : String(value));
   if (result.status === "declined") {
     return { ...result, agentInstruction: "Nothing changed, and Relay will not suggest it again. Do not ask again; carry on." };

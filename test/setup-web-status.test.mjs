@@ -41,5 +41,5 @@ test("with the ChatGPT app on, the ChatGPT row connects by the app and waits for
 test("ChatGPT is connected once: the verb is Set up again, never another chat", () => {
   assert.doesNotMatch(inbox, /Connect another chat/);
   assert.match(row, /data-setup-web-connect="\$\{surface\}">Set up again<\/button>/);
-  assert.match(row, /Saved in your ChatGPT Library: every new chat in Work mode can use it\./);
+  assert.match(row, /Saved in your ChatGPT Library for new chats\./);
 });

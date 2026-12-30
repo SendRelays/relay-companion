@@ -66,9 +66,26 @@ test("a new sender counts as unread; only a blocked one stays out of the number"
   assert.match(inbox, /const quiet = new Set\(\[\.\.\.requestAddresses\(\)\]\.filter\(\(address\) => blocked\.has\(address\)\)\);/);
 });
 
+function initials() {
+  const source = [
+    between(inbox, "const nameCharacters = ", "function relayById("),
+    between(inbox, "function cvInitials(name, email) {", "function cvHue("),
+  ].join("\n");
+  return vm.runInNewContext(`${source}\n({ avatarInitials, cvInitials })`, { Intl });
+}
+
+test("an emoji in a name is never cut in half", () => {
+  const { avatarInitials, cvInitials } = initials();
+  for (const [name, avatar, contact] of [
+    ["🚀 Launch", "La", "LA"], ["Dana 🌱", "Da", "DA"], ["🌱Dana Reyes", "DR", "DR"], ["Dana 🇿🇦 Reyes", "DR", "DR"],
+    ["👩‍👩‍👧", "👩‍👩‍👧", "👩‍👩‍👧"], ["🚀 🌱", "🚀🌱", "🚀🌱"], ["𝒜da", "𝒜d", "𝒜D"],
+    ["Shane Acton", "SA", "SA"], ["Dana", "Da", "DA"], ["", "?", "?"],
+  ]) assert.deepEqual([avatarInitials(name), cvInitials(name)], [avatar, contact], name);
+  assert.equal(cvInitials("", "dana@example.com"), "DA");
+});
+
 test("a guest's initials are the person's, not the marker's", () => {
-  const source = between(inbox, "function avatarInitials(name) {", "\n  }\n");
-  const avatarInitials = vm.runInNewContext(`(${source}\n  })`, {});
+  const { avatarInitials } = initials();
   assert.equal(avatarInitials("DK (unverified)"), "DK");
   assert.equal(avatarInitials("Priya (unverified)"), "Pr", "one word keeps the function's own two-letter rule");
   assert.equal(avatarInitials("Shane Acton"), "SA");

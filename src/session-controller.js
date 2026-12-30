@@ -443,8 +443,12 @@ function controllerObservation() {
   };
 }
 
-async function sourceSession(client, operation) {
+export async function sourceSession(client, operation, ledger) {
   if (!operation.sourceSessionId) return null;
+  // Only this computer's directory pairs a Relay id with Claude's native
+  // conversation id. The public session lookup deliberately omits that id.
+  const local = ledger.sessions.get(operation.sourceSessionId);
+  if (local?.provider === "claude" && local.nativeId) return local;
   try {
     return (await client.getSession(operation.sourceSessionId)).session || null;
   } catch {
@@ -785,7 +789,7 @@ export function noteAlreadyThere(transcriptPath, message) {
  */
 export function claudeNoteHold(source, transcriptPath, options = {}) {
   const sourcePath = source?.provider === "claude" && source.nativeId
-    ? claudeTranscriptPath(options.claudeHome || claudeHome(), source.cwd, source.nativeId) : "";
+    ? claudeTranscriptPath(options.claudeHome || process.env.CLAUDE_CONFIG_DIR || claudeHome(), source.cwd, source.nativeId) : "";
   const senderClass = claudeInbound.sessionModeClass(sourcePath);
   const recipient = claudeInbound.sessionModeClass(transcriptPath);
   const cause = claudeInbound.holdCause({ sender: senderClass, recipient, setting: claudeInbound.inboundSetting(options) });
@@ -1066,7 +1070,7 @@ export async function materializeRelayOperation(client, operation, claimToken, {
 // Every operation kind this version can carry out (apps/api/src/services/sessions.ts).
 const KNOWN_OPERATION_KINDS = new Set(["start", "send", "transcript_read", "transcript_search", "transcript_agents"]);
 
-async function processClaim(client, claim, log) {
+async function processClaim(client, claim, log, publishLedger) {
   const operation = claim.operation;
   // Protect every controller phase, including provider launch, native-session
   // publication and evidence writes. Previously only the long provider wait
@@ -1097,7 +1101,7 @@ async function processClaim(client, claim, log) {
     if (await materializeRelayOperation(client, operation, claim.claimToken, { log })) return;
     if (await recoverClaim({ client, claim, target: claim.target, operation })) return;
     const input = operation.input || {};
-    const source = await sourceSession(client, operation);
+    const source = await sourceSession(client, operation, publishLedger);
     const target = claim.target;
     const prompt = sessionOperationPrompt(operation, source, target);
     const provider = target?.provider || input.provider;
@@ -1405,7 +1409,7 @@ export async function runSessionDirectoryOnce({
       const claim = await client.claimSessionOperation(operation.id);
       if (claim.terminal) { releaseUpdateWork(); return; }
       activeOperations.add(operation.id);
-      void processClaim(client, claim, log).finally(releaseUpdateWork).catch(error => log(`session operation failed: ${error?.message || error}`));
+      void processClaim(client, claim, log, publishLedger).finally(releaseUpdateWork).catch(error => log(`session operation failed: ${error?.message || error}`));
     } catch (error) {
       releaseUpdateWork?.();
       if (![409, 404].includes(error?.status)) log(`session operation claim failed for ${operation.id}: ${error?.message || error}`);

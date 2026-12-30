@@ -182,7 +182,7 @@
     const touched = () => Boolean(cu.edit && !cu.edit.loading && words(cu.edit) !== cu.edit.was);
 
     /** `key` as in data-cu-edit. `taskId`: opened from that Task's card. `waiting`: the one an agent wrote, to edit. */
-    async function open(key, { name = "", taskId = "", turningOn = false, waiting = "" } = {}) {
+    async function open(key, { name = "", taskId = "", turningOn = false, waiting = "", risk = "medium" } = {}) {
       const subject = View.subjectFromKey(key);
       if (!subject || !host.on()) return;
       const known = () => name || View.nameIn(cu.overview, subject) || cu.about.get(subject.userId)?.data?.person?.name || "";
@@ -209,7 +209,7 @@
       const limits = View.limitsOf(permission);
       Object.assign(edit, {
         from: permission ? (limits.from === "anyone" ? "anyone" : permission.principals.filter((entry) => entry.kind === "person").map((entry) => entry.userId)) : edit.members.length === 1 ? [edit.members[0].userId] : [],
-        risk: permission ? limits.risk : "medium",
+        risk: permission ? limits.risk : risk,
         hoursOn: Boolean(limits.hours), hours: limits.hours ? { ...limits.hours } : { from: "08:00", to: "18:00" },
         perDay: permission ? limits.perDay : W.PER_DAY_DEFAULT,
         deviceId: permission?.deviceId || "", deviceName: permission?.deviceName || "", folders: (permission?.folders || []).map((folder) => folder.path),
@@ -235,7 +235,7 @@
       }
       paint();
     }
-    function close() { cu.edit = null; cu.allow = false; paint(); }
+    function close() { cu.edit = null; cu.allow = false; paint(); host.closed?.(); }
     function turnAuto(on) { if (cu.edit) { cu.edit.on = on; cu.edit.error = ""; paint(); } }
 
     function payloadOf(edit) {

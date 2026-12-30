@@ -638,6 +638,10 @@ try {
     await nameField.waitFor({ state:'detached' });
     await named.locator('[data-sx-rename="brd_relay"]').click();
     await nameField.fill('relay server');
+    // Enter and Escape that pick or drop a word still being composed are not answers.
+    await nameField.evaluate(el => { for (const key of ['Enter', 'Escape']) el.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing:true, bubbles:true, cancelable:true })); });
+    assert.equal(await nameField.inputValue(), 'relay server');
+    assert.deepEqual(await callsOf(named, 'boardUpdate'), [], 'nothing is saved mid-word');
     await nameField.press('Enter');
     await named.locator('.ag-board .ag-h1', { hasText:'relay server' }).waitFor();
     assert.deepEqual((await callsOf(named, 'boardUpdate')).map(call => call.slice(1)), [['brd_relay', { name:'relay server' }]]);

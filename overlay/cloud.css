@@ -4,7 +4,7 @@
 #guideLayer[hidden], .card.collapsed #guideLayer, .card.peek #guideLayer, .card.signup #guideLayer { display:none; }
 .card-surface.cl-layer-open { position:relative; }
 .cl-page { display:flex; flex-direction:column; gap:14px; box-sizing:border-box; height:100%; max-width:420px; margin:0 auto; padding:8px 22px 18px; }
-.cl-body { display:flex; flex:1; flex-direction:column; gap:14px; min-height:0; overflow-y:auto; margin:0 -22px; padding:0 22px; scrollbar-width:thin; }
+.cl-body { display:flex; flex:1; flex-direction:column; gap:14px; min-height:0; overflow-y:auto; margin:0 -22px; padding:0 22px; scrollbar-width:thin; scrollbar-color:var(--edge) transparent; }
 .cl-body > * { flex:none; }
 .cl-foot { display:flex; flex:none; flex-direction:column; gap:8px; }
 .cl-page :is(p, h1, h2) { margin:0; }
@@ -38,8 +38,13 @@
 .cl-repos { display:flex; flex-direction:column; gap:4px; }
 .cl-repos h2 { padding-bottom:2px; font-size:12px; font-weight:600; }
 .cl-repos label { display:flex; align-items:center; gap:10px; min-height:34px; font-family:var(--mono); font-size:12px; cursor:pointer; overflow-wrap:anywhere; }
+.cl-repos .cl-all { font-family:inherit; font-weight:500; }
 .cl-repos input { flex:none; width:16px; height:16px; margin:0; accent-color:var(--accent); }
 :root[data-theme="dark"] .cl-repos input { color-scheme:dark; }
+.cl-blocked { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:12px; }
+.cl-blocked > span { min-width:0; font-family:var(--mono); overflow-wrap:anywhere; }
+.cl-blocked .cl-link { flex:none; color:var(--accent); }
+.cl-warn .cl-blocked .cl-link { color:inherit; }
 .cl-list { display:flex; flex-direction:column; gap:11px; padding:14px; border-radius:12px; background:color-mix(in srgb, var(--ink) 4%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent); }
 .cl-row { display:flex; align-items:center; gap:9px; font-size:12.5px; line-height:1.4; overflow-wrap:anywhere; }
 .cl-row > span:last-child { flex:1; min-width:0; }
@@ -111,6 +116,24 @@
 .cl-off span { color:var(--muted); font-size:11.5px; line-height:1.45; }
 .cl-off .ae-btn, .ae-btn.cl-tall { height:30px; padding:0 12px; }
 .ae-notice.cl-notice { gap:9px; padding:12px 13px 13px; }
+
+/* "Relay Tasks that start by themselves" (canvas, 2026-12-30) */
+.cl-face { display:inline-flex; align-items:center; justify-content:center; width:38px; height:38px; border-radius:50%; background:var(--accent-press); color:var(--accent); }
+.cl-page .cl-face.person { background:var(--accent); color:var(--on-accent); font-size:13px; font-weight:600; }
+.cl-copy { display:flex; flex:1; flex-direction:column; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.cl-copy strong { font-size:13px; } .cl-copy span { font-size:12px; line-height:1.45; color:var(--muted); }
+.cl-choice { display:flex; align-items:flex-start; gap:12px; padding:14px; border-radius:12px; background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--edge-accent); }
+.cl-switch.ae-switch { width:34px; height:20px; background:color-mix(in srgb, var(--ink) 30%, transparent); }
+.cl-switch.ae-switch .ae-switch-knob { width:16px; height:16px; }
+.cl-switch.ae-switch[aria-checked="true"] { background:var(--accent); }
+.cl-page h2 { font-size:13px; font-weight:600; }
+.cl-line { display:flex; align-items:baseline; gap:10px; font-size:12.5px; line-height:1.45; }
+.cl-line > span:first-child { flex:none; width:46px; color:var(--muted); }
+.cl-line > span:nth-child(2) { flex:1; min-width:0; overflow-wrap:anywhere; }
+.cl-even { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+.card.wide #guideLayer .cl-page { height:min(100%, 600px); }
+.card.wide #guideLayer:has(.cl-page) { display:flex; align-items:center; }
+.card.wide #guideLayer .cl-page { flex:1; }
 
 /* Where a permission runs (2a, 2b) */
 .cu-where { position:relative; display:flex; flex:1; flex-direction:column; gap:6px; min-width:0; }

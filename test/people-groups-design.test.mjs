@@ -61,8 +61,10 @@ function deckKit(account = { email: "me@example.com" }) {
   // esc is a one-line function, so it is lifted by its line.
   const escAt = html.indexOf("  function esc(s) {");
   const escLine = html.slice(escAt, html.indexOf("\n", escAt));
-  const source = ["cvHue", "cvMatches", "groupOthers", "groupAvatarStack"].map(pageFunction).join("\n");
-  return new Function("payload", `${escLine}\n${source}\nreturn { esc, cvHue, cvMatches, groupOthers, groupAvatarStack };`)({ account });
+  const source = ["leadingCharacters", "initialWords", "cvHue", "cvMatches", "groupOthers", "groupAvatarStack"].map(pageFunction).join("\n");
+  const charactersAt = html.indexOf("  const nameCharacters = ");
+  const charactersLine = html.slice(charactersAt, html.indexOf("\n", charactersAt));
+  return new Function("payload", `${escLine}\n${charactersLine}\n${source}\nreturn { esc, cvHue, cvMatches, groupOthers, groupAvatarStack };`)({ account });
 }
 
 test("Group rows are a deck (the group's square, then its people as cards), a name and a member summary, most recently active first", () => {

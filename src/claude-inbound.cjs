@@ -55,16 +55,21 @@ function inboundSetting(options) {
 }
 
 /** Turn accept on, or put back `before` (nothing, by default). Every other key stays as it was. */
-function setAccept(on, options, before = "") {
+function setAccept(on, options, before = "", saveUndo) {
   const settings = readSettings(options);
-  if (on) settings[KEY] = "accept";
-  else if (settings[KEY] !== "accept") return;
+  if (on) {
+    if (settings[KEY] === "accept") return false;
+    // Remember the value from the very read we are about to replace.
+    saveUndo?.(settings[KEY] ?? "");
+    settings[KEY] = "accept";
+  } else if (settings[KEY] !== "accept") return false;
   else if (before && before !== "accept") settings[KEY] = before;
   else delete settings[KEY];
   // Some people keep this file elsewhere behind a link: write the file itself.
   let file = settingsFile(options);
   try { file = fs.realpathSync(file); } catch {}
   atomicWriteFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+  return true;
 }
 
 /** Claude's two classes. Plan can be either, so it is left unsaid. */

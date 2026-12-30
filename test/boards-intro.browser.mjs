@@ -89,6 +89,31 @@ try {
     assert.equal(await page.locator(card).count(), 0);
     assert.equal(await agentsTab(page), false);
   }
+  { // Without a connection "Not now" still gives the pill back; the next start asks again.
+    const page = await open();
+    await page.evaluate(() => { window.fail = true; });
+    await page.locator('[data-boards-answer="0"]').click(); await settle(page);
+    assert.deepEqual(await calls(page, "setSessionBoards"), [["setSessionBoards", false, "card"]]);
+    await page.evaluate(() => onPayload(window.payload())); await settle(page);
+    assert.equal(await page.locator(card).count(), 0, "a refresh does not bring it back");
+    assert.deepEqual(await page.evaluate(() => [document.querySelector("#scroll").inert, payload.features.sessionBoardsAsk]), [false, true], "the inbox is theirs, and the answer is not made up");
+    await page.reload();
+    await page.waitForFunction(() => window.ready && window.events.onOpenFull);
+    await page.evaluate(() => onPayload(window.payload())); await settle(page);
+    assert.equal(await page.locator(card).isVisible(), true, "asked again next start");
+  }
+  { // From the keyboard: letters stay out of the inbox underneath, and a failure keeps your place.
+    const page = await open();
+    await page.keyboard.type("dana"); await settle(page);
+    assert.equal(await page.evaluate(() => chatSearch.open), false, "no search opens under the launch");
+    await page.evaluate(() => { window.fail = true; });
+    await page.locator('[data-boards-answer="1"]').focus();
+    await page.keyboard.press("Enter"); await settle(page);
+    assert.match(await page.locator(card).innerText(), /didn’t go through/);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-boards-answer")), "1", "the same button, ready to press again");
+    await page.locator('[data-boards-answer="1"]').click(); await settle(page);
+    assert.equal(await page.evaluate(() => Boolean(document.querySelector("#boardsIntro :focus-visible"))), false, "a click draws no ring");
+  }
   { // Someone who had boards already: nothing to turn on, straight to Agents, once.
     const had = { sessionBoards:true, sessionBoardsAsk:false, sessionBoardsWelcome:true };
     const page = await open({ features:had });
@@ -155,6 +180,24 @@ try {
     await page.evaluate(() => { window.events.onOpenFull(); setAppExpanded(true); }); await settle(page);
     assert.equal(await page.locator(card).isVisible(), true);
     await shot(page, "wide");
+  }
+  { // The full window with a chat open beside the list: it waits, and typing goes on.
+    const page = await open({ width:1440, height:900, features:{ sessionBoardsAsk:false } });
+    await page.evaluate(() => { window.events.onOpenFull(); setAppExpanded(true); }); await settle(page);
+    const ask = () => page.evaluate(() => onPayload(window.payload({ sessionBoardsAsk:true })));
+    const launched = () => page.locator("#boardsIntro").isVisible();
+    await page.locator("#relaysList .relay-arrival").first().click(); await settle(page);
+    await page.keyboard.type("Half a sen");
+    await ask(); await settle(page);
+    await page.keyboard.type("tence");
+    assert.deepEqual([await launched(), await page.evaluate(() => document.querySelector("#thQrInput").value)], [false, "Half a sentence"]);
+    await page.evaluate(() => openChatSearch()); await settle(page);
+    await page.locator("#thBack").evaluate((back) => back.click()); await settle(page);
+    assert.equal(await launched(), false, "a search is not covered either");
+    await page.keyboard.type("dan");
+    assert.equal(await page.locator("#chatSearchInput").inputValue(), "dan");
+    await page.evaluate(() => closeChatSearch()); await settle(page);
+    assert.equal(await launched(), true, "with the inbox alone it is asked");
   }
   assert.deepEqual(errors, []);
   console.log("boards intro: ok");

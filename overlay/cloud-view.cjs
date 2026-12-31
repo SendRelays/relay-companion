@@ -23,7 +23,8 @@
     person: '<path d="M8 8a2.6 2.6 0 100-5.2A2.6 2.6 0 008 8zM3 13.6c.5-2.4 2.5-3.6 5-3.6s4.5 1.2 5 3.6"/>',
     pencil: '<path d="M3 13l.6-2.8 7-7 2.2 2.2-7 7z"/>',
   };
-  const title = (text) => `<h1 class="cl-title" id="clTitle" tabindex="-1">${esc(text)}</h1>`;
+  // `screen` names a screen whose heading changes while it stays the same one, so it keeps focus and scroll.
+  const title = (text, screen = "") => `<h1 class="cl-title" id="clTitle" tabindex="-1"${screen ? ` data-cl-screen="${screen}"` : ""}>${esc(text)}</h1>`;
   const say = (text) => `<p class="cl-say">${esc(text)}</p>`;
   const btn = (kind, label, act, { icon = "", disabled = false } = {}) => `<button type="button" class="cl-btn ${kind}" data-cl-act="${act}"${disabled ? " disabled" : ""}>${esc(label)}${icon ? svg(I[icon], 12) : ""}</button>`;
   const link = (label, act) => `<button type="button" class="cl-link" data-cl-act="${act}">${esc(label)}</button>`;
@@ -60,14 +61,22 @@
     const { checks } = cloud;
     const failed = W.CLOUD_CHECKS.find((check) => checks[check]?.state === "failed");
     const at = W.CLOUD_CHECKS.find((check) => checks[check]?.state !== "done");
-    const drawn = W.CLOUD_CHECKS.map((check) => row(checks[check]?.state === "done" ? "ok" : check === failed ? "bad" : check === at ? "live" : "wait", check === "github" && check === failed ? `Claude can’t reach ${leftOut.length ? `${leftOut.length} of ${cloud.repositories.length}` : "all"} repositories` : W.cloudCheckWords(check, cloud.repositories.length, Boolean(cloud.taskUrl)))).join("");
     const why = failed ? checks[failed].note || "Claude Code couldn’t do this part." : stalled ? "Nothing has come back from Claude Code for a while. It may have been closed." : "";
+    const count = cloud.repositories.length, hasTask = Boolean(cloud.taskUrl);
+    const reached = cloud.repositories.filter((repo) => !leftOut.some((entry) => entry.repo === repo)).length;
+    const drawn = W.CLOUD_CHECKS.map((check) => {
+      const done = checks[check]?.state === "done", live = check === at && !failed;
+      const words = check === "github" && check === failed ? `Claude can’t reach ${leftOut.length ? `${leftOut.length} of ${count}` : "all"} repositories`
+        : W.cloudCheckWords(check, done ? "done" : live && !why ? "doing" : "todo", count, { hasTask, reached });
+      return row(done ? "ok" : check === failed ? "bad" : live ? "live" : "wait", words);
+    }).join("");
     if (failed === "github" && leftOut.length) {
       const rest = cloud.repositories.length - leftOut.length;
       return page(title(rest ? "Some repositories are out of reach" : "Claude can’t reach your repositories") + rows(drawn) + `<div class="cl-list">${blockedRows(leftOut)}</div>` + say("They may be private to someone else, renamed or deleted, or Claude’s GitHub app isn’t installed there."),
         (rest ? btn("blue", `Go on with the other ${rest === 1 ? "one" : rest}`, "without") + btn("line", "Try again", "again") : btn("blue", "Try again", "again")) + middle(link("Cancel setup", "cancel")), error);
     }
-    return page(title(why ? "Claude Code couldn’t finish" : "Claude Code is setting it up") + (why ? "" : say(cloud.tokenAddedAt ? "Nothing to do. A small test follows." : "Nothing to do yet. Five short steps in your browser come next.")) + rows(drawn) + (why ? `<p class="cl-error" role="alert">${esc(why)}</p>` : ""),
+    const now = at || "create"; // all done, and the next screen not here yet
+    return page(title(why ? "Claude Code couldn’t finish" : W.cloudCheckTitle(now, count, hasTask), why ? "" : "creating") + (why ? "" : say(`${now === "create" ? "Almost done." : "Claude Code does this part."} ${cloud.tokenAddedAt ? "A small test follows." : "Five short steps in your browser come next."}`)) + rows(drawn) + (why ? `<p class="cl-error" role="alert">${esc(why)}</p>` : ""),
       (why ? btn("blue", "Try again", "again") : '<p class="cl-hint">This moves on by itself when it’s done.</p>') + btn("line", "Cancel setup", "cancel"), error);
   }
 

@@ -233,6 +233,17 @@ export async function originRepoKey(origin, from) {
   return "";
 }
 
+const GONE_CACHE_MS = 60_000;
+const goneFolders = new Map();
+
+/** Whether a folder is no longer there. One that only cannot be read is not gone. */
+export async function folderGone(folder, { now = Date.now() } = {}) {
+  const reading = await cached(goneFolders, path.resolve(String(folder)), GONE_CACHE_MS, async () => ({
+    gone: await fs.stat(String(folder)).then(() => false, (error) => error?.code === "ENOENT"),
+  }), now);
+  return reading?.gone === true;
+}
+
 const CHILD_REPO_LIMIT = 5;
 const CHILD_SCAN_LIMIT = 200;
 

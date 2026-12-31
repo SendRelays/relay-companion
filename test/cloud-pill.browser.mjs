@@ -123,8 +123,25 @@ const sections = {
     assert.equal(await all.evaluate((box) => box.indeterminate), true);
     await press(page, "setup");
     assert.deepEqual(await calls(page, "cloudSetup"), [[["dana/plantpal", "sa/chess-system-pro"]]]);
-    await page.getByText("Creating Relay Tasks").waitFor();
+    await page.getByText("Creating Relay Tasks, with").waitFor();
+    assert.equal(await title(page), "Creating Relay Tasks");
     await keep("A2");
+    // The heading and each line follow the check that is running; only a finished one is stated as a fact.
+    await page.locator('#guideLayer [data-cl-act="cancel"]').focus();
+    const lines = () => page.locator("#guideLayer .cl-row").allInnerTexts();
+    await become(page, () => { window.cloudState = { ...fx.creating(), checks:{ plan:{ state:"doing" } } }; });
+    assert.equal(await title(page), "Checking your Claude plan");
+    assert.deepEqual(await lines(), ["Checking that your Claude plan can run in the cloud", "Check that GitHub can reach both repositories", "Check that Relay is connected in Claude", "Create Relay Tasks, with Relay as its only connector"]);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-cl-act")), "cancel", "a new heading on the same screen keeps the focus");
+    await keep("A2-plan");
+    await become(page, () => { window.cloudState = { ...fx.creating(), checks:{ plan:{ state:"done" }, github:{ state:"doing" } } }; });
+    assert.equal(await title(page), "Checking your repositories");
+    assert.deepEqual((await lines()).slice(0, 2), ["Your Claude plan can run in the cloud", "Checking that GitHub can reach both repositories"]);
+    await keep("A2-github");
+    await become(page, () => { window.leftOut = [{ repo:"dana/plantpal", url:"" }]; window.cloudState = fx.creating(); });
+    assert.equal((await lines())[1], "GitHub can reach 1 of 2 repositories");
+    await keep("A2-create");
+    await page.evaluate(() => { window.leftOut = []; });
     await become(page, () => { window.cloudState = fx.step("tools"); });
     assert.equal(await title(page), "Let Claude use Relay without asking");
     await keep("A3");

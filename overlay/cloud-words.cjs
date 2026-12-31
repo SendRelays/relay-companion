@@ -13,6 +13,7 @@ const exports = {};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.cloudRepo = exports.cloudFolder = exports.CLOUD_CHECKS = exports.CLOUD_STEP_SHORT = exports.CLOUD_HAND_STEPS = exports.CLOUD_OPEN_WAIT_MS = exports.CLOUD_ROUTINES_URL = exports.CLOUD_ALLOW_URL = exports.CLOUD_TASK_NAME = exports.CLOUD_DEVICE_ID = void 0;
 exports.cloudCheckWords = cloudCheckWords;
+exports.cloudCheckTitle = cloudCheckTitle;
 exports.looksLikeCloudToken = looksLikeCloudToken;
 exports.asksForSecret = asksForSecret;
 /** Stands where a computer's id would, for Tasks that run in the cloud. */
@@ -30,14 +31,27 @@ exports.CLOUD_STEP_SHORT = {
     tools: "Allow Relay’s tools", edit: "Choose Edit", api: "Add the API trigger", token: "Copy the token", paste: "Paste the token",
 };
 exports.CLOUD_CHECKS = ["plan", "github", "relay", "create"];
-function cloudCheckWords(check, repositories, hasTask = false) {
+/** One check's line. Only "done" may state it as a fact. `reached` is how many repositories Claude took. */
+function cloudCheckWords(check, stage, repositories, { hasTask = false, reached = repositories } = {}) {
+    const lead = (fact) => stage === "done" ? fact : `${stage === "doing" ? "Checking" : "Check"} that ${fact}`;
     if (check === "plan")
-        return "Your Claude plan can run in the cloud";
+        return stage === "done" ? "Your Claude plan can run in the cloud" : lead("your Claude plan can run in the cloud");
     if (check === "github")
-        return `GitHub can reach ${repositories === 1 ? "the repository" : repositories === 2 ? "both repositories" : `all ${repositories} repositories`}`;
+        return lead(`GitHub can reach ${stage === "done" && reached < repositories ? `${reached} of ${repositories} repositories` : repositories === 1 ? "the repository" : repositories === 2 ? "both repositories" : `all ${repositories} repositories`}`);
     if (check === "relay")
-        return "Relay is connected in Claude";
-    return `${hasTask ? "Updating" : "Creating"} ${exports.CLOUD_TASK_NAME}, with Relay as its only connector`;
+        return lead("Relay is connected in Claude");
+    const verb = hasTask ? { todo: "Update", doing: "Updating", done: "Updated" } : { todo: "Create", doing: "Creating", done: "Created" };
+    return `${verb[stage]} ${exports.CLOUD_TASK_NAME}, with Relay as its only connector`;
+}
+/** The heading while a check runs. */
+function cloudCheckTitle(check, repositories, hasTask = false) {
+    if (check === "plan")
+        return "Checking your Claude plan";
+    if (check === "github")
+        return repositories === 1 ? "Checking your repository" : "Checking your repositories";
+    if (check === "relay")
+        return "Checking Relay’s connection";
+    return `${hasTask ? "Updating" : "Creating"} ${exports.CLOUD_TASK_NAME}`;
 }
 /** "github.com/dana/plantpal" */
 const cloudFolder = (repo) => `github.com/${repo}`;

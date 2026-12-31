@@ -5,10 +5,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { summarizePorcelainZ, parsePorcelainZ } from "../src/session-workspace.js";
-import { withCheckouts } from "../src/session-controller.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { folderGone, summarizePorcelainZ, parsePorcelainZ } from "../src/session-workspace.js";
+import { withCheckouts as attachCheckouts } from "../src/session-controller.js";
 
 const require = createRequire(import.meta.url);
+// The folders here are made up; only the tests about deleted ones say so.
+const withCheckouts = (rows, options) => attachCheckouts(rows, { isGone: async () => false, ...options });
 
 function porcelain(count) {
   const entries = [];
@@ -85,6 +90,39 @@ test("every session folder sends its repository; only live ones send the checkou
   assert.equal(rows[1].dirtyFiles, undefined);
   assert.deepEqual(rows[2], { cwd: "C:/src/game", state: "offline", lastActiveAt: "2026-12-02T03:51:00Z", repo: "github.com/o/game" });
   assert.equal("repo" in rows[3], false, "a folder outside any repository sends none");
+});
+
+test("deleted folders end their sessions' claims and leave the places to real checkouts, most recent first", async () => {
+  const reads = [];
+  const at = (minutes) => new Date(Date.parse("2026-12-31T00:00:00Z") - minutes * 60_000).toISOString();
+  const deleted = Array.from({ length: 60 }, (_, index) => ({ provider: "codex", cwd: `C:/work/deleted-${index}`, state: "idle", lastActiveAt: at(index) }));
+  const old = Array.from({ length: 45 }, (_, index) => ({ provider: "codex", cwd: `C:/src/old-${index}`, state: "idle", lastActiveAt: at(1000 + index) }));
+  const stopped = { provider: "codex", cwd: "C:/work/deleted-0", state: "offline", lastActiveAt: at(5) };
+  const recent = { provider: "claude", cwd: "C:/src/app", state: "idle", lastActiveAt: at(100) };
+  const rows = await withCheckouts([...deleted, ...old, stopped, recent], {
+    isGone: async (folder) => folder.startsWith("C:/work/"),
+    checkout: async (folder) => {
+      reads.push(folder);
+      return { repo: "github.com/o/app", worktree: folder, dirtyFiles: ["a.js"], dirtyCount: 1, dirtyCheckedAt: at(0) };
+    },
+    identify: async (folder) => (folder === "C:/work/deleted-0" ? { repo: "github.com/o/app" } : {}),
+    ownEdits: async () => ({ editedFiles: ["a.js"], possibleFiles: [] }),
+    settleEdits: async () => {},
+  });
+  assert.equal(reads.length, 40);
+  assert.equal(reads[0], "C:/src/app", "the most recently active folder is read first, though its app is listed last");
+  assert.equal(reads.some((folder) => folder.startsWith("C:/work/")), false);
+  assert.deepEqual(rows.at(-1).editedFiles, ["a.js"]);
+  for (const row of [...rows.slice(0, 60), rows.at(-2)]) assert.deepEqual([row.editedFiles, row.possibleFiles], [[], []], row.cwd);
+  assert.equal("editedFiles" in rows[104], false, "a folder past the limit is unknown, not empty");
+});
+
+test("only a folder that is not there counts as deleted", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-gone-"));
+  assert.equal(await folderGone(dir), false);
+  fs.rmSync(dir, { recursive: true });
+  assert.equal(await folderGone(dir), false, "one answer is kept for a minute");
+  assert.equal(await folderGone(dir, { now: Date.now() + 61_000 }), true);
 });
 
 test("a failed git status sends no dirty fields rather than an empty list", async () => {

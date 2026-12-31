@@ -1,4 +1,4 @@
-import { HEARTBEAT_DIRTY_CACHE_MS, sessionCheckout, sessionWorkspace } from "./session-workspace.js";
+import { folderGone, HEARTBEAT_DIRTY_CACHE_MS, sessionCheckout, sessionWorkspace } from "./session-workspace.js";
 import { editReadBudget, sessionOwnEdits, settleCommandEdits } from "./session-edits.js";
 import { publishEditHistories, rowTranscript } from "./session-edit-history.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -1260,6 +1260,12 @@ export function recordPublishedObservations(ledger, { rows, full, present }, pub
 // every other session there had placed. Quiet folders are asked only which
 // repository they are, most recent first, and that answer is kept for half an
 // hour, so a large directory of old sessions costs a few git calls an hour.
+//
+// A deleted folder holds nothing uncommitted, so its sessions' claims end, and
+// it takes no place among the folders read. On 2026-12-31 one computer had 205
+// deleted work folders whose Codex sessions still read as idle: they filled 39
+// of the 40 places, no real checkout was read, and boards showed files as
+// uncommitted days after they were committed.
 const CHECKOUT_STATES = new Set(["active", "needs_input", "idle"]);
 const CHECKOUT_FOLDER_LIMIT = 40;
 const IDENTITY_FOLDER_LIMIT = 40;
@@ -1269,21 +1275,21 @@ const heartbeatWorkspace = (folder) => sessionWorkspace(folder, { dirtyTtlMs: HE
 const heartbeatIdentity = (folder) => sessionCheckout(folder, { ttlMs: IDENTITY_CACHE_MS });
 const HEARTBEAT_EDITED_FILES = 100;
 
-export async function withCheckouts(observations, { checkout = heartbeatWorkspace, identify = heartbeatIdentity, ownEdits = sessionOwnEdits, settleEdits = settleCommandEdits } = {}) {
-  const folders = [];
-  for (const row of observations) {
-    if (!row?.cwd || !CHECKOUT_STATES.has(row.state) || folders.includes(row.cwd)) continue;
-    if (folders.length >= CHECKOUT_FOLDER_LIMIT) break;
-    folders.push(row.cwd);
-  }
-  const quietFolders = [];
+export async function withCheckouts(observations, { checkout = heartbeatWorkspace, identify = heartbeatIdentity, ownEdits = sessionOwnEdits, settleEdits = settleCommandEdits, isGone = folderGone } = {}) {
+  // Most recently active first, whichever app the session belongs to.
   const byRecency = observations
-    .filter((row) => row?.cwd && !folders.includes(row.cwd))
+    .filter((row) => row?.cwd)
     .sort((a, b) => (Date.parse(b.lastActiveAt) || 0) - (Date.parse(a.lastActiveAt) || 0));
-  for (const row of byRecency) {
-    if (quietFolders.length >= IDENTITY_FOLDER_LIMIT) break;
-    if (!quietFolders.includes(row.cwd)) quietFolders.push(row.cwd);
-  }
+  const gone = new Set();
+  await Promise.all([...new Set(byRecency.map((row) => row.cwd))].map(async (folder) => {
+    try { if (await isGone(folder)) gone.add(folder); } catch {}
+  }));
+  const present = byRecency.filter((row) => !gone.has(row.cwd));
+  const folders = [...new Set(present.filter((row) => CHECKOUT_STATES.has(row.state)).map((row) => row.cwd))].slice(0, CHECKOUT_FOLDER_LIMIT);
+  // A deleted worktree inside its repository can still be told which one that is, after every folder that exists.
+  const quietFolders = [...new Set([...present, ...byRecency.filter((row) => gone.has(row.cwd))].map((row) => row.cwd))]
+    .filter((folder) => !folders.includes(folder))
+    .slice(0, IDENTITY_FOLDER_LIMIT);
   if (!folders.length && !quietFolders.length) return observations;
   const found = new Map();
   const repos = new Map();
@@ -1307,7 +1313,11 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
   } catch {}
   return Promise.all(observations.map(async (row) => {
     const value = found.get(row.cwd);
-    if (!value) return repos.has(row.cwd) ? { ...row, repo: repos.get(row.cwd) } : row;
+    if (!value) {
+      const repo = repos.get(row.cwd);
+      if (!repo && !gone.has(row.cwd)) return row;
+      return { ...row, ...(repo ? { repo } : {}), ...(gone.has(row.cwd) ? { editedFiles: [], possibleFiles: [] } : {}) };
+    }
     // The session's own uncommitted edits are its claim on the board. Left
     // out (not sent empty) when its transcript cannot be read. A stopped
     // session in a checkout that is read anyway is checked again from what

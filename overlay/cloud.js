@@ -84,7 +84,8 @@
       offer();
       const html = st.showing === "steps" && st.steps ? View.stepsHtml(ctx()) : st.showing === "ask" && st.cloud?.ask ? View.askHtml(ctx()) : st.showing === "asked" && st.done ? View.askedHtml(ctx()) : st.showing === "cloud" ? View.cloudHtml(ctx()) : "";
       if (html !== st.html) {
-        const heading = layer.querySelector(".cl-title")?.textContent || "";
+        const screen = () => { const at = layer.querySelector(".cl-title"); return at?.dataset.clScreen || at?.textContent || ""; };
+        const heading = screen();
         const act = layer.contains(document.activeElement) ? keyOf(document.activeElement) : null;
         const scroll = layer.querySelector(".cl-body")?.scrollTop || 0;
         st.html = html;
@@ -96,7 +97,7 @@
         const field = layer.querySelector("[data-cl-token]");
         if (field && st.bad) field.value = "•".repeat(Math.min(24, st.badLength)); // what was pasted is not kept
         if (html) {
-          const same = heading === layer.querySelector(".cl-title")?.textContent;
+          const same = heading === screen();
           if (same) layer.querySelector(".cl-body").scrollTop = scroll;
           const again = same && act && [...layer.querySelectorAll("[data-cl-act],[data-cl-repo],[data-cl-all]")].find((item) => keyOf(item) === act && !item.disabled);
           (again || field || layer.querySelector(".cl-title"))?.focus({ preventScroll: true });

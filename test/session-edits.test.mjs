@@ -312,7 +312,7 @@ test("the heartbeat sends a live session's own edits and re-checks a stopped one
     { provider: "claude", cwd: worktree, state: "active", nativeRef: { transcriptPath: live } },
     { provider: "claude", cwd: worktree, state: "offline", nativeRef: { transcriptPath: stopped } },
     { provider: "claude", cwd: worktree, state: "offline", nativeRef: { transcriptPath: neverRead } },
-  ], { checkout });
+  ], { checkout, isGone: async () => false });
   assert.deepEqual(rows[0].editedFiles, ["src/a.js"]);
   assert.deepEqual(rows[0].possibleFiles, ["src/b.js"], "what it may have changed is sent apart, without what it surely changed");
   assert.deepEqual(rows[1].editedFiles, ["src/b.js"]);

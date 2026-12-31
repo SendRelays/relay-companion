@@ -11,7 +11,7 @@ import inboxItemIds from "./inbox-item-id.cjs";
 
 const { canonicalInboxItemId } = inboxItemIds;
 const { atomicWriteJsonSync } = atomicJson;
-const { appendLocalTrace } = localTrace;
+const { appendLocalTraces } = localTrace;
 
 const DEFAULT_COMPANION_STATE = {
   version: 1,
@@ -255,25 +255,79 @@ function replyKindOf(record) {
   return kind === "thread" || kind === "quote" ? kind : "";
 }
 
-export function stagePlainRelayItem(
-  { item, packet, attachmentUrls = {} },
-  { statePath = companionStatePath(), forceUnread = false, isCurrent = () => true } = {},
-) {
+export function stagePlainRelayItem(entry, { statePath, forceUnread = false, isCurrent } = {}) {
+  const [outcome] = stagePlainRelayItems([{ ...entry, forceUnread }], { statePath, isCurrent });
+  if (outcome.error) throw outcome.error;
+  return outcome.result;
+}
+
+/**
+ * Stage several messages, 50 to one read and one write of the whole inbox file.
+ * One at a time, catching up on 200 messages rewrote that file 200 times.
+ * Answers one { result } or { error } per entry, in order: a message that
+ * cannot be staged never takes the others with it.
+ */
+export function stagePlainRelayItems(entries, { statePath = companionStatePath(), isCurrent = () => true } = {}) {
+  // The app's window waits two seconds for this file, so no lock is held for more.
+  const parts = [];
+  for (let from = 0; from < entries.length; from += STAGED_TOGETHER) {
+    parts.push(...stageTogether(entries.slice(from, from + STAGED_TOGETHER), { statePath, isCurrent }));
+  }
+  return parts;
+}
+
+const STAGED_TOGETHER = 50;
+
+function stageTogether(entries, { statePath, isCurrent }) {
+  // STRICT lock: an unlocked stage racing a pill write can be clobbered by the
+  // last-writer-wins rename, and the daemon's ledger would never re-stage the
+  // relay — a permanently invisible message. Failing the poll and retrying in
+  // 4s is strictly better. An error keeps the caller's no-ledger-on-error path.
+  let strict;
+  try {
+    strict = withJsonLockStrict(statePath, () => {
+      if (!isCurrent()) throw new Error("Inbox account changed before staging");
+      const state = readCompanionState(statePath);
+      state.packets ||= {};
+      state.chats ||= {};
+      const outcomes = entries.map((entry) => {
+        try { return { result: stageRow(state, entry, statePath) }; }
+        catch (error) { return { error }; }
+      });
+      if (!outcomes.some((outcome) => outcome.result)) return outcomes;
+      writeCompanionState(statePath, state);
+      // Verified read-back before the caller may ledger an item: the row must
+      // actually be on disk, or the ledger would permanently swallow the relay.
+      const persisted = readCompanionState(statePath);
+      return outcomes.map((outcome) => outcome.error || persisted.packets?.[outcome.result.itemId]
+        ? outcome
+        : { error: new Error(`staged relay ${outcome.result.itemId} missing on read-back`) });
+    });
+  } catch (error) {
+    return entries.map(() => ({ error }));
+  }
+  if (!strict.ok) {
+    return entries.map(({ item }) => ({ error: new Error(`state lock unavailable (${strict.reason}); relay ${item?.relayId} not staged`) }));
+  }
+  appendLocalTraces(strict.value.flatMap(({ result }, index) => result ? [{
+    event: "relay_staged",
+    relayId: result.itemId,
+    surface: "relay_pill",
+    state: result.stagedState || "unknown",
+    restored: Boolean(entries[index].forceUnread || entries[index].item.restoredAt),
+  }] : []), { home: path.dirname(statePath) });
+  return strict.value;
+}
+
+// Puts one message's row into `state` and its content on disk. The caller holds
+// the lock and writes the state.
+function stageRow(state, { item, packet, attachmentUrls = {}, forceUnread = false }, statePath) {
   if (!item?.relayId) throw new Error("stagePlainRelayItem requires an inbox item with relayId");
   // A rolling API deploy may briefly return a pre-v3 packet to a v3+ client.
   // Normalize at the wire boundary on every ingest so retired field names can
   // never overwrite the canonical two-document store after its one-time sweep.
   packet = packet && typeof packet === "object" ? structuredClone(packet) : {};
   migrateContentValue(packet);
-  // STRICT lock: an unlocked stage racing a pill write can be clobbered by the
-  // last-writer-wins rename, and the daemon's ledger would never re-stage the
-  // relay — a permanently invisible message. Failing the poll and retrying in
-  // 4s is strictly better. Throwing keeps the caller's no-ledger-on-error path.
-  const strict = withJsonLockStrict(statePath, () => {
-  if (!isCurrent()) throw new Error("Inbox account changed before staging");
-  const state = readCompanionState(statePath);
-  state.packets ||= {};
-  state.chats ||= {};
   const now = new Date().toISOString();
   const existing = state.packets[item.relayId] || {};
   const content = {
@@ -422,13 +476,6 @@ export function stagePlainRelayItem(
     setupImportedUnread: forceUnread || preserveSetupUnread || undefined,
   };
   state.packets[item.relayId] = row;
-  writeCompanionState(statePath, state);
-  // Verified read-back before the caller may ledger this item: the row must
-  // actually be on disk, or the ledger would permanently swallow the relay.
-  const persisted = readCompanionState(statePath);
-  if (!persisted.packets || !persisted.packets[item.relayId]) {
-    throw new Error(`staged relay ${item.relayId} missing on read-back`);
-  }
   return {
     ok: true,
     transport: "relay_companion",
@@ -438,16 +485,6 @@ export function stagePlainRelayItem(
     actionUrl: row.actionUrl,
     contentPath,
   };
-  });
-  if (!strict.ok) throw new Error(`state lock unavailable (${strict.reason}); relay ${item.relayId} not staged`);
-  appendLocalTrace({
-    event: "relay_staged",
-    relayId: item.relayId,
-    surface: "relay_pill",
-    state: strict.value?.stagedState || "unknown",
-    restored: Boolean(forceUnread || item.restoredAt),
-  }, { home: path.dirname(statePath) });
-  return strict.value;
 }
 
 // Sent relays normally live only in the API-backed Sent list. Stage a durable,

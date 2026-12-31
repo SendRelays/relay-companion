@@ -43,6 +43,7 @@ function pageSetup({ executes = true, theme = "dark" } = {}) {
   const ok = () => ({ ok:true, result:structuredClone(window.cloudState), running:window.agentRuns !== false, leftOut:window.leftOut || [] });
   const cloud = async (method, arg, patch) => {
     window.calls.push([method, ...(arg === undefined ? [] : [arg]), ...(patch === undefined ? [] : [patch])]);
+    if (window.wait === method) await new Promise((done) => { window.answerNow = done; });
     if (window.fail === method) return { ok:false, error:"Relay didn’t answer." };
     if (method === "guidedSteps") return { ok:true, result:{ guidedSteps:window.guided } };
     if (method === "guidedStepsMove") { window.guided = { ...window.guided, ...(patch.step ? { step:patch.step } : { state:patch.state }) }; return { ok:true, result:{ guidedSteps:window.guided } }; }
@@ -83,7 +84,7 @@ function pageSetup({ executes = true, theme = "dark" } = {}) {
 
 async function openPage(options = {}, viewport = { width:344, height:600 }) {
   const page = await browser.newPage({ viewport, screen:{ width:1440, height:900 }, reducedMotion:"reduce" });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15000);
   pages.push(page);
   page.on("pageerror", (error) => { errors.push(error.stack || error.message); });
   await page.addInitScript(pageSetup, options);
@@ -92,12 +93,19 @@ async function openPage(options = {}, viewport = { width:344, height:600 }) {
   await page.evaluate((state) => { onPayload(window.fixturePayload); window.events.onOpenFull(); }, null);
   return page;
 }
-const settle = (page) => page.waitForTimeout(260);
+// Timed by the page itself, so that it is as patient as the page is slow: eleven run at once.
+const settle = (page) => page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 260)));
 const shot = async (page, name, clip) => { if (!process.env.RELAY_SHOTS) return; await settle(page); await page.screenshot({ path:`${process.env.RELAY_SHOTS}/${name}${page.shotSuffix || ""}.png`, ...(clip ? { clip } : {}) }); };
 const calls = (page, method) => page.evaluate((name) => window.calls.filter((call) => call[0] === name).map((call) => call.slice(1)), method);
 const title = (page) => page.locator("#guideLayer .cl-title").innerText();
 const become = async (page, make) => { await page.evaluate(make); await page.evaluate(() => window.events.onGuide()); await settle(page); };
 const pasteToken = (page, text) => page.evaluate((value) => { const data = new DataTransfer(); data.setData("text", value); document.querySelector("[data-cl-token]").dispatchEvent(new ClipboardEvent("paste", { clipboardData:data, bubbles:true, cancelable:true })); }, text);
+// Waits for the words: a busy computer takes longer than settle to show them.
+const says = async (page, selector, words, message) => {
+  const read = () => page.locator(selector).innerText();
+  for (let tries = 0; tries < 30 && !words.test(await read()); tries += 1) await page.waitForTimeout(100);
+  assert.match(await read(), words, message);
+};
 const press = (page, act) => page.locator(`#guideLayer [data-cl-act="${act}"]`).first().click();
 
 const sections = {
@@ -169,7 +177,7 @@ const sections = {
     assert.match(await page.locator("#guideFold").innerText(), /Cloud is ready/);
     await page.evaluate(() => aeLoad({ force:true }));
     await page.locator("#guideFold button").click();
-    assert.match(await page.locator("#guideLayer").innerText(), /finished in 48 seconds, with nothing to approve[\s\S]*Tasks you send yourself\s+These start here by themselves, up to 20 a day\. That includes Tasks your own AIs and apps send as you\. High-risk ones wait for you\.\s+Tasks from other people still need your yes, one person at a time\.\s+Done\s+Choose other people’s Tasks/);
+    await says(page, "#guideLayer", /finished in 48 seconds, with nothing to approve[\s\S]*Tasks you send yourself\s+These start here by themselves, up to 20 a day\. That includes Tasks your own AIs and apps send as you\. High-risk ones wait for you\.\s+Tasks from other people still need your yes, one person at a time\.\s+Done\s+Choose other people’s Tasks/);
     const own = page.locator('#guideLayer [data-cl-act="own"]');
     assert.equal(await own.getAttribute("aria-checked"), "true");
     assert.deepEqual((await calls(page, "cloudOwn")).map(([call]) => [call.on, call.setup, typeof call.timeZone]), [[true, true, "string"]], "on once the page that says so is shown, one time");
@@ -177,12 +185,21 @@ const sections = {
     await keep("Main-ready");
     await own.click(); await settle(page);
     assert.equal(await own.getAttribute("aria-checked"), "false");
-    assert.match(await page.locator("#guideLayer").innerText(), /These wait for you to start them/);
+    await says(page, "#guideLayer", /These wait for you to start them/);
     await own.click(); await settle(page);
+    await press(page, "close"); await settle(page);
+    // Turned off while Relay is still turning it on: off is what they get.
+    await page.evaluate(() => { window.calls = []; window.wait = "cloudOwn"; });
+    await become(page, () => { window.cloudState = fx.ready({ startedAt:fx.ago(-1) }); }); await page.evaluate(() => guide.show("cloud")); await settle(page);
+    assert.equal(await own.getAttribute("aria-checked"), "true");
+    await own.click(); await settle(page);
+    await page.evaluate(() => { window.wait = ""; window.answerNow(); }); await settle(page);
+    assert.deepEqual((await calls(page, "cloudOwn")).map(([call]) => [call.on, call.setup]), [[true, true], [false, undefined]]);
+    assert.equal(await own.getAttribute("aria-checked"), "false");
     await press(page, "close"); await settle(page);
     assert.equal(await page.locator("#guideLayer").isHidden(), true);
     await page.locator("#minimizeBtn").click(); await settle(page);
-    assert.match(await page.locator("#lockup").innerText(), /unread/, "once seen, the pill is itself again");
+    await says(page, "#lockup", /unread/, "once seen, the pill is itself again");
     await become(page, () => { window.cloudState = fx.needs(); });
     await page.locator("#guideFold button").click();
     await keep("A11");
@@ -194,10 +211,10 @@ const sections = {
     const page = await openPage();
     await become(page, () => { window.agentRuns = true; window.cloudState = { ...fx.creating(), checks:{ plan:{ state:"done" }, github:{ state:"failed", note:"Claude can’t reach one of these repositories on GitHub." } } }; });
     await page.evaluate(() => guide.show("cloud"));
-    assert.match(await page.locator("#guideLayer").innerText(), /couldn’t finish[\s\S]*can’t reach one[\s\S]*Try again[\s\S]*Cancel setup/);
+    await says(page, "#guideLayer", /couldn’t finish[\s\S]*can’t reach one[\s\S]*Try again[\s\S]*Cancel setup/);
     await shot(page, "x-failed");
     await page.evaluate(() => { window.fail = "cloudCancel"; }); await press(page, "cancel"); await settle(page);
-    assert.match(await page.locator("#guideLayer").innerText(), /Relay didn’t answer/);
+    await says(page, "#guideLayer", /Relay didn’t answer/);
     await page.evaluate(() => { window.fail = ""; }); await press(page, "cancel"); await settle(page);
     assert.equal(await page.locator("#guideLayer").isHidden(), true);
     // Repositories Claude can't reach are named, each with a way to fix it, and never stop the rest.
@@ -205,16 +222,26 @@ const sections = {
     await page.evaluate((link) => { window.leftOut = [{ repo:"dana/plantpal", url:link }]; }, url);
     await become(page, () => { window.cloudState = { ...fx.creating(), checks:{ plan:{ state:"done" }, github:{ state:"failed", note:"Claude can’t reach dana/plantpal on GitHub." } } }; });
     await page.evaluate(() => guide.show("cloud"));
-    assert.match(await page.locator("#guideLayer").innerText(), /can’t reach 1 of 2 repositories[\s\S]*dana\/plantpal\s+Give access[\s\S]*Go on with the other one/);
+    await says(page, "#guideLayer", /can’t reach 1 of 2 repositories[\s\S]*dana\/plantpal\s+Give access[\s\S]*Go on with the other one/);
     await shot(page, "x-blocked");
     await press(page, "access-0"); assert.equal(await page.evaluate(() => window.opened.at(-1)), url);
+    // One repository picked, and that is the one.
+    await become(page, () => { window.cloudState = { ...window.cloudState, repositories:["dana/plantpal"] }; });
+    await shot(page, "x-blocked-only");
+    assert.equal(await title(page), "Claude can’t reach your repository");
+    await says(page, "#guideLayer", /Claude can’t reach the repository\s[\s\S]*It may be private to someone else/);
+    await become(page, () => { window.cloudState = { ...window.cloudState, repositories:fx.REPOS }; });
     await press(page, "without"); await settle(page);
     assert.deepEqual((await calls(page, "cloudSetup")).at(-1), [["sa/chess-system-pro"]]);
     await become(page, () => { window.cloudState = { ...fx.step("tools"), repositories:["sa/chess-system-pro"] }; });
-    assert.match(await page.locator("#guideLayer").innerText(), /Set up without this repository[\s\S]*dana\/plantpal/);
+    await says(page, "#guideLayer", /Set up without this repository[\s\S]*dana\/plantpal/);
     await shot(page, "x-left-out");
     await become(page, () => { window.cloudState = { ...fx.ready(), repositories:["sa/chess-system-pro"] }; });
     await shot(page, "x-left-out-ready");
+    // The switch that setup has just turned on is in sight, however many repositories there are.
+    await become(page, () => { window.cloudState = { ...fx.ready(), repositories:Array.from({ length:30 }, (_, index) => `sa/project-${index}`) }; });
+    await says(page, "#guideLayer", /sa\/project-2\s+27 more/);
+    assert.ok(await page.evaluate(() => { const bottom = (sel) => document.querySelector(`#guideLayer ${sel}`).getBoundingClientRect().bottom; return bottom(".cl-choice") <= bottom(".cl-body") + 1; }));
     await page.evaluate(() => { window.leftOut = []; });
     for (const problem of ["token", "limit", "other"]) {
       await become(page, `window.cloudState = fx.needs("${problem}", 1)`);
@@ -393,8 +420,14 @@ const sections = {
     await page.evaluate(() => { const box = document.createElement("textarea"); box.id = "typing"; box.value = "Half a mess"; document.body.append(box); box.focus(); });
     await become(page, () => { window.cloudState = { ...fx.ready({ reason:"update" }), ask:fx.first() }; });
     assert.equal(await page.locator("#guideLayer").isHidden(), true);
-    await page.evaluate(() => document.getElementById("typing").remove());
-    await page.locator("#guideLayer .cl-title").waitFor();
+    // Nor over instructions they are changing.
+    await page.evaluate(() => { document.getElementById("typing").remove(); return cu.open("person:usr_dana", { name:"Dana Reyes", turningOn:true }); });
+    await page.locator(".cu-dialog").waitFor(); await page.evaluate(() => document.activeElement.blur());
+    await become(page, () => {});
+    assert.equal(await page.locator("#guideLayer").isHidden(), true);
+    await page.locator("[data-cu-close]").first().click();
+    // A held-back question looks again every few seconds.
+    await page.locator("#guideLayer .cl-title").waitFor({ timeout:20000 });
     await page.close();
   },
   async wideAsks() {
@@ -410,7 +443,7 @@ const sections = {
     // A server from before the switch: the page that ends setup is the old one.
     await page.evaluate(() => { window.ownMissing = true; });
     await become(page, () => { window.cloudState = fx.ready(); }); await page.evaluate(() => guide.show("cloud")); await settle(page);
-    assert.match(await page.locator("#guideLayer").innerText(), /No Task starts by itself yet[\s\S]*Choose whose Tasks/);
+    await says(page, "#guideLayer", /No Task starts by itself yet[\s\S]*Choose whose Tasks/);
     await page.close();
   },
   async widePage() {

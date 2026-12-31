@@ -1652,8 +1652,8 @@
   .th-msg.text:not(.attachment-only) { display:block; }
   .th-text-content { position:relative; }
   .th-text-content .th-msg-title::after { content:attr(data-clock); visibility:hidden; display:inline-block;
-    font-family:var(--mono); font-size:11px; line-height:14px; padding-left:12px; white-space:nowrap; }
-  .th-text-content .th-blk-time { position:absolute; bottom:0; right:0; margin:0; }
+    font-family:var(--mono); font-size:11px; line-height:14px; padding-inline-start:12px; white-space:nowrap; }
+  .th-text-content .th-blk-time { position:absolute; bottom:0; inset-inline-end:0; margin:0; }
   .th-cargo-time { width:100%; margin-top:1px; }
   .th-msg .row-err { flex-basis:100%; }
   /* Reply threads: the line under a message that has one. On a Relay it is
@@ -1940,7 +1940,11 @@
   .rd-col.run .rd-rule { display:none; }
   .rd-col.run .rd-brief { margin-top:2px; }
   .rd-kicker { text-align:center; font-family:var(--mono); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-2); margin-top:4px; }
-  .rd-headline { text-align:center; font-family:var(--serif); font-size:26px; line-height:1.25; font-weight:500; letter-spacing:-.012em; color:var(--ink); margin-top:12px; }
+  .rd-headline { text-align:center; font-family:var(--serif); font-size:26px; line-height:1.25; font-weight:500; letter-spacing:-.012em; color:var(--ink); margin-top:12px; overflow-wrap:anywhere; }
+  /* Arabic and Hebrew read from the right: each paragraph takes its own
+     direction from its first letter, so the full stop ends the sentence. */
+  .rd-headline { unicode-bidi:plaintext; }
+  :is(.rd-body, .rd-agentcopy, .th-body) :is(p, .md-h), .th-msg:not(.text) .th-msg-title { unicode-bidi:plaintext; text-align:start; }
   .rd-headline.long { max-width:22em; margin-left:auto; margin-right:auto; font-size:21px; line-height:1.32; }
   .rd-headline.very-long { font-size:18px; line-height:1.38; }
   .rd-rule { width:44px; height:1px; background:var(--edge); margin:18px auto 8px; }
@@ -2400,7 +2404,7 @@
   :is(.rd-body,.rd-agentcopy) .md-pre { box-sizing:border-box; max-width:100%; font-family:var(--mono); font-size:11.5px; line-height:1.6; margin:0; padding:11px 12px 13px; max-height:300px; overflow:auto; white-space:pre; scrollbar-gutter:stable; }
   :is(.rd-body,.rd-agentcopy) .md-codeblock.wrap .md-pre { white-space:pre-wrap; overflow-wrap:anywhere; }
   :is(.rd-body,.rd-agentcopy) .md-pre code { font:inherit; background:none; padding:0; }
-  :is(.rd-body,.rd-agentcopy) .md-list { margin:8px 0 8px 2px; padding-left:20px; }
+  :is(.rd-body,.rd-agentcopy) .md-list { margin:8px 0 8px 2px; padding-inline-start:20px; }
   :is(.rd-body,.rd-agentcopy) .md-list li { margin:5px 0; }
   :is(.rd-body,.rd-agentcopy) .md-list .md-list { margin:3px 0; }
   :is(.rd-body,.rd-agentcopy) .md-task { display:inline-block; width:9px; height:9px; margin-right:7px; border:1px solid var(--edge); border-radius:2px; vertical-align:0; }
@@ -5541,6 +5545,7 @@
 <script src="./chat-typing.cjs"></script>
 <script src="./chat-presentation.js"></script>
 <script src="./chat-rows.js"></script>
+<script src="./drafts.cjs"></script>
 <script src="./chat-search.cjs"></script>
 <script src="./relay-anyone-tip.cjs"></script>
 <script src="./first-relay-tutorial.cjs"></script>
@@ -5799,7 +5804,10 @@
       h: Math.round(Math.max(min.h, Math.min(max.h, Number(size.h) || min.h))),
     };
   }
-  function designedFrame(mode) { return mode === "reader" ? READER : EXPANDED; }
+  // The designed sizes are for a screen with room. On a small or enlarged one
+  // (a 1080p laptop at 150% is 672 tall below the taskbar) the 760px reader ran
+  // off the bottom of the screen and took the reply box with it.
+  function designedFrame(mode) { return clampFrame(mode, mode === "reader" ? READER : EXPANDED); }
   function frameSize(mode) {
     const own = userFrames[mode];
     return own && Number(own.w) > 0 && Number(own.h) > 0 ? clampFrame(mode, own) : designedFrame(mode);
@@ -5829,7 +5837,7 @@
     // height less the menu bar, exact on the main display).
     if (surfaceFullSize) return { ...surfaceFullSize };
     // Off the Mac the app keeps to the work area, clear of the taskbar.
-    if (!/Mac/i.test(navigator.platform || navigator.userAgent || "")) return { w: Math.max(READER.w, Math.round(aw)), h: Math.max(EXPANDED.h, Math.round(ah)) };
+    if (!/Mac/i.test(navigator.platform || navigator.userAgent || "")) return { w: Math.max(READER.w, Math.round(aw)), h: Math.max(FRAME_MIN.small.h, Math.round(ah)) };
     const sh = Number(window.screen?.height) || ah;
     const sw = Number(window.screen?.width) || aw;
     const menu = Math.max(0, Math.min(sh - ah, Number(window.screen?.availTop) || 0));
@@ -5841,7 +5849,7 @@
     // Sign-up and onboarding are the small card's designed size, whatever the mode.
     if (cardEl.classList.contains("signup")) return EXPANDED;
     // Steps are read beside a browser: the small card, tall enough for them.
-    if (guide?.shown() && !appExpanded) { const small = smallSize(); return { w:small.w, h:Math.max(small.h, GUIDE_H) }; }
+    if (guide?.shown() && !appExpanded) { const small = smallSize(); return clampFrame("small", { w:small.w, h:Math.max(small.h, GUIDE_H) }); }
     const mode = openFrameMode(readerOpen);
     return mode === "wide" ? wideSize() : frameSize(mode);
   }
@@ -8503,6 +8511,11 @@
 
   // ---------- state ----------
   let activeView = "relays";
+  // Words typed and not sent, in every composer. An edit in progress is not kept
+  // as a draft: after a restart it would go out as a new message.
+  const composerDrafts = RelayDrafts.create(localStorage, {
+    kept:(kind, key, text) => kind === "rooms" && threadEditTargets.has(key) ? threadEditStash.get(key) : text,
+  });
   let payload = { account: { paired: false }, ui: { canDismiss: true, reopenSurface: "the Relay icon", onboardingVersion:1, completedOnboardingVersion:0, onboardingRequired:false }, features: { requests:false, peopleMentions:true, agentMentions:false, cowork:false, messageMutations:false, environment:"production" }, pendingOpen:null, relays: [], sent: [], requests: [], contacts: [] };
   // The teaching card owns its DOM: inbox polls must preserve its current
   // example, timer, focus and expanded state (each open collapses it again).
@@ -10019,7 +10032,7 @@
       return relayIdentityRowHtml(room, {
         attrs:`${option("message", message.id)} data-search-room="${esc(room.chatId || room.threadId)}"`,
         at:message.at || "", noCount:true,
-        lineHtml:`${who ? `<span class="gist-who">${esc(who)}</span> ` : ""}${lit(cut.text, cut.ranges)}`,
+        lineHtml:`${who ? `<bdi class="gist-who">${esc(who)}</bdi> ` : ""}${lit(cut.text, cut.ranges)}`,
       });
     };
     if (!model.terms.length) return model.chats.map(chatRow).join("");
@@ -10497,7 +10510,7 @@
     const placeholder = inThread ? "Reply in thread…" : identity.isGroup
       ? `Reply in ${identity.name}…`
       : `Reply to ${String(identity.name || row.party || "them").split(" ")[0]}…`;
-    return `<div class="qr th-qr col qr-banner" data-stop="1"${inThread ? ` data-reply-to="${esc(row.id)}"` : ""}><div class="th-rich-composer" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${esc(placeholder.replace(/…$/, ""))}" data-placeholder="${esc(placeholder)}"></div><div class="ta-rail"><span class="rt-spacer"></span><button type="button" class="qr-banner-send" data-stop="1">Send</button></div></div>`;
+    return `<div class="qr th-qr col qr-banner" data-stop="1"${inThread ? ` data-reply-to="${esc(row.id)}"` : ""}><div class="th-rich-composer" contenteditable="true" dir="auto" role="textbox" aria-multiline="true" aria-label="${esc(placeholder.replace(/…$/, ""))}" data-placeholder="${esc(placeholder)}"></div><div class="ta-rail"><span class="rt-spacer"></span><button type="button" class="qr-banner-send" data-stop="1">Send</button></div></div>`;
   }
   // A group room speaks to the group, always. A room folds thread replies
   // under their Relay and gathers a Task's completions, which are direct
@@ -10644,7 +10657,7 @@
     rowEl.querySelector(".rk-actions")?.remove();
     field.closest(".qr-banner")?.remove();
     const shown = text || attachmentListGist(files.map((file) => ({ name:file.name, contentType:file.type })));
-    if (body) body.insertAdjacentHTML("beforeend", `<span class="rk-line"><span class="th-title"><span class="gist-who">${inReplyToRelayId ? "You in a thread:" : "You:"}</span> ${esc(shown)}</span></span><span class="row-note">Sent to ${esc(identity.name || "them")}</span>`);
+    if (body) body.insertAdjacentHTML("beforeend", `<span class="rk-line"><span class="th-title" dir="auto"><bdi class="gist-who">${inReplyToRelayId ? "You in a thread:" : "You:"}</bdi> ${esc(shown)}</span></span><span class="row-note">Sent to ${esc(identity.name || "them")}</span>`);
     bannerReplySettling = true;
     sizePeek();
     setTimeout(() => {
@@ -10736,7 +10749,7 @@
       : identity.isGroup
         ? `${String(row.party || "Someone").split(" ")[0]}${inThread ? " in a thread" : ""}:`
         : inThread ? "In a thread:" : "";
-    const senderPrefix = senderWords ? `<span class="gist-who">${esc(senderWords)}</span> ` : "";
+    const senderPrefix = senderWords ? `<bdi class="gist-who">${esc(senderWords)}</bdi> ` : "";
     // The inbox's own rows are pressed from the keyboard too. A search result is
     // an option of its field, and a banner row holds a composer: neither is a button.
     const spoken = [name, identity.unreadCount ? `${identity.unreadCount} unread` : "", [senderWords, gist].filter(Boolean).join(" "), quietRoom ? "" : timeAgo(identity.latestAt)].filter(Boolean).join(", ");
@@ -10750,7 +10763,7 @@
             ${peeking && row.direction !== "out" ? bannerKindChipHtml(row) : ""}
             <span class="th-time">${show?.at ? esc(timeAgo(show.at)) : quietRoom ? "" : esc(timeAgo(identity.latestAt))}</span>
           </span>
-          <span class="rk-line"><span class="th-title">${show?.lineHtml ?? `${senderPrefix}${esc(gist)}`}</span>${identity.unreadCount && !show?.noCount && !(peeking && identity.unreadCount === 1) ? `<span class="th-count">${identity.unreadCount}</span>` : ""}</span>
+          <span class="rk-line"><span class="th-title" dir="auto">${show?.lineHtml ?? `${senderPrefix}${esc(gist)}`}</span>${identity.unreadCount && !show?.noCount && !(peeking && identity.unreadCount === 1) ? `<span class="th-count">${identity.unreadCount}</span>` : ""}</span>
           ${peeking ? bannerVerbsHtml(row) : ""}
           ${peeking ? bannerComposerHtml(identity, row, inThread) : ""}
         </span>
@@ -10903,6 +10916,15 @@
     for (const f of incoming) files.push({ name: f.name || `pasted-${files.length + 1}`, size: f.size || 0, file: f });
     stagedFiles.set(key, files);
     const qr = field.closest(".qr");
+    if (qr) paintStagedChips(qr, key);
+  }
+  // Files that did not go return to the composer they were taken from, which
+  // may no longer be the one on screen.
+  function restageFiles(key, staged) {
+    if (!staged.length) return;
+    stagedFiles.set(key, [...staged, ...(stagedFiles.get(key) || [])]);
+    const field = document.getElementById("thQrInput");
+    const qr = field && stageKeyFor(field) === key && field.closest(".qr");
     if (qr) paintStagedChips(qr, key);
   }
   function clipboardFiles(event) {
@@ -11184,7 +11206,8 @@
     cardEl.classList.toggle("boards-launch", taken);
     for (const under of [document.querySelector(".card-surface > .tabs"), document.getElementById("wideSide"), document.getElementById("scroll")]) if (under) under.inert = taken;
     if (!wanted) { if (host.innerHTML) host.innerHTML = ""; host.dataset.rendered = ""; return; }
-    if (ready && boardsIntroState !== "done") {
+    // Coming up for it is worth it only when it is what the person will see.
+    if (ready && !asking && activeView === "relays" && !chatSearch.open && boardsIntroState !== "done") {
       window.relay.boardsIntroReady?.()?.then?.((raised) => {
         if (raised === true && (collapsed || peeking || cardEl.classList.contains("offstage") || cardEl.classList.contains("bye"))) trayOpen();
       }).catch?.(() => {});
@@ -11329,9 +11352,16 @@
       button.addEventListener("click", async (event) => {
         event.stopPropagation();
         const id = button.getAttribute("data-setting-request");
+        const allow = button.getAttribute("data-allow") === "1";
+        // Allowing an agent's request for session boards answers the launch too:
+        // it must not ask again while the account is being told.
+        const boards = allow && pending.some((request) => request.id === id && request.setting === "session_boards");
+        if (boards) boardsIntroPutOff = boardsIntroAccount();
         answeredSettingRequests.add(id);
         renderSettingRequests();
-        try { await window.relay.answerSettingRequest?.(id, button.getAttribute("data-allow") === "1"); } catch {}
+        let result = null;
+        try { result = await window.relay.answerSettingRequest?.(id, allow); } catch {}
+        if (boards && result?.ok !== true) { boardsIntroPutOff = ""; syncRelayAnyoneTip(); }
       });
     }
   }
@@ -13804,7 +13834,7 @@
   const ACView = globalThis.RelayAgentChatView || null;
   const ac = {
     chats:[], listAt:0, listLoading:false, id:"", detail:null, earlier:[], hasEarlier:null, earlierLoading:false, error:"", loading:false, loadedAt:0,
-    open:new Set(), openFiles:new Set(), drafts:new Map(), answers:new Map(), menu:false, busy:false, busyTurn:"", turnError:null, sending:false, sendError:"", returnTo:"relays",
+    open:new Set(), openFiles:new Set(), drafts:composerDrafts.map("agents"), answers:new Map(), menu:false, busy:false, busyTurn:"", turnError:null, sending:false, sendError:"", returnTo:"relays",
   };
   async function acCall(method, ...args) {
     try { return (await window.relay.agentChat?.(method, ...args)) || { ok:false, error:"Relay didn’t answer." }; }
@@ -14109,6 +14139,7 @@
       const at = document.activeElement;
       return document.hasFocus() && Boolean(at?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable='true']")) && Boolean(String(at.value ?? at.textContent ?? "").trim());
     },
+    editing:() => Boolean(cu?.isOpen()),
     reading:() => activeView === "reader",
     read:(taskId) => openReader(taskId, "relay"),
     edit:(ask) => void cu?.open(`person:${ask.id}`, { name:ask.name, taskId:ask.task.id, turningOn:true, risk:ask.risk }),
@@ -15237,8 +15268,8 @@
   let readerTab = "you"; // which face of the Task folder is open ("you" | "agent")
   const readerDetailsOpen = new Set(); // letters whose Details this contact opened; closed until then
   let readerTabSwap = false; // true only for the render caused by a tab switch (drives the pane animation)
-  const requestWorkDrafts = new Map(); // switching documents never eats an unsent Start/Steer note
-  const readerHumanDrafts = new Map(); // For-you replies survive source/Work tab hops independently
+  const requestWorkDrafts = composerDrafts.map("work"); // switching documents never eats an unsent Start/Steer note
+  const readerHumanDrafts = composerDrafts.map("replies"); // For-you replies survive source/Work tab hops independently
   // Sent relays live in the API-backed sent cache rather than the inbound
   // packet store. Project one into the reader's deliberately small row shape
   // so the same document page can read either side of a conversation.
@@ -16053,7 +16084,7 @@
       readerSource = source || (activeView === "threads" || activeView === "reader" ? readerSource : activeView);
       activeView = "reader";
       commitNavigation({ outerScrollTop: 0 });
-    }, READER);
+    }, readerSize());
   }
   // A navigation that may change the card's frame. In the expanded app the
   // frame never changes: the sidebar holds still and only the pane beside it
@@ -16137,7 +16168,7 @@
     let subOrdered = false;
     const flush = () => {
       if (!sub.length) return;
-      const nested = `<${subOrdered ? "ol" : "ul"} class="md-list">${sub.join("")}</${subOrdered ? "ol" : "ul"}>`;
+      const nested = `<${subOrdered ? "ol" : "ul"} class="md-list" dir="auto">${sub.join("")}</${subOrdered ? "ol" : "ul"}>`;
       out[out.length - 1] = out[out.length - 1].replace(/<\/li>$/, `${nested}</li>`);
       sub = [];
     };
@@ -16155,7 +16186,7 @@
       out.push(`<li>${body}</li>`);
     }
     flush();
-    return `<${ordered ? "ol" : "ul"} class="md-list">${out.join("")}</${ordered ? "ol" : "ul"}>`;
+    return `<${ordered ? "ol" : "ul"} class="md-list" dir="auto">${out.join("")}</${ordered ? "ol" : "ul"}>`;
   }
 
   function tableHtml(rows) {
@@ -16656,7 +16687,7 @@
       <div class="ta-dock inline" data-stop="1"><div class="qr col rd-reply-composer">
         <div class="rd-quote-slot"></div>
         <div class="th-mention-menu hidden" id="qrMentionMenu" role="listbox"></div>
-        <div id="qrInput" class="th-rich-composer" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${replyThread ? "Reply in thread" : "Reply"}" data-placeholder="${replyThread ? "Reply in thread…" : "Reply…"}"></div>
+        <div id="qrInput" class="th-rich-composer" contenteditable="true" dir="auto" role="textbox" aria-multiline="true" aria-label="${replyThread ? "Reply in thread" : "Reply"}" data-placeholder="${replyThread ? "Reply in thread…" : "Reply…"}"></div>
         <div class="ta-rail">
           ${replyRail([replyChat.party], replyChat.groupName)}
           <span class="rt-spacer"></span>
@@ -19115,7 +19146,7 @@
   let threadDetailPartyHint = ""; // who it's with, for the header while messages load
   const visibleRoomAckIds = new Set(); // suppress duplicate acks while the daemon catches up
   const optimisticReadIds = new Set(); // a polling payload cannot resurrect a read while persistence waits
-  const threadComposerDrafts = new Map(); // threadId -> text; survives live DOM replacement
+  const threadComposerDrafts = composerDrafts.map("rooms"); // threadId -> text; survives live DOM replacement and a restart
   const threadReplyTargets = new Map(); // visible room/thread id -> exact Relay id being answered
   const threadReplyKinds = new Map(); // visible room/thread id -> "quote" | "thread": what the pick meant
   // ---- Editing and deleting your own text, on WhatsApp's rules ----
@@ -21237,7 +21268,7 @@
         <span class="rk-body">
           <span class="th-top"><span class="th-party">${esc(t.name)}</span><span class="th-time">${t.hasActivity === false ? "" : esc(timeAgo(t.latest.at))}</span></span>
           <span class="rk-line">
-            <span class="th-title">${t.latest.direction === "out" ? `<span class="gist-who">You:</span> ` : (t.isGroup ? `<span class="gist-who">${esc(String(t.latest.party || "").split(" ")[0])}:</span> ` : "")}${esc(relayListGist(messageListGist(t.latest), 90))}</span>
+            <span class="th-title" dir="auto">${t.latest.direction === "out" ? `<bdi class="gist-who">You:</bdi> ` : (t.isGroup ? `<bdi class="gist-who">${esc(String(t.latest.party || "").split(" ")[0])}:</bdi> ` : "")}${esc(relayListGist(messageListGist(t.latest), 90))}</span>
             ${t.unreadCount ? `<span class="th-count">${t.unreadCount}</span>` : ""}
           </span>
         </span>
@@ -22157,7 +22188,7 @@
     const threadComposer = `<div class="th-composer-dock${chatShaped ? " chat-shaped" : ""}"><div class="th-mention-jump hidden" role="group" aria-label="Mentions since you last opened this chat"></div><div class="th-unread-jump hidden" role="group" aria-label="New replies in this chat"><button type="button" class="th-unread-jump-btn" data-unread-nav="next"><span class="th-unread-glyph" data-dir="down" aria-hidden="true"><svg class="th-unread-arrow" width="12" height="12" viewBox="0 0 12 12"><path d="M6 1.8v8.4M2.6 6.8 6 10.2l3.4-3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="th-unread-check" width="12" height="12" viewBox="0 0 12 12"><path d="M2.4 6.3 4.9 8.7 9.7 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="th-unread-label"></span></button></div><div class="qr th-qr col${replyTargetId ? " replying" : ""}">
           ${composerReplyTargetHtml}
           <div class="th-mention-menu hidden" id="thMentionMenu" role="listbox"></div>
-          <div id="thQrInput" class="th-rich-composer" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${focusedReplyRoot ? "Reply in thread" : "Reply"}" data-placeholder="${focusedReplyRoot ? "Reply in thread…" : "Reply…"}"></div>
+          <div id="thQrInput" class="th-rich-composer" contenteditable="true" dir="auto" role="textbox" aria-multiline="true" aria-label="${focusedReplyRoot ? "Reply in thread" : "Reply"}" data-placeholder="${focusedReplyRoot ? "Reply in thread…" : "Reply…"}"></div>
           <div class="ta-rail">
             <span class="rt-spacer"></span>
             <button type="button" id="thQrSend"${chatReplySending.has(threadStateKey) ? " disabled" : ""}>Send</button>
@@ -22379,7 +22410,7 @@
         ${m.request ? '<div class="tk-main">' : relayWide ? '<div class="rl-main">' : ""}
         ${taskEvent ? taskEventRefHtml(taskEvent) : messageReplyReferenceHtml(m)}
         ${`
-          ${textLike ? '<div class="th-text-content">' : ""}<span class="th-msg-title"${textLike ? ` data-clock="${esc(clockLabel)}"` : ""}>${agentWorking
+          ${textLike ? '<div class="th-text-content" dir="auto">' : ""}<span class="th-msg-title"${textLike ? ` data-clock="${esc(clockLabel)}"` : ""}>${agentWorking
             ? '<span class="agent-working-indicator" aria-hidden="true"><span class="agent-working-dot"></span><span class="agent-working-dot"></span><span class="agent-working-dot"></span></span>'
             : taskEvent ? (taskEvent.bare ? "" : linkify(taskEvent.note, m.groupId || thread.groupId)) : `${m.request ? taskChipHtml(m) : ""}${tombstone ? esc(tombstone) : textLike ? linkify(m.title, m.groupId || thread.groupId) : esc((!open && !inlineBody && clippedTitleBody(m.title, m.body)) || m.title)}${textLike ? "" : `<span class="th-more">${open ? "‹" : "›"}</span>`}`}</span>${textLike ? `${chatTimestampHtml(m.at, "th-blk-time", clockLabel)}</div>` : ""}
 
@@ -22735,6 +22766,10 @@
           return;
         }
         applySentMessageMutation(result, { forHuman });
+        // Saving takes a moment. The person may have moved on to another
+        // message, or typed more into this one: that is theirs to save.
+        if (threadEditTargets.get(threadStateKey) !== id) return;
+        if (String(threadComposerDrafts.get(threadStateKey) || "").trim() !== forHuman) { renderThreadDetail(); return; }
         endThreadEdit(threadStateKey);
       };
       const doThReply = async () => {
@@ -22812,6 +22847,7 @@
         thReplySending = true;
         chatReplySending.add(threadStateKey);
         thQrSend.disabled = true;
+        const stageKey = stageKeyFor(thQrInput);
         takeStagedFiles(thQrInput);
         let files;
         let attachments;
@@ -22823,7 +22859,7 @@
           thReplySending = false;
           chatReplySending.delete(threadStateKey);
           thQrSend.disabled = false;
-          stageFileList(thQrInput, staged.map((f) => f.file || f));
+          restageFiles(stageKey, staged);
           setRowNote(newest ? newest.id : thread.threadId, `Could not attach that file: ${(error && error.message) || String(error)}`, "err");
           return;
         }
@@ -22894,6 +22930,11 @@
         thQrInput.relayResize?.();
         thQrInput.relayLongPasteReset?.();
         threadComposerDrafts.delete(threadStateKey);
+        // The reply target goes with the words. Whatever is typed or picked
+        // from here on is the next message, and nothing below may clear it.
+        const sentReplyKind = threadReplyKinds.get(threadStateKey);
+        threadReplyTargets.delete(threadStateKey);
+        threadReplyKinds.delete(threadStateKey);
         threadDetailFollowSendFor = threadStateKey;
         renderThreadDetail();
         // Send COMMITS the message to this device. The answer is immediate on
@@ -22937,28 +22978,35 @@
             });
           }
           chatReplySending.delete(threadStateKey);
-          threadComposerDrafts.set(threadStateKey, text);
+          // Ahead of anything typed since, and never into a message that is
+          // being edited: there they wait for the edit to end.
+          const editing = threadEditTargets.has(threadStateKey);
+          const held = editing ? threadEditStash : threadComposerDrafts;
+          const words = [text, String(held.get(threadStateKey) || "").trim()].filter(Boolean).join("\n");
+          held.set(threadStateKey, words);
+          if (editing) threadComposerDrafts.set(threadStateKey, threadComposerDrafts.get(threadStateKey) || ""); // saved with it
+          else if (selectedReplyTargetId && !threadReplyTargets.has(threadStateKey)) {
+            threadReplyTargets.set(threadStateKey, selectedReplyTargetId);
+            if (sentReplyKind) threadReplyKinds.set(threadStateKey, sentReplyKind);
+          }
+          restageFiles(stageKey, staged);
           setRowNote(newest ? newest.id : (sendAnchor.threadId || thread.threadId), (res && res.error) || "Send failed — try again.", "err");
           thReplySending = false;
           renderThreadDetail();
           // The composer is no longer rebuilt from the draft store, so put
           // the words back into the live field itself.
-          const restored = roomOnScreen(threadStateKey) ? document.getElementById("thQrInput") : null;
+          const restored = !editing && roomOnScreen(threadStateKey) ? document.getElementById("thQrInput") : null;
           if (restored) {
-            restored.value = text;
+            restored.value = words;
             restored.relayResize?.();
-            if (staged.length) stageFileList(restored, staged.map((f) => f.file || f));
             restored.focus();
-            restored.setSelectionRange(text.length, text.length);
+            restored.setSelectionRange(words.length, words.length);
           }
           return;
         }
         // The queue's own record supersedes this bubble from the next payload
         // onward; until then it keeps the row on screen under the same key.
         acceptOutboxReceipt(res, idempotencyKey);
-        threadComposerDrafts.delete(threadStateKey);
-        threadReplyTargets.delete(threadStateKey);
-        threadReplyKinds.delete(threadStateKey);
         threadReplyAttemptKeys.delete(threadStateKey);
         chatReplySending.delete(threadStateKey);
         thReplySending = false;
@@ -27316,9 +27364,11 @@
     const nextAccountIdentity = accountCacheIdentity(incomingAccount);
     if ((canonicalAccountIdentity && nextAccountIdentity !== canonicalAccountIdentity)
       || (!nextAccountIdentity && incomingAccount?.paired === false)) {
+      composerDrafts.own("");
       clearCanonicalAccountCaches();
       RelayChatRows.reset();
     }
+    composerDrafts.own(nextAccountIdentity);
     canonicalAccountIdentity = nextAccountIdentity;
     const incomingRelays = Array.isArray(next.relays) ? next.relays : [];
     const projectedRelays = incomingRelays.map((row) => {

@@ -115,23 +115,44 @@
   }
 
   // ---- the image stage -----------------------------------------------------
+  // A chat can hold hundreds of photos and each one is a download, so a tile
+  // asks for its picture only once it is at, or just past, the strip's edge.
+  const tileInView = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      tileInView.unobserve(entry.target);
+      const item = stripItems[[...el.strip.children].indexOf(entry.target)];
+      if (!item) continue;
+      contentFor(item).then((result) => { if (result?.fileUrl) entry.target.firstChild.src = result.fileUrl; }).catch(() => {});
+    }
+  }, { root: el.strip, rootMargin: "0px 160px" });
+  let stripItems = null;
+
   function paintStrip() {
-    el.strip.replaceChildren();
     if (view.kind !== "image" || view.items.length < 2) { el.strip.hidden = true; return; }
-    view.items.forEach((item, i) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = `th${i === view.index ? " on" : ""}`;
-      button.title = item.name;
-      button.setAttribute("aria-label", item.name);
-      const img = document.createElement("img");
-      img.alt = "";
-      contentFor(item).then((result) => { if (result?.fileUrl) img.src = result.fileUrl; }).catch(() => {});
-      button.append(img);
-      button.addEventListener("click", () => goTo(i));
-      el.strip.append(button);
-    });
     el.strip.hidden = false;
+    // Moving to another photo relights the same tiles: the strip keeps its
+    // place, its pictures and the keyboard's focus.
+    if (stripItems !== view.items) {
+      stripItems = view.items;
+      tileInView.disconnect();
+      el.strip.replaceChildren(...view.items.map((item, i) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.title = item.name;
+        button.setAttribute("aria-label", item.name);
+        const img = document.createElement("img");
+        img.alt = "";
+        button.append(img);
+        button.addEventListener("click", () => goTo(i));
+        return button;
+      }));
+      for (const tile of el.strip.children) tileInView.observe(tile);
+    }
+    [...el.strip.children].forEach((tile, i) => {
+      tile.className = `th${i === view.index ? " on" : ""}`;
+      if (i === view.index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current");
+    });
     el.strip.children[view.index]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
@@ -233,7 +254,8 @@
   }
 
   function fail(message) {
-    showOnly(el.message);
+    // One photo that will not open must not take the others away with it.
+    showOnly(el.message, ...(view.kind === "image" && view.items.length > 1 ? [el.strip] : []));
     el.message.textContent = message || "Relay could not open this attachment.";
   }
 
@@ -294,6 +316,8 @@
     menu.style.top = `${Math.round(anchor.bottom + 6)}px`;
     menu.style.left = `${Math.round(Math.max(6, Math.min(anchor.right - size.width, window.innerWidth - size.width - 6)))}px`;
     moreOpen = menu;
+    // Opened from the keyboard: the menu is last in the page, a long way from "…".
+    if (!event.detail) menu.firstChild.focus();
   });
   document.addEventListener("click", () => { moreOpen?.remove(); moreOpen = null; });
 
@@ -430,7 +454,8 @@
   });
 
   document.addEventListener("keydown", (event) => {
-    // Esc steps back one level: out of full screen first, then the window.
+    // Esc steps back one level: out of the menu, then full screen, then the window.
+    if (event.key === "Escape" && moreOpen) { moreOpen.remove(); moreOpen = null; el.more.focus(); return; }
     if (event.key === "Escape") { if (fullScreen) bridge.leaveFullScreen(); else bridge.close(); return; }
     if (event.key === "F11" || (event.key.toLowerCase() === "f" && !event.metaKey && !event.ctrlKey && !event.altKey)) {
       event.preventDefault();

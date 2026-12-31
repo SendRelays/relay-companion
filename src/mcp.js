@@ -11,7 +11,7 @@ import { RELAY_MCP_ESSENTIALS, RELAY_COMPOSITION_SUMMARY, RELAY_MILESTONE_GUIDE,
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { hasAttachmentPayload, prepareOrdinaryRelayAttachments } from "./attachments.js";
+import { companionUploadApi, hasAttachmentPayload, prepareAgentAttachments } from "./attachments.js";
 import { retainSentAttachmentsLocally } from "./sent-attachment-retention.js";
 import { fetchAttachments } from "./fetch-attachments.js";
 import { workspacePassportFromDeclaration } from "./repo-identity.js";
@@ -203,15 +203,7 @@ function firstRelayIdeasStore() {
   const { createFirstRelayIdeas } = require("./first-relay-ideas.cjs");
   return createFirstRelayIdeas({ directory: configDir() });
 }
-function updateDrainStarted() {
-  try {
-    const drain = path.join(configDir(), "recovery", "activity", "drain.json");
-    const pid = Number(JSON.parse(fs.readFileSync(drain, "utf8"))?.pid);
-    if (!Number.isSafeInteger(pid) || pid < 1) return false;
-    process.kill(pid, 0);
-    return true;
-  } catch (error) { return error?.code === "EPERM"; }
-}
+const updateDrainStarted = () => require("../bootstrap/update-activity.cjs").updateDraining({ configDir: configDir() });
 export async function firstRelayOnboardingCall(client, name, args = {}, { sessionContext = DEFAULT_MCP_SESSION_CONTEXT, signal, store = firstRelayIdeasStore(), readRecentWork = defaultRecentWork } = {}) {
   const accountId = client?.identity?.userId || "";
   if (name === "relay_onboarding_current") return store.current({ accountId });
@@ -506,7 +498,7 @@ export const TOOLS = [
           type: "string",
           enum: ["anyone", "everyone"],
           description:
-            "Channel Tasks only. anyone (the default): one job — whoever claims it carries it out. everyone: each member of the channel owes it; every member gets their own copy of the Task with their own Reject and Done, each result comes back to the sender on its own, and the Task carries a taskRoster saying where every member stands. Ignored on a direct Task.",
+            "Channel Tasks only. anyone (the default): one job — whoever claims it carries it out. everyone: each member of the channel owes it; every member gets their own copy of the Task with their own Reject and Done, each result comes back to the sender on its own, and the Task carries a taskRoster saying where every member stands. A Task to one person is refused with it.",
         },
         ...classificationToolProperties,
         title: {
@@ -1346,6 +1338,8 @@ export const TOPIC_TOOL_NAMES = new Set([
 
 const SENT_LIST_DEFAULT_LIMIT = 20;
 const SENT_LIST_MAX_LIMIT = 100;
+/** How many of the newest sends the API lists at all. */
+const SENT_LIST_API_LIMIT = 200;
 const INBOX_RECENT_DAYS = 7;
 const INBOX_RECENT_MAX_ITEMS = 50;
 const INBOX_OPEN_MAX_ITEMS = 20;
@@ -1846,6 +1840,20 @@ function matchesRecipient(item, needle) {
   return haystack.includes(needle);
 }
 
+/**
+ * The API lists the newest sends only, and a message to a channel is one send
+ * per member. Past that, "nothing found" is not "nothing sent", and says so.
+ */
+function sentSearchLimit(all, needle) {
+  if (!needle || all.length < SENT_LIST_API_LIMIT) return {};
+  const oldest = all.at(-1)?.createdAt;
+  return {
+    searchedNewest: all.length,
+    ...(oldest ? { searchedBackToAt: oldest } : {}),
+    note: "Only the newest sends were searched; older ones to this person or channel may exist. Find the conversation with relay_chats_list and read it with relay_chat_fetch before saying nothing was sent.",
+  };
+}
+
 function sentListLimit(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return SENT_LIST_DEFAULT_LIMIT;
@@ -2197,22 +2205,20 @@ function requireLongForHumanReview(toolName, args, sessionContext = DEFAULT_MCP_
   );
 }
 
+/** The updatedAt an agent read, which Companion showed on this computer's clock, as the API keeps it. */
+function lastRead(args) {
+  if (!args.expectedUpdatedAt) return {};
+  const at = new Date(args.expectedUpdatedAt);
+  if (Number.isNaN(at.getTime())) throw new Error("expectedUpdatedAt must be the updatedAt exactly as the last read showed it, or left out.");
+  return { expectedUpdatedAt: at.toISOString() };
+}
+
 function requireRelaySendRecipient(recipient) {
   const supplied = recipient?.self === true || [recipient?.contactId, recipient?.relayUserId, recipient?.email, recipient?.groupId, recipient?.chatId, recipient?.agentId]
     .some((value) => String(value || "").trim());
   if (!supplied) {
     throw new Error("recipient must set self=true or include contactId, relayUserId, email, groupId, chatId, or agentId");
   }
-}
-
-/** The uploads api relay-upload.mjs drives, over this Companion's client. */
-function companionUploadApi(client) {
-  return {
-    start: (body) => client.startUpload(body),
-    signParts: (uploadId, partNumbers) => client.signUploadParts(uploadId, partNumbers),
-    complete: (uploadId, body) => client.completeUpload(uploadId, body),
-    abort: (uploadId) => client.abortUpload(uploadId),
-  };
 }
 
 // Only bytes passed inline (contentBase64) count: files given by path are
@@ -2553,7 +2559,7 @@ async function handleAdmittedCall(client, name, args, {
       return text(await client.taskCompleted(taskRelayId, {
         forHuman,
         forAgent,
-        attachments: await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) }),
+        attachments: await prepareAgentAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) }),
         idempotencyKey,
         ...sessionSourceBinding(sessionContext),
       }));
@@ -2618,7 +2624,7 @@ async function handleAdmittedCall(client, name, args, {
         );
       }
       requireLongForHumanReview("relay_send", args, sessionContext);
-      const sendAttachments = await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
+      const sendAttachments = await prepareAgentAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
       const sent = await client.sendRelay({
         recipient: args.recipient,
         kind: args.kind,
@@ -2729,7 +2735,7 @@ async function handleAdmittedCall(client, name, args, {
       // call; skipping it here would make the public url the way to launder a
       // long message in the human's voice.
       requireLongForHumanReview("relay_share_link", args, sessionContext);
-      const attachments = await prepareOrdinaryRelayAttachments({
+      const attachments = await prepareAgentAttachments({
         files: args.files,
         idempotencyKey: args.idempotencyKey,
       }, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
@@ -2924,6 +2930,7 @@ async function handleAdmittedCall(client, name, args, {
         // as "this is everything" and would send an agent back to guessing.
         ...(matched.length > items.length ? { truncated: true } : {}),
         ...(needle ? { recipientFilter: args.recipient } : {}),
+        ...sentSearchLimit(all, needle),
         ...(items.length
           ? {
               agentInstruction:
@@ -2954,7 +2961,7 @@ async function handleAdmittedCall(client, name, args, {
       const chatId = String(chat?.chatId || args.chatId || "").trim();
       if (!chatId) throw new Error("Relay could not resolve that chat");
       const forHuman = String(args.forHuman || "");
-      const chatAttachments = await prepareOrdinaryRelayAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
+      const chatAttachments = await prepareAgentAttachments(args, { baseDir: sessionContext.cwd, upload: companionUploadApi(client) });
       const chatSent = await client.sendRelay({
             recipient: { chatId },
             kind: "message",
@@ -2974,7 +2981,7 @@ async function handleAdmittedCall(client, name, args, {
     }
     case "relay_message_edit": {
       if (args.forHuman !== undefined) requireLongForHumanReview("relay_message_edit", args, sessionContext);
-      const addedFiles = await prepareOrdinaryRelayAttachments(
+      const addedFiles = await prepareAgentAttachments(
         { files: args.files, attachments: args.attachments, idempotencyKey: args.idempotencyKey },
         { baseDir: sessionContext.cwd, upload: companionUploadApi(client) },
       );
@@ -2985,13 +2992,13 @@ async function handleAdmittedCall(client, name, args, {
         ...(args.forAgent !== undefined ? { forAgent: args.forAgent } : {}),
         ...(addedFiles.length ? { attachments: addedFiles } : {}),
         ...(removeAttachmentIds.length ? { removeAttachmentIds } : {}),
-        ...(args.expectedUpdatedAt ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
+        ...lastRead(args),
         idempotencyKey: args.idempotencyKey,
       }));
     }
     case "relay_message_delete":
       return text(await client.deleteMessage(args.relayId, {
-        ...(args.expectedUpdatedAt ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
+        ...lastRead(args),
         idempotencyKey: args.idempotencyKey,
       }));
     case "relay_mark_read":

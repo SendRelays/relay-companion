@@ -173,6 +173,57 @@ test("order is preserved inside a room and never across rooms", async () => {
   );
 });
 
+test("a large file on its way to one person does not hold up a word to another", async () => {
+  let finishUpload;
+  const uploading = new Promise((resolve) => { finishUpload = resolve; });
+  const { outbox, state } = harness({
+    send: async (entry) => { if (entry.text === "video") await uploading; return { relayId: `relay_${entry.idempotencyKey}` }; },
+  });
+  outbox.enqueue(message({ idempotencyKey: "pill-reply-1", text: "video" }));
+  const first = outbox.flush();
+  await new Promise(setImmediate);
+
+  outbox.enqueue(message({ idempotencyKey: "pill-reply-2", text: "after the video" }));
+  outbox.enqueue(message({ idempotencyKey: "pill-reply-3", text: "hello", recipient: { email: "shane@example.com" }, chat: { threadId: "thread_2" } }));
+  outbox.flush();
+  await new Promise(setImmediate);
+  const stateOf = (id) => outbox.list().find((entry) => entry.id === id).state;
+  assert.equal(stateOf("pill-reply-3"), "sent", "the other person hears at once");
+  assert.equal(stateOf("pill-reply-2"), "queued", "the same room keeps its order");
+  assert.equal(state.sends.filter((entry) => entry.text === "video").length, 1, "a second pass does not start the upload again");
+
+  finishUpload();
+  await first;
+  assert.deepEqual(state.sends.map((entry) => entry.text), ["video", "hello", "after the video"]);
+  assert.equal(stateOf("pill-reply-2"), "sent");
+});
+
+test("a reply from a thread waits its turn behind a file sent from the room, though each names the room differently", async () => {
+  let finishUpload;
+  const uploading = new Promise((resolve) => { finishUpload = resolve; });
+  const { outbox, state } = harness({
+    send: async (entry) => { if (entry.text === "video") await uploading; return { relayId: `relay_${entry.idempotencyKey}` }; },
+  });
+  const chat = { chatId: "chat_1", partyKey: "party_1", threadId: "thread_1" };
+  outbox.enqueue(message({ idempotencyKey: "pill-reply-1", text: "video", recipient: { contactId: "contact_1" }, chat }));
+  const sent = outbox.flush();
+  outbox.enqueue(message({ idempotencyKey: "pill-reply-2", text: "from the thread", recipient: {}, chat: { ...chat, chatId: "", threadId: "thread_9" } }));
+  outbox.flush();
+  await new Promise(setImmediate);
+  assert.deepEqual(state.sends.map((entry) => entry.text), ["video"]);
+  finishUpload();
+  await sent;
+  assert.deepEqual(state.sends.map((entry) => entry.text), ["video", "from the thread"]);
+});
+
+test("an upload cut off by the connection waits for it; a file Relay refuses fails", () => {
+  const upload = (cause) => Object.assign(new Error("Uploading clip.mp4 failed"), { code: "attachment_upload_failed", cause });
+  assert.equal(classifySendError(upload(OFFLINE())), "transient");
+  assert.equal(classifySendError(upload(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))), "transient");
+  assert.equal(classifySendError(upload(Object.assign(new Error("Upload PUT answered 403: expired"), { status: 403, code: "storage_refused" }))), "deferred");
+  assert.equal(classifySendError(upload(REJECTED(400))), "permanent");
+});
+
 test("a permanently failed message does not wedge the rest of its room", async () => {
   const { outbox } = harness({
     send: (entry) => { if (entry.text === "bad") throw REJECTED(413); return { relayId: "relay_ok" }; },

@@ -236,12 +236,27 @@ export async function originRepoKey(origin, from) {
 const GONE_CACHE_MS = 60_000;
 const goneFolders = new Map();
 
-/** Whether a folder is no longer there. One that only cannot be read is not gone. */
+/** The drive a folder is on, or the place one is connected to; "" for a path of another system (a WSL folder seen from Windows). */
+function driveOf(folder) {
+  if (process.platform === "win32") return path.parse(folder).root.length > 1 ? path.parse(folder).root : "";
+  if (!path.isAbsolute(folder)) return "";
+  return /^\/(?:Volumes|mnt|(?:run\/)?media\/[^/]+)\/[^/]+/.exec(folder)?.[0] || "/";
+}
+
+/**
+ * Whether a folder is no longer there: true or false, or undefined when that
+ * cannot be told, since its drive is not connected and its files may all still
+ * be on it. One that only cannot be read is not gone.
+ */
 export async function folderGone(folder, { now = Date.now() } = {}) {
-  const reading = await cached(goneFolders, path.resolve(String(folder)), GONE_CACHE_MS, async () => ({
-    gone: await fs.stat(String(folder)).then(() => false, (error) => error?.code === "ENOENT"),
-  }), now);
-  return reading?.gone === true;
+  const name = String(folder);
+  const there = (at) => fs.stat(at).then(() => true, (error) => error?.code !== "ENOENT");
+  const reading = await cached(goneFolders, path.resolve(name), GONE_CACHE_MS, async () => {
+    if (await there(name)) return { gone: false };
+    const drive = driveOf(name);
+    return { gone: drive && (await there(drive)) ? true : undefined };
+  }, now);
+  return reading ? reading.gone : false;
 }
 
 const CHILD_REPO_LIMIT = 5;

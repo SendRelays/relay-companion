@@ -226,6 +226,21 @@ export function secureRelayApiUrl(value) {
   throw new Error("Relay requires HTTPS except for a local development server.");
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+/** The slowest line a request with files in it is still given time for: 64 KB a second, about half a megabit. */
+const SLOWEST_UPLOAD_BYTES_PER_MS = 64;
+
+/**
+ * How long a request may take when it carries files. The usual 15 seconds is
+ * for the answer; up to 12 MB of files has to leave this computer first, and a
+ * send cut off half-way starts again from nothing, every time.
+ */
+export function timeoutForAttachments(payload) {
+  const bytes = (Array.isArray(payload?.attachments) ? payload.attachments : [])
+    .reduce((sum, item) => sum + (typeof item?.contentBase64 === "string" ? item.contentBase64.length : 0), 0);
+  return REQUEST_TIMEOUT_MS + Math.ceil(bytes / SLOWEST_UPLOAD_BYTES_PER_MS);
+}
+
 /** Thin authenticated client for relay-api, used by the CLI, MCP server, and daemon. */
 export class RelayClient {
   // Set when the caller supplied its own token: such a client is deliberately
@@ -289,7 +304,7 @@ export class RelayClient {
     nativeSessionId = "",
     agent = null,
     signal,
-    timeoutMs = 15000,
+    timeoutMs = REQUEST_TIMEOUT_MS,
     retry = true,
   } = {}) {
     const hasBody = body !== undefined;
@@ -645,10 +660,11 @@ export class RelayClient {
   }
 
   sendRelay(payload) {
-    return this.#req("POST", "/v1/relays", payload).catch((error) => {
+    const timeoutMs = timeoutForAttachments(payload);
+    return this.#req("POST", "/v1/relays", payload, { timeoutMs }).catch((error) => {
       const reviewToken = error?.body?.error === "human_message_review_required" ? error.body.reviewToken : null;
       if (!reviewToken || payload?.longForHumanConfirmed !== true) throw error;
-      return this.#req("POST", "/v1/relays", { ...payload, longForHumanReviewToken: reviewToken });
+      return this.#req("POST", "/v1/relays", { ...payload, longForHumanReviewToken: reviewToken }, { timeoutMs });
     });
   }
 
@@ -680,10 +696,11 @@ export class RelayClient {
   // confirmation the server accepts is an HMAC token it issued, not a boolean.
   // Without this retry a legitimate longForHumanConfirmed can never be honoured.
   mintShareLink(payload) {
-    return this.#req("POST", "/v1/share-links", payload).catch((error) => {
+    const timeoutMs = timeoutForAttachments(payload);
+    return this.#req("POST", "/v1/share-links", payload, { timeoutMs }).catch((error) => {
       const reviewToken = error?.body?.error === "human_message_review_required" ? error.body.reviewToken : null;
       if (!reviewToken || payload?.longForHumanConfirmed !== true) throw error;
-      return this.#req("POST", "/v1/share-links", { ...payload, longForHumanReviewToken: reviewToken });
+      return this.#req("POST", "/v1/share-links", { ...payload, longForHumanReviewToken: reviewToken }, { timeoutMs });
     });
   }
 
@@ -719,7 +736,7 @@ export class RelayClient {
   }
 
   editMessage(relayId, payload) {
-    return this.#req("PATCH", `/v1/messages/${encodeURIComponent(relayId)}`, payload);
+    return this.#req("PATCH", `/v1/messages/${encodeURIComponent(relayId)}`, payload, { timeoutMs: timeoutForAttachments(payload) });
   }
 
   deleteMessage(relayId, payload) {
@@ -1302,7 +1319,7 @@ export class RelayClient {
 
   /** Complete one exact inbound Task and return its canonical result Relay. */
   taskCompleted(id, payload) {
-    return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/completed`, payload);
+    return this.#req("POST", `/v1/relays/${encodeURIComponent(id)}/task/completed`, payload, { timeoutMs: timeoutForAttachments(payload) });
   }
 
   /** The person refused a direct Task before any work; the optional note travels as the Task-event message. */

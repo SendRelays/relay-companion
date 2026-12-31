@@ -50,13 +50,13 @@ function putFileRange(signed, filePath, start, end) {
         const status = res.statusCode || 0;
         if (status >= 200 && status < 300) return resolve({ etag: String(res.headers.etag || "") });
         const text = Buffer.concat(chunks).toString("utf8").slice(0, 400);
-        reject(Object.assign(new Error(`Upload PUT answered ${status}${text ? `: ${text}` : ""}`), { status }));
+        reject(Object.assign(new Error(`Upload PUT answered ${status}${text ? `: ${text}` : ""}`), { status, code: "storage_refused" }));
       });
       res.on("error", reject);
     });
     req.on("error", reject);
     // Generous: a part is at most a few hundred MiB on a slow link.
-    req.setTimeout(30 * 60_000, () => req.destroy(new Error("Upload PUT timed out")));
+    req.setTimeout(30 * 60_000, () => req.destroy(Object.assign(new Error("Upload PUT timed out"), { code: "ETIMEDOUT" })));
     if (length === 0) return req.end();
     createReadStream(filePath, { start, end }).on("error", (error) => req.destroy(error)).pipe(req);
   });
@@ -130,7 +130,8 @@ export async function uploadLocalFile(api, { filePath, name, contentType, bytes,
     await Promise.resolve(api.abort(uploadId)).catch(() => {});
     throw Object.assign(
       new Error(`Uploading ${name} (${(bytes / MiB).toFixed(1)} MB) failed: ${error instanceof Error ? error.message : String(error)}. Nothing was sent; retry the same call.`),
-      { code: "attachment_upload_failed" },
+      // The cause says whether to wait for the connection or give up (outbox.cjs).
+      { code: "attachment_upload_failed", cause: error },
     );
   }
 }

@@ -5,6 +5,8 @@
 // actually bite — a chat title that is not a legal folder name, and a second
 // file with a name the folder already holds — can be tested directly.
 
+const { cutFileName } = require("../src/file-name.cjs");
+
 // Anything a path separator or a filesystem would choke on. Control characters
 // included: a chat title is remote data, and " ../.." is a folder name only in
 // the sense that a crowbar is a key.
@@ -30,7 +32,7 @@ function sanitizeChatFolderName(title) {
  * replaced; the name is never rewritten for tidiness.
  */
 function sanitizeDownloadFileName(name) {
-  const cleaned = collapse(name).slice(0, 180).trim();
+  const cleaned = cutFileName(collapse(name), 180);
   // ".env" is a real name and stays one; "." and ".." are not names at all.
   if (!cleaned || /^\.+$/.test(cleaned)) return "attachment";
   return cleaned;
@@ -58,4 +60,16 @@ function uniqueDownloadName(name, taken) {
   return `${stem} (${Date.now()})${ext}`;
 }
 
-module.exports = { sanitizeChatFolderName, sanitizeDownloadFileName, uniqueDownloadName };
+/**
+ * Tell Windows a file someone sent came from the internet, as every browser
+ * and mail app does. A file Node writes carries no such mark, so a program or
+ * script in a Relay ran at once on "Open the file", without the warning
+ * Windows gives, and an Office file opened outside Protected View.
+ */
+function markFromInternet(file, platform = process.platform) {
+  if (platform !== "win32" || !file) return;
+  // A disk without alternate streams (a USB stick) cannot hold the mark.
+  try { require("node:fs").writeFileSync(`${file}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n"); } catch {}
+}
+
+module.exports = { markFromInternet, sanitizeChatFolderName, sanitizeDownloadFileName, uniqueDownloadName };

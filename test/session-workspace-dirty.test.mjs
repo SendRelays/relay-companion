@@ -117,12 +117,37 @@ test("deleted folders end their sessions' claims and leave the places to real ch
   assert.equal("editedFiles" in rows[104], false, "a folder past the limit is unknown, not empty");
 });
 
+test("a folder on a drive that is away keeps its session's claim and takes no place", async () => {
+  const reads = [];
+  const away = Array.from({ length: 45 }, (_, index) => ({ cwd: `E:/work/${index}`, state: "idle", lastActiveAt: "2026-12-31T00:00:00Z" }));
+  const rows = await withCheckouts([...away, { cwd: "C:/src/app", state: "idle", lastActiveAt: "2026-12-30T00:00:00Z" }], {
+    isGone: async (folder) => (folder.startsWith("E:") ? undefined : false),
+    checkout: async (folder) => { reads.push(folder); return { worktree: folder, dirtyFiles: [], dirtyCount: 0, dirtyCheckedAt: "2026-12-31T00:00:00Z" }; },
+    identify: async () => ({}),
+    ownEdits: async () => ({ editedFiles: [], possibleFiles: [] }),
+    settleEdits: async () => {},
+  });
+  assert.deepEqual(reads, ["C:/src/app"]);
+  assert.equal(rows.slice(0, 45).some((row) => "editedFiles" in row), false, "unknown, not empty");
+});
+
 test("only a folder that is not there counts as deleted", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-gone-"));
   assert.equal(await folderGone(dir), false);
   fs.rmSync(dir, { recursive: true });
   assert.equal(await folderGone(dir), false, "one answer is kept for a minute");
   assert.equal(await folderGone(dir, { now: Date.now() + 61_000 }), true);
+});
+
+test("a folder on a drive that is not connected, or named for another system, is not called deleted", async () => {
+  if (process.platform === "win32") {
+    const letter = [..."QRUVWXYZ"].find((name) => !fs.existsSync(`${name}:\\`));
+    assert.equal(await folderGone(`${letter}:\\src\\app`), undefined);
+    assert.equal(await folderGone("/home/relay-nobody/app"), undefined, "a WSL folder, as Windows sees it");
+  } else {
+    assert.equal(await folderGone("/Volumes/relay-not-connected/app"), undefined);
+    assert.equal(await folderGone("C:\\src\\app"), undefined);
+  }
 });
 
 test("a failed git status sends no dirty fields rather than an empty list", async () => {

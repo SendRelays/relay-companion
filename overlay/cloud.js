@@ -13,10 +13,10 @@
   /**
    * `host`: { on(), call(method, ...args), openUrl(url), layer, fold, changed(shown),
    * noteChanged(), present(), form(), usedRepos(), used(), whose(repo), repaint(),
-   * typing(), reading(), read(taskId), edit(ask), faceHtml(name) }.
+   * typing(), editing(), reading(), read(taskId), edit(ask), faceHtml(name) }.
    */
   function create(host) {
-    const st = { cloud: null, running: false, steps: null, showing: "", leftOut: [], start: false, picks: null, bad: "", badLength: 0, error: "", busy: false, readyNew: false, opened: "", quietSince: 0, html: "", note: "", asked: 0, off: new Set(), done: null, reading: "", editing: false, withheld: false, turned: "", noOwn: false, kind: "" };
+    const st = { cloud: null, running: false, steps: null, showing: "", leftOut: [], start: false, picks: null, bad: "", badLength: 0, error: "", busy: false, readyNew: false, opened: "", quietSince: 0, html: "", note: "", asked: 0, off: new Set(), done: null, reading: "", editing: false, withheld: false, turned: "", turning: null, noOwn: false, kind: "" };
     let timer = null, wait = null;
 
     async function refresh() {
@@ -50,7 +50,8 @@
       const { cloud } = st;
       if (st.showing !== "cloud" || st.start || cloud?.state !== "ready" || cloud.test?.reason !== "setup" || st.turned === cloud.test.startedAt) return;
       st.turned = cloud.test.startedAt;
-      const answer = await host.call("cloudOwn", { on: true, setup: true, timeZone: zone() });
+      st.turning = host.call("cloudOwn", { on: true, setup: true, timeZone: zone() });
+      const answer = await st.turning;
       if (answer?.ok && answer.result?.state) { st.asked += 1; takeCloud({ ...answer, running: st.running, leftOut: st.leftOut }); }
       else { st.noOwn = !st.cloud?.own; if (answer?.status !== 404) st.error = answer?.error || ""; }
       paint();
@@ -59,7 +60,7 @@
     /** A question comes up by itself, but never over what the person is typing, reading or changing. */
     function offer() {
       const ask = host.on() ? st.cloud?.ask : null;
-      st.withheld = Boolean(ask && !st.showing && !st.reading && !st.editing && host.typing());
+      st.withheld = Boolean(ask && !st.showing && !st.reading && !st.editing && (host.typing() || host.editing()));
       if (!ask || st.showing || st.reading || st.editing || st.withheld) return;
       st.showing = "ask"; st.error = "";
       host.present();
@@ -226,7 +227,13 @@
         case "test": if (await send("cloudTest")) show("cloud"); break;
         case "replace": if (await send("cloudReplaceToken")) { show("cloud"); openTask(); } break;
         case "off": await send("cloudOff"); break;
-        case "own": await send("cloudOwn", { on: !(st.cloud?.own ? st.cloud.own.on : false), timeZone: zone() }); break;
+        case "own": {
+          // The other way from what the switch showed, also while setup is still turning it on.
+          const on = !(st.showing === "cloud" ? ctx().own : st.cloud?.own)?.on;
+          await st.turning;
+          await send("cloudOwn", { on, timeZone: zone() });
+          break;
+        }
         case "ask-yes": await answerAsk("yes", st.cloud?.ask?.kind === "person" ? "asked" : ""); break;
         case "ask-no": await answerAsk("no"); break;
         case "ask-later": await answerAsk("later"); break;

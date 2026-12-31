@@ -61,7 +61,7 @@ test("the pop-out bridge carries only normalized file primitives and main prepar
   assert.match(previewPreload, /files: normalizedReplyFiles\(files\)/);
   const send = between(main, "async function sendPreviewReply", "function agentWorkEnabledForRow");
   assert.match(send, /const files = Array\.isArray\(input && input\.files\)/);
-  assert.match(send, /prepareOrdinaryRelayAttachments\(\{ files: localFiles, idempotencyKey \}\)/);
+  assert.match(send, /prepareOrdinaryRelayAttachments\(\{ files: localFiles, idempotencyKey \}, \{ upload: companionUploadApi\(client\) \}\)/);
   assert.match(send, /attachments,/);
   assert.match(send, /forHuman: body \|\| " "/);
   assert.match(send, /kind: "message"/,
@@ -72,4 +72,5 @@ test("attachment identity is scoped to the message idempotency key", () => {
   const transport = between(main, "async function postQueuedRelay", "function enqueueReplyFromPill");
   assert.match(transport, /prepareOrdinaryRelayAttachments\(\{\s*idempotencyKey: entry\.idempotencyKey,/);
   assert.match(transport, /trustedLocalRoot:/);
+  assert.match(transport, /\}, \{ upload: companionUploadApi\(client\) \}\);/, "a file too big for one request is uploaded first");
 });

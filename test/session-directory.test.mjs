@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  cachePublishedSessions,
+  sessionDirectoryStatePath,
   discoverClaudeSessions,
   discoverClaudeSessionsAsync,
   discoverCodexSessions,
@@ -452,4 +454,26 @@ test("a Claude turn stopped by hand, or a command such as /model, does not leave
   assert.equal(state(user("<local-command-stdout>Set model</local-command-stdout>")), "idle");
   assert.equal(state(user("[Request interrupted by user] is what it said. Why?")), "active");
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the list of published sessions is written again only when a session came, went or lost the file", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-session-cache-"));
+  const previous = process.env.RELAY_HOME;
+  process.env.RELAY_HOME = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RELAY_HOME;
+    else process.env.RELAY_HOME = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const file = sessionDirectoryStatePath();
+  const read = () => JSON.parse(fs.readFileSync(file, "utf8")).sessions;
+  const session = (nativeId, lastSeenAt) => ({ id: `relay-${nativeId}`, nativeId, lastSeenAt });
+  cachePublishedSessions({ sessions: [session("a", 1)] });
+  cachePublishedSessions({ sessions: [session("a", 2)] });
+  assert.equal(read()[0].lastSeenAt, 1, "a new time alone writes nothing");
+  cachePublishedSessions({ sessions: [session("a", 3), session("b", 3)] });
+  assert.deepEqual(read().map(({ nativeId }) => nativeId), ["a", "b"]);
+  fs.writeFileSync(file, JSON.stringify({ sessions: [session("c", 4)] }));
+  cachePublishedSessions({ sessions: [session("a", 5), session("b", 5)] });
+  assert.deepEqual(read().map(({ nativeId }) => nativeId), ["a", "b"], "another process's list is replaced");
 });

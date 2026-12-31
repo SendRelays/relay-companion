@@ -102,6 +102,24 @@ try {
     await page.evaluate(() => onPayload(window.payload())); await settle(page);
     assert.equal(await page.locator(card).isVisible(), true, "asked again next start");
   }
+  { // Allowing an agent's request to turn boards on is the answer: the launch does not ask it again.
+    const page = await open();
+    const asks = () => page.evaluate(() => onPayload({ ...window.payload(), settings:{ pending:[{ id:"req_boards", setting:"session_boards", label:"Session boards", type:"boolean", value:true, valueLabel:"on", requestedBy:"Codex" }], changes:[] } }));
+    await asks(); await settle(page);
+    await page.locator('[data-setting-request="req_boards"][data-allow="1"]').click();
+    await page.evaluate(() => onPayload(window.payload())); await settle(page);
+    assert.equal(await page.locator("#boardsIntro").isVisible(), false, "not while the account is being told");
+    await page.evaluate(() => onPayload(window.payload({ sessionBoards:true, sessionBoardsAsk:false }))); await settle(page);
+    assert.deepEqual([await page.locator("#boardsIntro").isVisible(), await agentsTab(page)], [false, true]);
+  }
+  { // Put away with a chat open, Relay does not come up: the launch could not be seen there.
+    const page = await open({ features:{ sessionBoardsAsk:false } });
+    await page.evaluate(() => { window.events.onOpenFull(); }); await settle(page);
+    await page.locator("#relaysList .relay-arrival").first().click(); await settle(page);
+    await page.evaluate(() => { document.querySelector(".card").classList.add("offstage"); });
+    await page.evaluate(() => onPayload(window.payload({ sessionBoardsAsk:true }))); await settle(page);
+    assert.equal((await calls(page, "boardsIntroReady")).length, 0, "and the one time is not used up");
+  }
   { // From the keyboard: letters stay out of the inbox underneath, and a failure keeps your place.
     const page = await open();
     await page.keyboard.type("dana"); await settle(page);

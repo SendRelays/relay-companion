@@ -14,7 +14,7 @@ import { hasActiveTurns, readTaskLedger, writeTaskLedger } from "./runtime.js";
 import {
   markCompanionItemsReadThrough,
   removeSuppressedCompanionItems,
-  stagePlainRelayItem as defaultStagePlainRelayItem,
+  stagePlainRelayItems,
   updateStagedRelayAttachments,
 } from "./notifications.js";
 import { companionPackageRoot, createAutoUpdater, currentCompanionVersion } from "./auto-update.js";
@@ -178,14 +178,16 @@ const PACKET_BATCH_SIZE = 100;
  * back to bounded individual requests against a server too old to know the batch
  * endpoint (a companion always outruns the API deploy on someone's machine).
  * Returns a Map of relayId -> {packet, attachmentUrls}; ids the server withheld
- * are simply absent, and the caller skips them.
+ * are simply absent, and the caller skips them. onPackets gets what one answer
+ * brought, as [{ item, relay }], before the next is asked for.
  */
-async function fetchPacketsForItems({ client, items, log, onPacket = () => {}, isCurrent = () => true }) {
+async function fetchPacketsForItems({ client, items, log, onPackets = () => {}, isCurrent = () => true }) {
   const byId = new Map();
-  const accept = (item, value) => {
-    if (!isCurrent() || !value?.packet) return;
-    byId.set(item.relayId, value);
-    onPacket(item, value);
+  const accept = (answers) => {
+    const arrived = answers.filter(({ relay }) => relay?.packet);
+    if (!arrived.length || !isCurrent()) return;
+    for (const { item, relay } of arrived) byId.set(item.relayId, relay);
+    onPackets(arrived);
   };
   let batchSupported = typeof client.fetchRelayPackets === "function";
   for (let i = 0; i < items.length && isCurrent(); i += PACKET_BATCH_SIZE) {
@@ -193,7 +195,7 @@ async function fetchPacketsForItems({ client, items, log, onPacket = () => {}, i
     if (batchSupported) {
       try {
         const res = await client.fetchRelayPackets(slice.map((item) => item.relayId));
-        for (const item of slice) accept(item, res?.packets?.[item.relayId]);
+        accept(slice.map((item) => ({ item, relay: res?.packets?.[item.relayId] })));
         continue;
       } catch (err) {
         if ([404, 405].includes(err.status)) batchSupported = false;
@@ -206,7 +208,7 @@ async function fetchPacketsForItems({ client, items, log, onPacket = () => {}, i
     await Promise.all(Array.from({ length: Math.min(4, slice.length) }, async () => {
       while (next < slice.length && isCurrent()) {
         const item = slice[next++];
-        try { accept(item, await client.fetchRelay(item.relayId)); }
+        try { accept([{ item, relay: await client.fetchRelay(item.relayId) }]); }
         catch (err) { log(`ordinary Relay fetch failed for ${item.relayId}: ${err.message}`); }
       }
     }));
@@ -271,31 +273,49 @@ async function pollPlainInbox({
     const fresh = freshPlainRelays(ledger, inbox.items || []);
     localTrace.appendLocalTraces(fresh.map((item) => ({ event: "relay_discovered", relayId: item.relayId, surface: "receiver" })), { home: agentContextHome });
     const staged = [];
-    const packets = await fetchPacketsForItems({ client, items: fresh, log, isCurrent, onPacket: (item, relay) => {
-      try {
-        const seen = ledger.plainRelays[item.relayId];
-        stagePlainRelay(
-          { item, packet: relay.packet, attachmentUrls: relay.attachmentUrls || {} },
-          { forceUnread: Boolean(item.restoredAt && seen?.restoredAt !== item.restoredAt), isCurrent },
-        );
-        // Correlate before committing the inbox ledger. If durable wake queueing
-        // fails, this Relay remains fresh and the next poll retries instead of
-        // permanently losing the only completion notification.
-        queueCompletionWake({ item, packet: relay.packet });
-        queueAttachments?.({ item, packet: relay.packet });
-        staged.push(item);
-        log(`staged ordinary Relay from ${item.sender?.name || "someone"}: ${item.title || item.relayId}`);
-        // Commit progress as it happens. The ledger used to be written only
-        // after the whole pass, so a restart mid-pass (auto-update restarts are
-        // routine) threw away every relay staged so far and the next pass began
-        // again from zero — the re-stage storm that made new relays wait behind
-        // a backlog they had already been through.
-        markPlainRelaysProcessed(ledger, [item]);
-        persistLedger();
-      } catch (err) {
-        log(`ordinary Relay staging failed for ${item.relayId}: ${err.message}`);
+    // A caller's own way to stage takes one message at a time.
+    const stageRelays = stagePlainRelay
+      ? ([{ forceUnread, ...entry }]) => {
+        try { return [{ result: stagePlainRelay(entry, { forceUnread, isCurrent }) }]; }
+        catch (error) { return [{ error }]; }
       }
-    } });
+      : (entries) => stagePlainRelayItems(entries, { isCurrent });
+    const stageArrived = (arrived) => {
+      const outcomes = stageRelays(arrived.map(({ item, relay }) => ({
+        item,
+        packet: relay.packet,
+        attachmentUrls: relay.attachmentUrls || {},
+        forceUnread: Boolean(item.restoredAt && ledger.plainRelays[item.relayId]?.restoredAt !== item.restoredAt),
+      })));
+      const done = [];
+      for (const [index, { item, relay }] of arrived.entries()) {
+        try {
+          if (outcomes[index].error) throw outcomes[index].error;
+          // Correlate before committing the inbox ledger. If durable wake queueing
+          // fails, this Relay remains fresh and the next poll retries instead of
+          // permanently losing the only completion notification.
+          queueCompletionWake({ item, packet: relay.packet });
+          queueAttachments?.({ item, packet: relay.packet });
+          done.push(item);
+          log(`staged ordinary Relay from ${item.sender?.name || "someone"}: ${item.title || item.relayId}`);
+        } catch (err) {
+          log(`ordinary Relay staging failed for ${item.relayId}: ${err.message}`);
+        }
+      }
+      if (!done.length) return;
+      staged.push(...done);
+      // Commit progress as it happens. The ledger used to be written only
+      // after the whole pass, so a restart mid-pass (auto-update restarts are
+      // routine) threw away every relay staged so far and the next pass began
+      // again from zero — the re-stage storm that made new relays wait behind
+      // a backlog they had already been through.
+      markPlainRelaysProcessed(ledger, done);
+      try { persistLedger(); }
+      catch (err) { log(`remembering staged Relays failed: ${err.message}`); }
+    };
+    const packets = await fetchPacketsForItems({ client, items: fresh, log, isCurrent,
+      onPackets: stagePlainRelay ? (arrived) => { for (const one of arrived) stageArrived([one]); } : stageArrived,
+    });
     if (!isCurrent()) throw new Error("Inbox account changed during refresh");
     // Reuse the summary response already fetched for human delivery. The hook
     // index contains metadata plus, for untitled typed texts, the text itself
@@ -349,7 +369,7 @@ async function pollPlainInbox({
 export async function pollOrdinaryRelayOnce({
   client = new RelayClient(),
   log = () => {},
-  stagePlainRelay = defaultStagePlainRelayItem,
+  stagePlainRelay,
   agentContextHome = storeDir(),
   agentContextScope = client?.token || "",
   queueCompletionWake = defaultQueueTaskCompletionWake,

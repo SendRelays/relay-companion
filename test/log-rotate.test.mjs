@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_KEEP_BYTES, DEFAULT_MAX_LOG_BYTES, defaultLogPaths, rotateLogIfLarge, rotateLogs, trimArchive } from "../src/log-rotate.js";
+import { DEFAULT_KEEP_BYTES, DEFAULT_MAX_LOG_BYTES, defaultLogPaths, rotateLogIfLarge, rotateLogs, startLogRotation, trimArchive } from "../src/log-rotate.js";
 
 function tmpdir(label) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `relay-log-rotate-${label}-`));
@@ -102,7 +102,7 @@ test("rotateLogs reports only what it actually rotated", () => {
 
 test("the default set covers every always-on log", () => {
   const files = defaultLogPaths("/home/ada").map((f) => path.basename(f));
-  assert.deepEqual(files, ["daemon.log", "pill.log", "update.log", "update.native.log", "application-update.log", "perf.log", "broker.log"]);
+  assert.deepEqual(files, ["daemon.log", "pill.log", "update.log", "update.native.log", "application-update.log", "perf.log", "broker.log", "delivery-trace.jsonl"]);
   assert.ok(defaultLogPaths("/home/ada").every((f) => f.startsWith(path.join("/home/ada", ".relay"))));
   // Sanity: a cap large enough to be useful, small enough to matter. The field report
   // that motivated this had daemon.log at 40 MB.
@@ -121,4 +121,19 @@ test("an archive the Windows launcher moved aside whole is cut to its tail", () 
   assert.ok(kept.length <= 1024);
   assert.ok(kept.startsWith("[relay] line ") && kept.endsWith("line 2999\n"));
   assert.equal(trimArchive(`${file}.1`, { keepBytes: 1024 }), false, "a trimmed archive is left alone");
+});
+
+test("what a background run wrote is removed after a month, and a newer one stays", () => {
+  const dir = tmpdir("runs");
+  const day = 24 * 60 * 60 * 1000;
+  for (const [name, days] of [["old.jsonl", 31], ["recent.jsonl", 29], ["now.jsonl", 0], ["other.txt", 90]]) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, "{}\n");
+    const at = new Date(Date.now() - days * day);
+    fs.utimesSync(file, at, at);
+  }
+  const messages = [];
+  startLogRotation({ files: [], runLogs: dir, log: (m) => messages.push(m), setIntervalImpl: () => null });
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["now.jsonl", "other.txt", "recent.jsonl"]);
+  assert.match(messages.join("\n"), /removed 1 old run log/);
 });

@@ -42,6 +42,7 @@ import { chooseOpenCwd } from "./cwd-select.js";
 import { findCheckouts } from "./repo-index.js";
 import atomicJson from "./atomic-json.cjs";
 import { withJsonLock } from "./state-lock.cjs";
+import fileName from "./file-name.cjs";
 import { migratePersistedContentFields } from "./content-field-migration.js";
 
 // Outcomes of a Codex desktop pass that mean "no window was ever driven", as
@@ -1129,12 +1130,12 @@ function attachmentFileName(attachment, name, index) {
 }
 
 function safeFilename(value) {
-  return String(value || "attachment")
+  const clean = String(value || "attachment")
     .replace(/[/\\?%*:|"<>()]+/g, "-")
     .replace(/\s+/g, "-")
     .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 160) || "attachment";
+    .replace(/^-+|-+$/g, "");
+  return fileName.cutFileName(clean, 160) || "attachment";
 }
 
 export function relayMaterializationSignature(row) {

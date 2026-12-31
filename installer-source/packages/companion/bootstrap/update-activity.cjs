@@ -69,9 +69,25 @@ function processRole() {
   if (script === "relay.js" && process.argv.includes("daemon")) return "daemon";
   return script.replace(/\.c?js$/, "").replace(/[^a-z0-9_.:-]+/g, "-").slice(0, 40) || "unknown";
 }
+/**
+ * Whether an update is holding calls back now. An updater that is killed, or a
+ * computer that loses power, leaves its marker behind, and after the restart
+ * its process number belongs to something else: without asking who has it now,
+ * every tool call would be refused as "Relay is updating" with no update there.
+ */
+function updateDraining({ homeDir = os.homedir(), configDir, ...options } = {}) {
+  const { drain } = paths(homeDir, configDir);
+  const report = read(drain);
+  if (!report) return false;
+  // Markers of earlier versions do not say when their process started; it was
+  // before they wrote the file.
+  let ownerStartedAt = report.ownerStartedAt;
+  if (ownerStartedAt === undefined) try { ownerStartedAt = fs.statSync(drain).mtimeMs; } catch { return false; }
+  return ownerRunning({ ...report, ownerStartedAt }, options);
+}
 function beginCall({ homeDir = os.homedir(), configDir, kind = "call", label = null } = {}) {
-  const { root, drain } = paths(homeDir, configDir);
-  const blocked = () => alive(read(drain)?.pid);
+  const { root } = paths(homeDir, configDir);
+  const blocked = () => updateDraining({ homeDir, configDir });
   if (blocked()) throw Error("Relay is updating. Retry with the same idempotency key after it finishes.");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const file = path.join(root, `call-${crypto.randomUUID()}.json`);
@@ -112,7 +128,7 @@ async function drainCalls({ homeDir = os.homedir(), sleep = ms => new Promise(re
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const nonce = crypto.randomUUID();
   // Caller holds the canonical transaction lock; only that owner may drain.
-  fs.writeFileSync(drain, JSON.stringify({ pid: process.pid, nonce }), { mode: 0o600 });
+  fs.writeFileSync(drain, JSON.stringify({ pid: process.pid, ownerStartedAt: ownStartedAt(), nonce }), { mode: 0o600 });
   const release = () => { if (read(drain)?.nonce === nonce) fs.rmSync(drain, { force: true }); };
   try {
     for (let i = 0; i < attempts; i++) {
@@ -147,4 +163,4 @@ function activeCalls({ homeDir = os.homedir(), configDir, ...options } = {}) {
   }
   return count;
 }
-module.exports = { beginCall, drainCalls, activeCalls, describeCalls, summarizeCalls, ownerRunning, processStartedAt };
+module.exports = { beginCall, updateDraining, drainCalls, activeCalls, describeCalls, summarizeCalls, ownerRunning, processStartedAt };

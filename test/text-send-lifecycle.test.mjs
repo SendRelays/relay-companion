@@ -140,16 +140,17 @@ function composer({ files = [], prepare = async () => ({ files: [], attachments:
   const calls = [];
   const input = { value: "hello", setSelectionRange() {}, focus() {} };
   const edits = [];
+  const restaged = [];
   const address = { threadId: "room", party: "Friend", addressRecipient: { email: "friend@example.test" } };
   const c = vm.createContext({
     latestOutboxRevision: 0, optimisticChatReplies: new Map(), chatReplySending: new Set(),
     threadReplyAttemptKeys: new Map(), threadReplyTargets: new Map(), threadReplyKinds: new Map(), threadComposerDrafts: new Map(),
-    threadEditTargets: new Map(), edits, doThEditSave: () => { edits.push(input.value); },
+    threadEditTargets: new Map(), threadEditStash: new Map(), edits, doThEditSave: () => { edits.push(input.value); },
     threadStateKey: "room", thReplySending: false, thQrInput: input, thQrSend: {},
     thread: { ...address, msgs: [] }, chatRoom: null, addressAnchor: address,
     messageById: new Map(), focusedReplyRoot: null, threadDetailFollowSendFor: null,
     payload: { features: {} }, crypto: { randomUUID: () => `uuid-${calls.length}` },
-    peekStagedFiles: () => files, takeStagedFiles() {}, stageFileList() {},
+    peekStagedFiles: () => files, takeStagedFiles() {}, stageKeyFor: () => "thread:room", restageFiles: (key, staged) => { if (staged.length) restaged.push([key, staged]); }, roomOnScreen: () => true,
     composerFilePayloads: prepare, setRowNote() {}, renderThreadDetail() {},
     chatTypingController: { stop() {} }, document: { getElementById: () => input },
     window: { relay: { sendReply: (request) => {
@@ -161,7 +162,7 @@ function composer({ files = [], prepare = async () => ({ files: [], attachments:
   vm.runInContext(section("  function groupRoomRecipient(room)", "  // Any other room addresses"), c);
   vm.runInContext(`${section("      const doThReply = async () => {", "      threadComposerSend = doThReply;")}
     globalThis.send = doThReply;`, c);
-  return { c, calls, input };
+  return { c, calls, input, restaged };
 }
 
 test("plain text paints and enters IPC synchronously, while the next identical text gets a new identity", async () => {
@@ -198,6 +199,35 @@ test("Send while editing saves the edit and never sends a new message", async ()
   assert.equal(c.optimisticChatReplies.size, 0);
   assert.deepEqual([...c.edits], ["hello"]);
   assert.equal(input.value, "hello");
+});
+
+test("a message the device refuses goes back ahead of what was typed since, with its files and its quote", async () => {
+  const refused = deferred();
+  const files = [{ name: "photo" }];
+  const { c, input, restaged } = composer({ files, send: () => refused.promise });
+  c.threadReplyTargets.set("room", "quoted"); c.threadReplyKinds.set("room", "quote");
+  c.messageById.set("quoted", { id: "quoted", threadId: "room", addressRecipient: { email: "friend@example.test" } });
+  const sending = c.send();
+  await new Promise(setImmediate);
+  assert.equal(c.threadReplyTargets.size, 0, "the quote goes with the words");
+  input.value = "and another thing"; c.threadComposerDrafts.set("room", "and another thing");
+  refused.resolve({ ok: false, error: "disk full" });
+  await sending;
+  assert.equal(input.value, "hello\nand another thing");
+  assert.equal(c.threadComposerDrafts.get("room"), "hello\nand another thing");
+  assert.equal(c.threadReplyTargets.get("room"), "quoted");
+  assert.deepEqual(restaged, [["thread:room", files]]);
+});
+
+test("what is typed or picked while a message goes out stays", async () => {
+  const accepted = deferred();
+  const { c } = composer({ send: () => accepted.promise });
+  const sending = c.send();
+  c.threadComposerDrafts.set("room", "next"); c.threadReplyTargets.set("room", "picked");
+  accepted.resolve({ ok: true, outboxRevision: 1, entry: { id: "x" } });
+  await sending;
+  assert.equal(c.threadComposerDrafts.get("room"), "next");
+  assert.equal(c.threadReplyTargets.get("room"), "picked");
 });
 
 test("file preparation failure releases the send guard and retains the draft", async () => {

@@ -9,6 +9,7 @@ import {
   removeSuppressedCompanionItems,
   resetCompanionStateForAccount,
   stagePlainRelayItem,
+  stagePlainRelayItems,
   stageSentRelayItem,
 } from "../src/notifications.js";
 import { pollOrdinaryRelayOnce } from "../src/task-daemon.js";
@@ -590,4 +591,24 @@ test("an unchanged store is not read again for the same question, and any change
   assert.equal(ask(["relay_x", "relay_a"], "2026-12-02T00:00:00Z")[0], 1, "a restaged deleted item is removed again");
   fs.rmSync(statePath);
   assert.deepEqual(ask(["relay_x"], "2026-12-02T00:00:00Z").slice(0, 2), [0, 0]);
+});
+
+test("several messages are staged with one write, and a bad one does not stop the rest", (t) => {
+  const statePath = companionStatePath(fs.mkdtempSync(path.join(os.tmpdir(), "relay-stage-many-test-")));
+  stagePlainRelayItem({ item: { relayId: "relay_before", title: "Before" }, packet: { forHuman: "before" } }, { statePath });
+  let writes = 0;
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => { if (to === statePath) writes += 1; return rename(from, to); });
+  const entry = (relayId, extra = {}) => ({ item: { relayId, title: relayId, state: "read" }, packet: { forHuman: relayId }, ...extra });
+  const outcomes = stagePlainRelayItems([entry("relay_a"), entry(undefined), entry("relay_b", { forceUnread: true })], { statePath });
+  assert.equal(writes, 1);
+  assert.deepEqual(outcomes.map((outcome) => Boolean(outcome.error)), [false, true, false]);
+  const { packets } = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  assert.deepEqual(Object.keys(packets), ["relay_before", "relay_a", "relay_b"]);
+  assert.deepEqual([packets.relay_a.state, packets.relay_b.state], ["read", "unread"]);
+  assert.equal(JSON.parse(fs.readFileSync(packets.relay_b.contentPath, "utf8")).forHuman, "relay_b");
+
+  const late = stagePlainRelayItems([entry("relay_c"), entry("relay_d")], { statePath, isCurrent: () => false });
+  assert.ok(late.every(({ error }) => /account changed/.test(error.message)), "nothing lands in another account's inbox");
+  assert.equal(writes, 1);
 });

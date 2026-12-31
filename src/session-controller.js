@@ -1265,7 +1265,8 @@ export function recordPublishedObservations(ledger, { rows, full, present }, pub
 // it takes no place among the folders read. On 2026-12-31 one computer had 205
 // deleted work folders whose Codex sessions still read as idle: they filled 39
 // of the 40 places, no real checkout was read, and boards showed files as
-// uncommitted days after they were committed.
+// uncommitted days after they were committed. A folder on a drive that is not
+// connected takes no place either, but its sessions keep their claims.
 const CHECKOUT_STATES = new Set(["active", "needs_input", "idle"]);
 const CHECKOUT_FOLDER_LIMIT = 40;
 const IDENTITY_FOLDER_LIMIT = 40;
@@ -1280,14 +1281,18 @@ export async function withCheckouts(observations, { checkout = heartbeatWorkspac
   const byRecency = observations
     .filter((row) => row?.cwd)
     .sort((a, b) => (Date.parse(b.lastActiveAt) || 0) - (Date.parse(a.lastActiveAt) || 0));
-  const gone = new Set();
+  const gone = new Set(), missing = new Set();
   await Promise.all([...new Set(byRecency.map((row) => row.cwd))].map(async (folder) => {
-    try { if (await isGone(folder)) gone.add(folder); } catch {}
+    try {
+      const answer = await isGone(folder);
+      if (answer !== false) missing.add(folder);
+      if (answer) gone.add(folder);
+    } catch {}
   }));
-  const present = byRecency.filter((row) => !gone.has(row.cwd));
+  const present = byRecency.filter((row) => !missing.has(row.cwd));
   const folders = [...new Set(present.filter((row) => CHECKOUT_STATES.has(row.state)).map((row) => row.cwd))].slice(0, CHECKOUT_FOLDER_LIMIT);
   // A deleted worktree inside its repository can still be told which one that is, after every folder that exists.
-  const quietFolders = [...new Set([...present, ...byRecency.filter((row) => gone.has(row.cwd))].map((row) => row.cwd))]
+  const quietFolders = [...new Set([...present, ...byRecency.filter((row) => missing.has(row.cwd))].map((row) => row.cwd))]
     .filter((folder) => !folders.includes(folder))
     .slice(0, IDENTITY_FOLDER_LIMIT);
   if (!folders.length && !quietFolders.length) return observations;

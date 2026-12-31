@@ -41,6 +41,20 @@ test("newest packets stage before an older batch finishes; later fallback preser
   await pollOrdinaryRelayOnce({ ...options, client, stagePlainRelay: () => assert.fail("duplicate stage") });
 });
 
+test("a whole answer is staged together, and only what failed comes back", async (t) => {
+  const dir = scratch(t); let fail = "relay_2"; const asked = [];
+  const client = {
+    inbox: async () => ({ items: [item("relay_1"), item("relay_2"), item("relay_3")] }),
+    fetchRelay: async () => assert.fail("the batch answered"),
+    fetchRelayPackets: async (ids) => { asked.push(ids); return { packets: Object.fromEntries(ids.map((id) => [id, { packet: { relayId: id, forHuman: id } }])) }; },
+  };
+  const poll = () => pollOrdinaryRelayOnce({ ...options, client, queueAttachments: ({ item }) => { if (item.relayId === fail) throw new Error("disk busy"); } });
+  await poll();
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")).packets), ["relay_1", "relay_2", "relay_3"]);
+  fail = ""; await poll(); await poll();
+  assert.deepEqual(asked, [["relay_1", "relay_2", "relay_3"], ["relay_2"]]);
+});
+
 test("account changes during packet fetch prevent staging into the replacement account", async (t) => {
   scratch(t); let current = true;
   const client = {

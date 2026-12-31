@@ -1,5 +1,7 @@
 "use strict";
 
+const { isUtf8 } = require("node:buffer");
+
 // What the file viewer shows for text, code and logs. Main reads the bytes —
 // the viewer window can never touch the disk — so the decision of "is this
 // readable, and which lines are the bad news" lives here, next to the reader,
@@ -20,6 +22,20 @@ function isTextPreviewable({ name = "", contentType = "", size = 0 } = {}) {
   if (/^application\/(?:json|xml|x-ndjson|javascript|x-sh|x-yaml|yaml)\b/.test(type)) return true;
   if (type && !TEXT_EXTENSION.test(String(name))) return false;
   return TEXT_EXTENSION.test(String(name));
+}
+
+/**
+ * The words in the bytes. Windows PowerShell's ">" and Notepad's "Unicode"
+ * write UTF-16, and Excel's plain CSV the old Western code page; read as UTF-8,
+ * the first is a box between every two letters and the second loses its accents.
+ */
+function decodeTextPreview(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2))).swap16().toString("utf16le");
+  }
+  if (isUtf8(bytes)) return bytes.toString("utf8").replace(/^\uFEFF/, "");
+  return new TextDecoder("windows-1252").decode(bytes);
 }
 
 // A log is read for the line that went wrong, so that line is the one that
@@ -44,4 +60,4 @@ function textPreviewLines(source, { maxLines = TEXT_PREVIEW_MAX_LINES } = {}) {
   };
 }
 
-module.exports = { TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_MAX_LINES, isTextPreviewable, textPreviewLines };
+module.exports = { decodeTextPreview, TEXT_PREVIEW_MAX_BYTES, TEXT_PREVIEW_MAX_LINES, isTextPreviewable, textPreviewLines };

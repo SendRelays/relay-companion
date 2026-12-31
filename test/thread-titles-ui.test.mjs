@@ -308,7 +308,7 @@ test("a live refresh repaints the history around the composer, never through it"
   // Nothing rebuilds the field from the draft store any more, so an emptied or
   // restored field has to be told its own height.
   assert.match(html, /thQrInput\.relayResize\?\.\(\)/);
-  assert.match(html, /restored\.value = text;/);
+  assert.match(html, /restored\.value = words;/);
   // The rows keep the flex geometry they had as direct children of #thHistory:
   // block flow would collapse the margins between bubbles.
   const rowsStyle = html.match(/#thRows\s*\{([^}]+)\}/)?.[1] || "";
@@ -590,8 +590,8 @@ test("the room composer prevents duplicate sends, and returns a draft only when 
   assert.match(html, /if \(thReplySending \|\| chatReplySending\.has\(threadStateKey\)\) return;/);
   assert.match(html, /thQrSend\.disabled = true;/);
   assert.match(html, /chatReplySending\.add\(threadStateKey\)/);
-  assert.match(html, /const threadComposerDrafts = new Map\(\)/);
-  assert.match(html, /<div id="thQrInput" class="th-rich-composer" contenteditable="true"/);
+  assert.match(html, /const threadComposerDrafts = composerDrafts\.map\("rooms"\)/);
+  assert.match(html, /<div id="thQrInput" class="th-rich-composer" contenteditable="true" dir="auto"/);
   assert.match(html, /const priorAttempt = threadReplyAttemptKeys\.get\(threadStateKey\)/);
   assert.match(html, /priorAttempt && priorAttempt\.fingerprint === fingerprint/);
   assert.match(html, /sendReply\(\{\s*text, recipient, \.\.\.\(inReplyToRelayId \? \{ inReplyToRelayId, \.\.\.\(replyKind \? \{ replyKind \} : \{\}\) \} : \{\}\), files, idempotencyKey,/);
@@ -600,8 +600,8 @@ test("the room composer prevents duplicate sends, and returns a draft only when 
   // from a failed network attempt, which the queue absorbs and retries.
   assert.match(html, /optimisticChatReplies\.delete\(idempotencyKey\)/);
   assert.match(html, /chatReplySending\.delete\(threadStateKey\)/);
-  assert.match(html, /threadComposerDrafts\.set\(threadStateKey, text\)/);
-  assert.match(html, /const restored = roomOnScreen\(threadStateKey\) \? document\.getElementById\("thQrInput"\)/);
+  assert.match(html, /held\.set\(threadStateKey, words\)/);
+  assert.match(html, /const restored = !editing && roomOnScreen\(threadStateKey\) \? document\.getElementById\("thQrInput"\)/);
 });
 
 test("chat composers offer owned laptop agents while human mentions stay group-only", () => {
@@ -858,7 +858,7 @@ test("opening a conversation reads ALL of it — never a per-message click", () 
 
   // The clock sits in a reserved bottom corner. A full last line makes room
   // underneath; it never shares the text's painted area.
-  assert.match(html, /\.th-text-content \.th-blk-time \{ position:absolute; bottom:0; right:0; margin:0; \}/);
+  assert.match(html, /\.th-text-content \.th-blk-time \{ position:absolute; bottom:0; inset-inline-end:0; margin:0; \}/);
   assert.match(html, /\.th-text-content \.th-msg-title::after \{ content:attr\(data-clock\); visibility:hidden; display:inline-block;/);
   // Relays stays a message ledger rather than collapsing those reads into one
   // grouped row whose own latest send could mask earlier unread arrivals.

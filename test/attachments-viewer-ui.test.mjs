@@ -516,3 +516,18 @@ test("the expanded room and sidebar wear the list's hairline scrollbar, not Chro
   assert.match(inbox, /\.wide-side-list::-webkit-scrollbar \{ width:10px; \}/);
   assert.match(inbox, /\.wide-side-list::-webkit-scrollbar-thumb \{ background:var\(--edge\)/);
 });
+
+test("a log or CSV written by Windows reads as its words", () => {
+  const { decodeTextPreview, textPreviewLines } = require("../overlay/attachment-text-preview.cjs");
+  const log = "Build started\r\nerror: café\r\n";
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(log, "utf16le")]);
+  const bigEndian = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(log, "utf16le").swap16()]);
+  const excel = Buffer.from("Build started\r\nerror: caf\xe9\r\n", "latin1");
+  for (const bytes of [Buffer.from(log), Buffer.from("\uFEFF" + log), utf16, bigEndian, excel]) {
+    assert.deepEqual(textPreviewLines(decodeTextPreview(bytes)).lines.map((line) => line.text), ["Build started", "error: café"]);
+  }
+  assert.equal(decodeTextPreview(Buffer.from("“10 €”", "utf8")), "“10 €”");
+  assert.equal(decodeTextPreview(Buffer.from([0x93, 0x31, 0x30, 0x20, 0x80, 0x94])), "“10 €”");
+  assert.equal(decodeTextPreview(Buffer.alloc(0)), "");
+  assert.match(main, /textPreviewLines\(decodeTextPreview\(fs\.readFileSync\(resolved\.target\)\)\)/);
+});

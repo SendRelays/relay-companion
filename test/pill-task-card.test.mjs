@@ -66,6 +66,7 @@ function boot({ relays = [], sent = [], apps = ["codex", "claude"], opens = () =
     window: { relay: {}, addEventListener: () => {} },
     document: { getElementById: () => ({ addEventListener: () => {} }), addEventListener: () => {} },
     localStorage: { getItem: () => null, setItem: () => {} },
+    composerDrafts: { map: () => new Map() },
     setTimeout, clearTimeout, console, Map, Set, Date, String, Number, Boolean, Array, JSON, Math,
   };
   vm.createContext(context);

@@ -106,8 +106,11 @@
     /* Full screen is the window's, not the page's; drop the window hairline. */
     :root.fs body::after { display:none; }
 
-    .strip { display:flex; align-items:center; justify-content:center; gap:6px; height:64px; padding:0 16px;
+    .strip { display:flex; align-items:center; gap:6px; height:64px; padding:0 16px;
       border-top:1px solid var(--hair); flex:none; overflow-x:auto; }
+    /* Centred by margins, not justify-content: a strip wider than the window
+       would push its first photos past the left edge, where no scroll reaches. */
+    .th:first-child { margin-left:auto; } .th:last-child { margin-right:auto; }
     .th { flex:none; width:44px; height:44px; border-radius:var(--r-2); overflow:hidden; opacity:.55; padding:0;
       transition:opacity var(--t-fast) var(--settle); }
     .th:hover { opacity:.85; }

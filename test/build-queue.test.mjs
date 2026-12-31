@@ -296,6 +296,48 @@ test("a helper that a build leaves running does not keep its turn", async (t) =>
   }
 });
 
+test("a helper left running that keeps printing does not keep the turn either", async (t) => {
+  const { base, first, ask } = workspace(t);
+  const pidFile = path.join(base, "helper.pid");
+  first.write("compile.cjs", `
+    const helper = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => console.log('tick'), 300); setTimeout(() => process.exit(), 40000)"], { detached: true, stdio: "inherit", windowsHide: true });
+    require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(helper.pid));
+    process.exit(4);
+  `);
+  const from = Date.now();
+  try {
+    const result = await ask(first.root).done;
+    assert.deepEqual([result.how, result.exitCode], ["built", 4]);
+    assert.ok(Date.now() - from < 30_000, "it waited for the helper");
+  } finally {
+    try { process.kill(Number(fs.readFileSync(pidFile, "utf8"))); } catch {}
+  }
+});
+
+test("a build keeps its exit code when Relay updates the short command meanwhile", { skip: process.platform !== "win32" }, async (t) => {
+  const { base, home } = workspace(t);
+  const before = process.env.RELAY_HOME;
+  process.env.RELAY_HOME = home;
+  t.after(() => { if (before === undefined) delete process.env.RELAY_HOME; else process.env.RELAY_HOME = before; });
+  const release = (name) => {
+    const bin = path.join(base, name, "relay.js");
+    fs.mkdirSync(path.dirname(bin));
+    fs.writeFileSync(bin, "console.log('started'); setTimeout(() => process.exit(Number(process.argv.at(-1))), 1500)");
+    ensureBuildLauncher({ bin });
+  };
+  for (const code of [0, 3]) {
+    release(`old-${code}`);
+    const plan = launchPlan([path.join(home, "bin", "relay-build.cmd"), "--", String(code)]);
+    const child = spawn(plan.file, plan.args, { windowsHide: true, ...plan.options });
+    let errors = "";
+    child.stderr.on("data", (chunk) => { errors += chunk; });
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    await new Promise((resolve) => child.stdout.once("data", resolve));
+    release(`a-newer-release-with-a-longer-name-${code}`);
+    assert.deepEqual([await closed, errors], [code, ""]);
+  }
+});
+
 test("a build started by the short command has the session's own environment", async (t) => {
   const { home, first, env } = workspace(t);
   const before = process.env.RELAY_HOME;
@@ -479,6 +521,11 @@ test("a Windows batch file gets its arguments unchanged", { skip: process.platfo
   const args = ["plain", "two words", "a&b", "100%", 'say "hi"', "back\\slash\\", "x|y>z", "^caret", "%PATH%"];
   const plan = launchPlan([script, ...args]);
   assert.deepEqual(JSON.parse(execFileSync(plan.file, plan.args, { encoding: "utf8", windowsHide: true, ...plan.options })), args);
+  // As typed in Git Bash, where cmd.exe would take the "/" for an option.
+  for (const typed of ["./show.cmd", "./show"]) {
+    const own = launchPlan([typed, "one"], { cwd: folder });
+    assert.deepEqual(JSON.parse(execFileSync(own.file, own.args, { cwd: folder, encoding: "utf8", windowsHide: true, ...own.options })), ["one"]);
+  }
 });
 
 test("two builds are the same only with the same folder, command and compiler settings", () => {
@@ -488,7 +535,29 @@ test("two builds are the same only with the same folder, command and compiler se
   assert.notEqual(key(["cargo", "test", "--", "-j", "1"]), key(["cargo", "test", "--"]));
   assert.notEqual(key(["cargo", "build"]), key(["cargo", "build"], { cwd: "/other" }));
   assert.notEqual(key(["cargo", "build"]), key(["cargo", "build"], { env: { RUSTFLAGS: "-Cdebuginfo=0" } }));
+  assert.notEqual(key(["vite", "build"], { env: { VITE_API_URL: "staging" } }), key(["vite", "build"], { env: { VITE_API_URL: "production" } }));
   assert.equal(key(["cargo", "build"]), key(["cargo", "build"], { env: { CLAUDE_CODE_SESSION_ID: "x" } }));
+});
+
+test("two programs of one name, or a temporary script that changed, are not the same build", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-build-key-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const name = process.platform === "win32" ? "test.cmd" : "test.sh";
+  for (const folder of ["client", "server"]) {
+    fs.mkdirSync(path.join(root, folder));
+    fs.writeFileSync(path.join(root, folder, name), "", { mode: 0o755 });
+  }
+  const key = (command, env = {}) => buildKey({ command, cwd: root, env });
+  assert.notEqual(key([`./client/${name}`]), key([`./server/${name}`]));
+  assert.equal(key([`./client/${name}`]), key([path.join(root, "client", name)]));
+  assert.notEqual(key([name], { PATH: path.join(root, "client") }), key([name], { PATH: path.join(root, "server") }), "another version of the program");
+
+  const script = path.join(root, "check.mjs");
+  fs.writeFileSync(script, "one");
+  const before = key(["tool", script]);
+  assert.equal(key(["tool", script]), before);
+  fs.writeFileSync(script, "two");
+  assert.notEqual(key(["tool", script]), before);
 });
 
 test("a build is known by its memory whatever temporary folder a session keeps its files in", (t) => {

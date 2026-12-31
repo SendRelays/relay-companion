@@ -174,7 +174,7 @@ for (const provider of ["codex", "claude"]) {
           threadsSource: "relays", expandedMsgIds: new Set(["fixture"]),
           scrollEl: { scrollTop: 12 }, peeking: false,
           sessionPickerState: null, expandedRelayId: null, expandedSentId: null,
-          READER: { w: 720, h: 760 },
+          readerSize: () => ({ w: 720, h: 760 }),
           captureRoomScroll: () => ({ top: 234, anchorId: "fixture" }),
           readerRow: () => ({ id: "fixture" }),
           handoffFor: () => ({ state: "running" }),

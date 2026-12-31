@@ -85,6 +85,7 @@ import {
   setupPairFlags,
 } from "../src/setup-open.js";
 import { migratePersistedContentFields } from "../src/content-field-migration.js";
+import { asksForHelp } from "../src/cli-help.js";
 
 function parseFlags(argv) {
   const flags = {};
@@ -1273,11 +1274,47 @@ function cmdUpdateChannel(positional = []) {
   if (requested === UPDATE_CHANNEL_STABLE) return cmdEnv(["prod"]);
 }
 
+const USAGE = [
+  "Relay companion",
+  "",
+  "Usage:",
+  "  relay setup                                           Install and open Relay; sign in from the Relay pill",
+  "  relay protocol help                                   Use Relay's authenticated HTTPS protocol helper",
+  "  relay skill install --consent                         Install Relay's HTTPS skill for Claude Code and Codex",
+  "  relay skill update                                    Safely update Relay-owned skill files",
+  "  relay background-install                              Install the Companion without blocking this agent chat",
+  "  relay background-status                               Show the last background Companion install result",
+  "  relay setup --restart                                 Replace a stuck or expired one-time setup approval",
+  "  relay version                                         Print the installed Relay companion version",
+  "  relay setup --code CODE --open-relay TOKEN --host codex|claude",
+  "  relay setup --code CODE                               Legacy migration only: pair by code, then install",
+  "  relay install                                        Add Relay to your agents",
+  "  relay uninstall                                       Remove Relay from your agents and stop the daemon (keeps the pairing)",
+  "  relay uninstall --purge                               Revoke this device and completely remove Relay from this machine",
+  "  relay repair-installation [--no-restart]             Non-destructively repair Relay.app and services; preserves account, encryption, messages, outbox, and preferences",
+  "  relay repair-desktop [--no-restart]                  Compatibility alias for repair-installation",
+  "  relay repair-runtime [--no-restart]                  Internal: refresh existing Relay registrations and runtime services",
+  "  relay pair [--api URL] [--web URL] [--code CODE] [--no-restart] Pair this machine only (no agent install); restarts running Relay services onto the new account",
+  "  relay open <id> --host claude|codex [--fresh]        Materialize a staged Relay row into a native agent session (--fresh forces a new one)",
+  "  relay daemon [--interval MS]                          Run Relay delivery",
+  "  relay pill [--expand]                                 Launch the Relay pill (--expand: open the full app)",
+  "  relay review-onboarding                               Start an isolated local onboarding rehearsal (no real sends)",
+  "  relay mcp                                             Run tools allowed by the signed-in account",
+  "  relay update                                          Update Relay",
+  "  relay update-channel [dev|staging|stable]             Show or switch the release channel",
+  "  relay <command> --no-trampoline                       Run the invoked install itself instead of handing off to the canonical runtime",
+  "  relay <command> --claim                               Let this tree take over the machine's autostart even when it is not the canonical runtime",
+  "  relay env [dev|staging|prod] [--api URL]              Switch API + release channel together",
+  "  relay whoami                                          Show the paired account",
+  "  relay build [--mine PATH] [--out FILE] [--check] [--fresh] -- COMMAND  Run a build in this computer's build queue, or reuse one that has your files",
+].join("\n");
+
 // Set when this process is the trampoline's hop target (see main()).
 let trampolineArrival = null;
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
+  const helpAsked = asksForHelp(command, rest);
   // First, before any hand-off: an older updater runs this release's CLI as its
   // startup check, and that is the one chance to clear a dangling pill link it
   // would otherwise fail on forever (see healDanglingPillLink).
@@ -1290,6 +1327,7 @@ async function main() {
   // installer. Candidate activation sets this marker before calling setup back.
   if (
     command === "setup" &&
+    !helpAsked &&
     companionDistribution() === "bridge-runtime" &&
     process.env.RELAY_BOOTSTRAP_ACTIVATED !== "1"
   ) {
@@ -1323,6 +1361,10 @@ async function main() {
     delete process.env[TRAMPOLINE_ENV];
     delete process.env[TRAMPOLINE_SHIM_VERSION_ENV];
     delete process.env[TRAMPOLINE_SHIM_ROOT_ENV];
+  }
+  if (helpAsked) {
+    console.log(USAGE);
+    return;
   }
   const { flags, positional } = parseFlags(rest);
   rejectRemovedCapabilityFlags(command, flags);
@@ -1467,43 +1509,12 @@ async function main() {
     case "build":
       // Everything after -- is the build's own, so it is never read as Relay's flags.
       return import("../src/build-queue.js").then(async ({ buildCommand }) => { process.exitCode = await buildCommand(rest); });
+    case undefined:
+      console.log(USAGE);
+      return;
     default:
-      console.log(
-        [
-          "Relay companion",
-          "",
-          "Usage:",
-          "  relay setup                                           Install and open Relay; sign in from the Relay pill",
-          "  relay protocol help                                   Use Relay's authenticated HTTPS protocol helper",
-          "  relay skill install --consent                         Install Relay's HTTPS skill for Claude Code and Codex",
-          "  relay skill update                                    Safely update Relay-owned skill files",
-          "  relay background-install                              Install the Companion without blocking this agent chat",
-          "  relay background-status                               Show the last background Companion install result",
-          "  relay setup --restart                                 Replace a stuck or expired one-time setup approval",
-          "  relay version                                         Print the installed Relay companion version",
-          "  relay setup --code CODE --open-relay TOKEN --host codex|claude",
-          "  relay setup --code CODE                               Legacy migration only: pair by code, then install",
-          "  relay install                                        Add Relay to your agents",
-          "  relay uninstall                                       Remove Relay from your agents and stop the daemon (keeps the pairing)",
-          "  relay uninstall --purge                               Revoke this device and completely remove Relay from this machine",
-          "  relay repair-installation [--no-restart]             Non-destructively repair Relay.app and services; preserves account, encryption, messages, outbox, and preferences",
-          "  relay repair-desktop [--no-restart]                  Compatibility alias for repair-installation",
-          "  relay repair-runtime [--no-restart]                  Internal: refresh existing Relay registrations and runtime services",
-          "  relay pair [--api URL] [--web URL] [--code CODE] [--no-restart] Pair this machine only (no agent install); restarts running Relay services onto the new account",
-          "  relay open <id> --host claude|codex [--fresh]        Materialize a staged Relay row into a native agent session (--fresh forces a new one)",
-          "  relay daemon [--interval MS]                          Run Relay delivery",
-          "  relay pill [--expand]                                 Launch the Relay pill (--expand: open the full app)",
-          "  relay review-onboarding                               Start an isolated local onboarding rehearsal (no real sends)",
-          "  relay mcp                                             Run tools allowed by the signed-in account",
-          "  relay update                                          Update Relay",
-          "  relay update-channel [dev|staging|stable]             Show or switch the release channel",
-          "  relay <command> --no-trampoline                       Run the invoked install itself instead of handing off to the canonical runtime",
-          "  relay <command> --claim                               Let this tree take over the machine's autostart even when it is not the canonical runtime",
-          "  relay env [dev|staging|prod] [--api URL]              Switch API + release channel together",
-          "  relay whoami                                          Show the paired account",
-          "  relay build [--mine PATH] [--out FILE] [--check] [--fresh] -- COMMAND  Run a build in this computer's build queue, or reuse one that has your files",
-        ].join("\n"),
-      );
+      console.error(`Relay has no command called ${JSON.stringify(command)}, so nothing was done. Run \`relay --help\` to see them all.`);
+      process.exitCode = 1;
   }
 }
 

@@ -86,6 +86,30 @@ try {
   await page.locator('#minimizeBtn').click();
   await page.waitForTimeout(400);
   assert.deepEqual(await page.locator('.card-resize').evaluateAll(els => els.map(el => getComputedStyle(el).display)), ['none', 'none', 'none']);
+  // A Relay opens at the size you gave it, and on a small or enlarged screen
+  // (1080p at 150%) no taller than the screen: the reply box stays on it.
+  const screenOf = async (w, h) => { await page.setViewportSize({width:w,height:h}); await page.addInitScript(([w,h]) => {
+    for (const [key,value] of [['availWidth',w],['availHeight',h],['width',w],['height',h]]) Object.defineProperty(window.screen, key, {configurable:true,get:()=>value}); }, [w,h]); await boot(); };
+  const openRelay = async () => {
+    await page.evaluate(() => { const r = window.fixture.relays[0]; r.title = 'quarterly_pricing_report_final_version_approved_by_everyone_in_the_room_2027.xlsx'; r.senderEmail = ''; window.events.onInbox(structuredClone(window.fixture)); openReader('relay-s1', 'relays'); });
+    await page.waitForFunction(() => activeView === 'reader'); await page.waitForTimeout(400);
+  };
+  await screenOf(1512, 982);
+  await openRelay();
+  assert.deepEqual(await size(), [720, 760], 'with room, the reader is its designed size');
+  await drag('s', 0, -120);
+  await page.locator('#readerBack').click(); await page.waitForTimeout(400);
+  await openRelay();
+  assert.deepEqual(await size(), [720, 640], 'your own reader size is the one it opens at');
+  await page.evaluate(() => localStorage.removeItem('relayCardFrames'));
+  await screenOf(1280, 672);
+  await openRelay();
+  assert.ok(await page.locator('#qrSend').evaluate(el => el.getBoundingClientRect().bottom) <= 672, 'Send is on the screen');
+  assert.ok(await page.locator('.rd-headline').evaluate(el => el.scrollWidth <= el.clientWidth), 'a title that is one long word wraps');
+  await screenOf(960, 492);
+  await page.locator('#wideToggle').click(); await page.waitForTimeout(300);
+  assert.deepEqual(await size(), [960, 492], 'and the full app is never taller than its screen');
+
   assert.deepEqual(errors, []);
   console.log('card resize: ok');
 } finally {

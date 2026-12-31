@@ -27,10 +27,12 @@ export class CodexAppServerClient {
     this.pending = new Map();
     this.notifications = [];
     this.proc = null;
+    this.ended = null; // why the server is gone, once it is
   }
 
   async start() {
     if (this.proc) return;
+    this.ended = null;
     this.proc = spawn(this.command, this.args, {
       cwd: this.cwd,
       stdio: ["pipe", "pipe", "pipe"],
@@ -39,11 +41,12 @@ export class CodexAppServerClient {
     this.proc.stderr.on("data", (chunk) => {
       if (process.env.RELAY_DEBUG) process.stderr.write(chunk);
     });
-    this.proc.on("error", (error) => {
+    const end = (error) => {
       for (const { reject } of this.pending.values()) reject(error);
       this.pending.clear();
       this.proc = null;
-    });
+    };
+    this.proc.on("error", (error) => { end(error); this.ended = error; });
     readline.createInterface({ input: this.proc.stdout, crlfDelay: Infinity }).on("line", (line) => {
       if (!line.trim()) return;
       // The app-server occasionally prints a non-JSON diagnostic line to stdout; an
@@ -66,25 +69,30 @@ export class CodexAppServerClient {
         try { this.onNotification(message); } catch {}
       }
     });
-    this.proc.on("exit", (code, signal) => {
-      const error = new Error(`codex app-server exited with ${signal || code}`);
-      for (const { reject } of this.pending.values()) reject(error);
-      this.pending.clear();
-      this.proc = null;
-    });
+    const exited = (code, signal) => new Error(`codex app-server exited with ${signal || code}`);
+    this.proc.on("exit", (code, signal) => end(exited(code, signal)));
+    // "close" comes once everything it printed has been read.
+    this.proc.on("close", (code, signal) => { this.ended ||= exited(code, signal); });
 
-    await this.request("initialize", {
-      clientInfo: {
-        name: "granular_relay_companion",
-        title: "Relay Companion",
-        version: "0.1.0",
-      },
-      capabilities: {
-        experimentalApi: true,
-        optOutNotificationMethods: this.notificationOptOutMethods,
-      },
-    });
-    this.notify("initialized", {});
+    try {
+      await this.request("initialize", {
+        clientInfo: {
+          name: "granular_relay_companion",
+          title: "Relay Companion",
+          version: "0.1.0",
+        },
+        capabilities: {
+          experimentalApi: true,
+          optOutNotificationMethods: this.notificationOptOutMethods,
+        },
+      });
+      this.notify("initialized", {});
+    } catch (error) {
+      // No caller stops a server that never started. On a computer too busy to
+      // answer in time, every new try left one more Codex running.
+      await this.stop();
+      throw error;
+    }
   }
 
   async stop() {
@@ -130,6 +138,7 @@ export class CodexAppServerClient {
         const message = this.notifications[cursor++];
         if (predicate(message)) return message;
       }
+      if (this.ended) throw this.ended; // nothing more can arrive
       if (Date.now() >= deadline) throw new Error("Timed out waiting for Codex App Server event");
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
@@ -285,7 +294,8 @@ process.once("exit", () => {
 
 export async function sharedCodexAppServer(options = {}) {
   if (sharedServerPromise) return sharedServerPromise;
-  sharedServerPromise = (async () => {
+  let started = null;
+  const starting = (async () => {
     const port = options.port || await availableLoopbackPort();
     const endpoint = `ws://127.0.0.1:${port}`;
     const proc = spawn(options.command || defaultCodexCommand(), ["app-server", "--listen", endpoint], {
@@ -293,7 +303,7 @@ export async function sharedCodexAppServer(options = {}) {
       env: { ...process.env },
       stdio: ["ignore", "ignore", "pipe"],
     });
-    sharedServerProcess = proc;
+    started = sharedServerProcess = proc;
     let stderr = "";
     proc.stderr.on("data", (chunk) => {
       stderr = `${stderr}${chunk}`.slice(-8_000);
@@ -334,10 +344,15 @@ export async function sharedCodexAppServer(options = {}) {
     };
     return { client, endpoint, proc, stop };
   })().catch((error) => {
-    sharedServerPromise = null;
+    // Nothing will use the server that did not answer; the next try starts its
+    // own, and may have done so already when this one quit by itself.
+    try { started?.kill("SIGTERM"); } catch {}
+    if (sharedServerProcess === started) sharedServerProcess = null;
+    if (sharedServerPromise === starting) sharedServerPromise = null;
     throw error;
   });
-  return sharedServerPromise;
+  sharedServerPromise = starting;
+  return starting;
 }
 
 export async function withSharedCodexAppServer(fn, options = {}) {

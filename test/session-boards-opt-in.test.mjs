@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { productFeatures } from "../src/product-features.js";
-import { toolsForAccount } from "../src/mcp.js";
+import { startupInstructionsFor, toolsForAccount } from "../src/mcp.js";
 import { runSessionDirectoryOnce } from "../src/session-controller.js";
 import { sessionBoardsSwitch } from "../src/task-daemon.js";
 
@@ -45,6 +45,12 @@ test("an account with its own boards gets the board tools and guide, and never h
   const off = toolsForAccount(features({ sessionBoards: false, sessionBoardsChoice: null }));
   assert.equal(off.some((tool) => /^relay_board/.test(tool.name)), false);
   assert.doesNotMatch(JSON.stringify(off), /session board/i, "off: no tool names them");
+  for (const requests of [true, false]) {
+    assert.doesNotMatch(startupInstructionsFor({ requests, sessionBoards: false }), /\bboards?\b/i, "nor the words every agent starts with");
+    const on = startupInstructionsFor({ requests, sessionBoards: true });
+    assert.match(on, /Session boards show what each is doing/);
+    assert.match(on, /in progress updates too \("Relay's session board shows…", never "the board"\)/);
+  }
 
   const own = features({ sessionBoards: true, sessionBoardsChoice: true });
   const tools = new Map(toolsForAccount(own).map((tool) => [tool.name, tool]));
@@ -130,6 +136,39 @@ test("an agent can turn boards off, but turning them on waits for the person; th
   assert.equal((await settings.setSetting(ctx, "session_boards", true, { requestedBy: "Codex" })).status, "awaiting_approval");
   assert.equal(wrote.length, 1, "nothing changed yet");
   await assert.rejects(settings.setSetting({ ...ctx, features: features({}) }, "session_boards", false), /no Relay setting/);
+});
+
+const main = fs.readFileSync(new URL("../overlay/main.cjs", import.meta.url), "utf8");
+const between = (start, end) => {
+  const from = main.indexOf(start);
+  assert.notEqual(from, -1, `missing: ${start}`);
+  return main.slice(from, main.indexOf(end, from));
+};
+
+test("the pill hears from the account when an agent's request changed the switch, before it paints", async () => {
+  const did = [];
+  const make = (stored) => new Function("relaySettings", "settingsStoreCache", "did", `
+    const NOTIFY_STYLES = new Set(), pushInbox = () => did.push("paint");
+    const refreshAccountProductFeatures = async () => { did.push("ask the account"); };
+    ${between("function onSettingsFileChanged() {", "\ntry {\n  fs.watchFile")}
+    return onSettingsFileChanged;`)({ readStoreForWrite: () => stored }, { sessionBoardsSetAt: "2026-12-29T10:00:00Z" }, did);
+  const run = async (stored) => { did.length = 0; make(stored)(); await new Promise((resolve) => setImmediate(resolve)); return [...did]; };
+  assert.deepEqual(await run({ sessionBoardsSetAt: "2026-12-30T10:00:00Z" }), ["ask the account", "paint"]);
+  assert.deepEqual(await run({ sessionBoardsSetAt: "2026-12-29T10:00:00Z" }), ["paint"], "other settings paint at once");
+});
+
+test("Not now on the card answers only an open question; the switch in You always decides", async () => {
+  const wrote = [];
+  let handler;
+  new Function("ipcMain", "relayClient", `
+    const fromRelayWindow = () => true, saveDeviceSetting = () => {}, boardsIntro = { record() {} };
+    const refreshAccountProductFeatures = async () => {}, currentProductFeatures = () => ({});
+    ${between('ipcMain.handle("relay:setSessionBoards"', '\nipcMain.on("relay:guideShow"')}`)(
+    { handle: (_name, fn) => { handler = fn; } }, async () => ({ async updateAgentSettings(change) { wrote.push(change); } }));
+  await handler({}, false, "card");
+  await handler({}, true, "card");
+  await handler({}, false, "settings");
+  assert.deepEqual(wrote, [{ sessionBoards: false, ifUnset: true }, { sessionBoards: true }, { sessionBoards: false }]);
 });
 
 test("the background service notices the switch once, and not other settings", (t) => {

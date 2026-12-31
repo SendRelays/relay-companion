@@ -23,7 +23,7 @@ try {
   const payload={account:{paired:true,userId:'self',name:'David',email:'david@example.com',hasSentRelay:true},ui:{canDismiss:true,onboardingRequired:false,completedOnboardingVersion:1},features:{messageMutations:true},relays:[],sent,requests:[],chats:[]};
   window.writes=[];window.deletes=[];window.failEdit=false;
   const api={isTestOverlay:true,refresh:async()=>payload,refreshSent:async()=>({items:sent}),contacts:async()=>[],groups:async()=>({ok:true,result:[]}),accountInfo:async()=>payload.account,agentSurfaces:async()=>({}),
-   editMessage:async(id,forHuman,updatedAt)=>{window.writes.push({id,forHuman,updatedAt});if(window.failEdit)return{ok:false,error:'Couldn’t save. Try again.'};const editedAt=new Date().toISOString();const row=sent.find(s=>s.relayId===id);row.forHuman=forHuman;row.editedAt=editedAt;return{ok:true,relayId:id,forHuman,editedAt,updatedAt:editedAt}},
+   editMessage:async(id,forHuman,updatedAt)=>{window.writes.push({id,forHuman,updatedAt});await window.holdEdit;if(window.failEdit)return{ok:false,error:'Couldn’t save. Try again.'};const editedAt=new Date().toISOString();const row=sent.find(s=>s.relayId===id);row.forHuman=forHuman;row.editedAt=editedAt;return{ok:true,relayId:id,forHuman,editedAt,updatedAt:editedAt}},
    deleteMessage:async(id,updatedAt)=>{window.deletes.push({id,updatedAt});const deletedAt=new Date().toISOString();const row=sent.find(s=>s.relayId===id);row.deletedAt=deletedAt;return{ok:true,relayId:id,deletedAt,updatedAt:deletedAt}}};
   window.relay=new Proxy(api,{get:(target,key)=>key in target?target[key]:String(key).startsWith('on')?()=>()=>{}:async()=>({ok:true})});
  });
@@ -113,6 +113,20 @@ try {
  assert.equal(await send.innerText(),'Send');
  assert.equal(await field.evaluate(el=>el.value),'');
 
+ // Words typed while an edit is being saved are not thrown away with it.
+ await openEdit();
+ await field.evaluate(el=>{el.value='first save';el.dispatchEvent(new Event('input',{bubbles:true}))});
+ await page.evaluate(()=>{window.holdEdit=new Promise(r=>window.saveNow=r)});
+ await send.click();
+ await field.evaluate(el=>{el.value='first save and more';el.dispatchEvent(new Event('input',{bubbles:true}))});
+ await page.evaluate(()=>{window.saveNow();window.holdEdit=null});
+ await page.waitForFunction(()=>document.querySelector('[data-msg="edit-me"] .th-msg-title')?.innerText==='first save');
+ assert.equal(await field.evaluate(el=>el.value),'first save and more');
+ assert.equal(await composer.locator('.th-edit-band').count(),1,'still editing: the rest is not saved yet');
+ await field.press('Enter');
+ await composer.locator('.th-edit-band').waitFor({state:'detached'});
+ assert.equal(await page.evaluate(()=>window.writes.at(-1).forHuman),'first save and more');
+
  // However often the room repaints, the composer listens once for each job:
  // a second listener would act on the room as it was, and edit an older text.
  assert.equal(await page.evaluate(()=>window.composerKeys),3);
@@ -150,6 +164,19 @@ try {
  assert.equal(await page.evaluate(()=>window.deletes.length),1);
  assert.match(await bubble.locator('.th-msg-title').innerText(),/^You deleted this message$/);
  assert.equal(await bubble.locator('[data-message-more]').count(),0,'a tombstone has no menu');
+ // Half-written words are still there when the window starts again, and an
+ // edit in progress comes back as the draft it set aside.
+ await field.evaluate(el=>{el.value='half a thought';el.dispatchEvent(new Event('input',{bubbles:true}))});
+ await page.reload();
+ await page.locator('#relaysList .relay-arrival').first().click();
+ await field.waitFor();
+ assert.equal(await field.evaluate(el=>el.value),'half a thought');
+ await openEdit();
+ await page.reload();
+ await page.locator('#relaysList .relay-arrival').first().click();
+ await field.waitFor();
+ assert.equal(await field.evaluate(el=>el.value),'half a thought');
+ assert.equal(await composer.locator('.th-edit-band').count(),0);
  assert.deepEqual(errors,[]);
  console.log('Message editing passed: windows, composer takeover, Esc/×/unchanged/empty/failure, Enter save, edited mark, ↑ edit, delete ask/keep/confirm.');
 }finally{await browser.close()}

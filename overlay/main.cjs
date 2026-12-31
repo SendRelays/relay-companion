@@ -2274,8 +2274,8 @@ function readRelays() {
     });
 }
 
-function sentWithMaterializationState(items) {
-  const packets = readStore().packets || {};
+function sentWithMaterializationState(items, store) {
+  const packets = store?.packets || {};
   return (items || []).map((item) => {
     const relayId = String(item?.relayId || item?.id || "");
     const row = relayId ? packets[`sent_${relayId}`] : null;
@@ -2988,7 +2988,7 @@ function buildPayload() {
   // Kick the first loads without awaiting; each calls pushInbox(false) on completion.
   if (!sentLoadedOnce) ensureSentLoaded().then(() => pushInbox(false)).catch(() => {});
   if (!contactsLoadedOnce) ensureContactsLoaded().then(() => pushInbox(false)).catch(() => {});
-  const relaysNow = readRelays();
+  const relaysNow = readRelays(); // leaves what it read in lastDisplayedStore, for sent below
   const reactionIds = relaysNow.concat(sentCache).map((row) => row && (row.relayId || row.id)).filter(Boolean);
   const reactionSigNow = [...new Set(reactionIds.map(String).filter(Boolean))].slice(0, 200).sort().join("\n");
   if (
@@ -3073,7 +3073,7 @@ function buildPayload() {
     network: networkHealth,
     pendingOpen: pendingSetupOpenPreviewCache,
     relays: hydrateReactions(relaysNow),
-    sent: hydrateReactions(sentWithMaterializationState(sentCache)),
+    sent: hydrateReactions(sentWithMaterializationState(sentCache, lastDisplayedStore)),
     // null when the API cannot say (older server): no link chats, no banner.
     linkChats: linkChatsCache,
     // Messages this device has accepted but the server has not confirmed. They
@@ -3984,6 +3984,9 @@ function scheduleAckSideEffects(rows, expectedAccount, authToken) {
 
 function flushAckSideEffectsForExit() {
   stateAckExitDrain = true;
+  // Half-written messages are in localStorage (drafts.cjs), which Chromium
+  // otherwise writes seconds later.
+  try { win?.webContents.session.flushStorageData(); } catch {}
   for (const job of pendingAckSideEffects) {
     if (job.timer) clearTimeout(job.timer);
     job.timer = null;
@@ -5717,7 +5720,7 @@ async function resolveRelayAttachment(relayId, attachmentId) {
     }
   }
   if (!target) return { ok: false, error: "attachment unavailable — download failed" };
-  return { ok: true, id, stateId, attachment: canonical, target, attachmentsRoot };
+  return { ok: true, id, stateId, attachment: canonical, target, attachmentsRoot, received: true };
 }
 
 async function openRelayAttachment(relayId, attachmentId) {
@@ -5728,6 +5731,7 @@ async function openRelayAttachment(relayId, attachmentId) {
     console.error("[overlay] test seam: suppressed attachment open:", target);
     return { ok: true, path: target, suppressed: true };
   }
+  if (resolved.received) require("./attachment-downloads.cjs").markFromInternet(target);
   const openError = await shell.openPath(target);
   if (openError) return { ok: false, error: openError };
   return { ok: true, path: target };
@@ -6097,11 +6101,10 @@ async function attachmentViewerContent(relayId, attachmentId) {
   }
   if (attachmentIsImageRow(attachment)) return { ...base, kind: "image" };
   if (/^application\/pdf$/i.test(contentType) || /\.pdf$/i.test(name)) return { ...base, kind: "pdf" };
-  const { isTextPreviewable, textPreviewLines } = require("./attachment-text-preview.cjs");
+  const { decodeTextPreview, isTextPreviewable, textPreviewLines } = require("./attachment-text-preview.cjs");
   if (isTextPreviewable({ name, contentType, size })) {
     try {
-      const body = fs.readFileSync(resolved.target, "utf8");
-      const preview = textPreviewLines(body);
+      const preview = textPreviewLines(decodeTextPreview(fs.readFileSync(resolved.target)));
       return { ...base, kind: "text", ...preview };
     } catch (error) {
       console.error("[viewer] text read failed:", error && error.message);
@@ -6118,6 +6121,7 @@ async function revealRelayAttachment(relayId, attachmentId) {
     console.error("[overlay] test seam: suppressed attachment reveal:", resolved.target);
     return { ok: true, path: resolved.target, suppressed: true };
   }
+  if (resolved.received) require("./attachment-downloads.cjs").markFromInternet(resolved.target);
   shell.showItemInFolder(resolved.target);
   return { ok: true, path: resolved.target };
 }
@@ -6177,7 +6181,7 @@ async function downloadRelayAttachments(input, options, report) {
     .map((row) => ({ relayId: safeAttachmentId(row?.relayId), attachmentId: safeAttachmentId(row?.attachmentId) }))
     .filter((row) => row.relayId && row.attachmentId);
   if (!items.length) return { ok: false, error: "nothing to download" };
-  const { uniqueDownloadName } = require("./attachment-downloads.cjs");
+  const { markFromInternet, uniqueDownloadName } = require("./attachment-downloads.cjs");
   const folder = relayDownloadsRoot();
   try {
     fs.mkdirSync(folder, { recursive: true });
@@ -6201,6 +6205,7 @@ async function downloadRelayAttachments(input, options, report) {
       claimed.add(name);
       const destination = path.join(folder, name);
       await copyWithProgress(resolved.target, destination, (loaded, total) => tell("downloading", { loaded, total }));
+      if (resolved.received) markFromInternet(destination);
       saved.push(destination);
       tell("done", { path: destination });
     } catch (error) {
@@ -6255,7 +6260,7 @@ async function relayFileDownloadAction(action, relayIdInput, attachmentIdInput, 
   }
   if (action !== "start") return { ok: false, error: "unknown action" };
   if (current && current.control.snapshot().phase !== "failed" && current.control.snapshot().phase !== "removed") return { ok: true };
-  const { sanitizeDownloadFileName, uniqueDownloadName } = require("./attachment-downloads.cjs");
+  const { markFromInternet, sanitizeDownloadFileName, uniqueDownloadName } = require("./attachment-downloads.cjs");
   const { startFileDownload } = require("./file-download.cjs");
   const folder = relayDownloadsRoot();
   const name = sanitizeDownloadFileName(String(meta?.name || "attachment"));
@@ -6276,7 +6281,10 @@ async function relayFileDownloadAction(action, relayIdInput, attachmentIdInput, 
     // is never overwritten.
     finalPath: () => path.join(folder, uniqueDownloadName(name, (candidate) => fs.existsSync(path.join(folder, candidate)))),
     expectedBytes,
-    onUpdate: (snapshot) => reportFileDownload(relayId, attachmentId, snapshot),
+    onUpdate: (snapshot) => {
+      if (snapshot.phase === "done") markFromInternet(snapshot.path);
+      reportFileDownload(relayId, attachmentId, snapshot);
+    },
   });
   fileDownloads.set(key, { control });
   return { ok: true };
@@ -7690,10 +7698,10 @@ async function sendPreviewReply(input, entry) {
       localFiles.push({ path: target, name, contentType });
     }
     const attachmentsUrl = pathToFileURL(path.join(__dirname, "..", "src", "attachments.js")).href;
-    const { prepareOrdinaryRelayAttachments } = await import(attachmentsUrl);
-    const attachments = await prepareOrdinaryRelayAttachments({ files: localFiles, idempotencyKey });
-    if (attachments.length !== localFiles.length) throw new Error("One or more selected files cannot be attached safely.");
+    const { companionUploadApi, prepareOrdinaryRelayAttachments } = await import(attachmentsUrl);
     const client = await relayClient();
+    const attachments = await prepareOrdinaryRelayAttachments({ files: localFiles, idempotencyKey }, { upload: companionUploadApi(client) });
+    if (attachments.length !== localFiles.length) throw new Error("One or more selected files cannot be attached safely.");
     const sent = await client.sendRelay({
       // Addressed only when there is nothing to answer: a reply that names a
       // recipient would narrow a group room to one person.
@@ -10215,8 +10223,10 @@ ipcMain.handle("relay:setSessionBoards", async (event, on, from) => {
   try {
     const client = await relayClient();
     // Straight to the account: "Not now" is an answer even though boards were
-    // off already, and an unchanged setting would not be written.
-    await client.updateAgentSettings({ sessionBoards: on === true });
+    // off already, and an unchanged setting would not be written. It answers
+    // only an open question: a card this computer still shows after boards were
+    // turned on somewhere else must not turn them off.
+    await client.updateAgentSettings({ sessionBoards: on === true, ...(card && on !== true ? { ifUnset: true } : {}) });
     saveDeviceSetting({ sessionBoardsSetAt: new Date().toISOString() });
     boardsIntro.record(card ? (on === true ? "card_turned_on" : "card_declined") : on === true ? "setting_on" : "setting_off");
     await refreshAccountProductFeatures();
@@ -10731,7 +10741,7 @@ ipcMain.handle("relay:refreshSent", async () => {
 async function postQueuedRelay(entry) {
   const client = await relayClient();
   const attachmentsUrl = pathToFileURL(path.join(__dirname, "..", "src", "attachments.js")).href;
-  const { prepareOrdinaryRelayAttachments } = await import(attachmentsUrl);
+  const { companionUploadApi, prepareOrdinaryRelayAttachments } = await import(attachmentsUrl);
   const text = String(entry.text || "").trim();
   const files = Array.isArray(entry.files) ? entry.files : [];
   // The queue holds its own copy of every attachment, so the send reads from
@@ -10747,7 +10757,8 @@ async function postQueuedRelay(entry) {
     files: files
       .filter((f) => f && f.spoolPath)
       .map((f) => ({ path: f.spoolPath, name: f.name, ...(f.contentType ? { contentType: f.contentType } : {}) })),
-  });
+    // A big file goes up on its own first: one request cannot carry it.
+  }, { upload: companionUploadApi(client) });
   outgoingAttachmentCache.retain(entry, prepared);
   const explicit = entry.recipient || {};
   const hasRecipient = explicit.email || explicit.contactId || explicit.relayUserId || explicit.groupId || explicit.chatId;
@@ -11458,6 +11469,7 @@ function onSettingsFileChanged() {
   let next;
   // Keep the last snapshot (including Undo) through a temporary read failure.
   try { next = relaySettings.readStoreForWrite(); } catch { return; }
+  const boardsSwitched = next.sessionBoardsSetAt !== settingsStoreCache.sessionBoardsSetAt;
   settingsStoreCache = next;
   try {
     if (typeof next.pillHidden === "boolean" && next.pillHidden !== pillHidden) {
@@ -11470,7 +11482,10 @@ function onSettingsFileChanged() {
   } catch (error) {
     console.error("[overlay] applying changed settings failed:", error && error.message);
   }
-  pushInbox(true);
+  // Session boards are held on the account: hear its answer before painting, or
+  // the pill goes on offering, or showing, what an agent's request just changed.
+  if (boardsSwitched) void refreshAccountProductFeatures().catch(() => {}).then(() => pushInbox(true));
+  else pushInbox(true);
 }
 try {
   fs.watchFile(relaySettings.settingsPath(), { interval: 1000, persistent: false }, (current, previous) => {

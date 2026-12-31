@@ -96,6 +96,12 @@ const SERVER_DEFERRAL_LIMIT = BACKOFF_MS.length + 1;
  */
 function classifySendError(error) {
   if (!error) return "permanent";
+  if (error.code === "attachment_upload_failed" && error.cause) {
+    // A big file goes up before the message that names it. Storage turning one
+    // try away (an address that ran out, a busy moment) is worth another try:
+    // the next one asks for a new address. The rest is judged as any request.
+    return error.cause.code === "storage_refused" ? "deferred" : classifySendError(error.cause);
+  }
   const status = Number(error.status || error.statusCode || 0);
   if (status) return TRANSIENT_STATUS.has(status) ? "deferred" : "permanent";
   const name = String(error.name || "");
@@ -143,16 +149,30 @@ function safeName(name) {
 }
 
 /**
- * The conversation an entry belongs to, used only for ORDER. Two messages typed
- * into the same room must land in the order they were typed, so a queued one
- * holds back the ones behind it; a stall in one room must not hold up another.
+ * Every name the entry gives for its conversation, used only for ORDER. Two
+ * messages typed into the same room must land in the order they were typed; a
+ * stall in one room must not hold up another. The composers name a room
+ * differently (a thread reply knows the chat but not the recipient, and a new
+ * room has no chat id yet), so any name in common makes it the same room.
  */
-function chatKeyOf(entry) {
+function roomNamesOf(entry) {
   const r = (entry && entry.recipient) || {};
-  return String(
-    r.groupId || r.chatId || r.contactId || r.relayUserId || r.email
-    || (entry && entry.chat && entry.chat.threadId) || "unaddressed",
-  ).trim().toLowerCase();
+  const c = (entry && entry.chat) || {};
+  const names = [r.groupId, r.chatId, r.contactId, r.relayUserId, r.email, c.groupId, c.chatId, c.partyKey, c.threadId]
+    .map((name) => String(name || "").trim().toLowerCase()).filter(Boolean);
+  return names.length ? names : ["unaddressed"];
+}
+
+/** The queued messages with nothing queued before them in their room. */
+function firstInRoom(entries) {
+  const taken = new Set();
+  return entries.filter((entry) => {
+    if (entry.state !== "queued") return false;
+    const names = roomNamesOf(entry);
+    const first = !names.some((name) => taken.has(name));
+    for (const name of names) taken.add(name);
+    return first;
+  });
 }
 
 /**
@@ -198,7 +218,7 @@ function createOutbox({
   let loaded = store !== null;
   store ??= { version: OUTBOX_VERSION, entries: [] };
   let readAttempts = 0;
-  let flushing = null;
+  const sending = new Map(); // what is on its way right now: entry id -> its attempt
   let timer = null;
   let stopped = false;
   let revision = 0;
@@ -442,34 +462,30 @@ function createOutbox({
   }
 
   /**
-   * One pass over everything due. Serialized: a burst of five messages typed
-   * offline must reach the server in the order they were typed, not in whatever
-   * order five parallel sockets happen to finish.
+   * Send everything due. A burst of five messages typed offline into a room
+   * must reach the server in the order they were typed, so each room sends one
+   * at a time. Rooms go side by side: a large video on its way to one person
+   * must not hold up a word to another. Resolves when nothing is on its way.
    */
-  function flush() {
-    if (flushing) return flushing;
-    flushing = (async () => {
-      if (!loaded) reload();
-      const blocked = new Set();
-      // Snapshot the ids, not the objects: an attempt writes the store.
-      for (const id of store.entries.map((e) => e.id)) {
-        if (stopped) break;
-        const entry = store.entries.find((e) => e.id === id);
-        if (!entry || entry.state !== "queued") continue;
-        const key = chatKeyOf(entry);
-        // A message still waiting on the network holds back only the messages
-        // behind it IN ITS OWN ROOM. A permanently failed one blocks nothing:
-        // one rejected message must never wedge a conversation forever.
-        if (blocked.has(key)) continue;
-        if (entry.nextAttemptAt > now()) { blocked.add(key); continue; }
-        const outcome = await attempt(entry);
-        if (outcome === "waiting") blocked.add(key);
-      }
-    })().finally(() => {
-      flushing = null;
-      if (!stopped) arm();
-    });
-    return flushing;
+  async function flush() {
+    if (!loaded) reload();
+    sendDue();
+    while (sending.size) await Promise.all(sending.values());
+  }
+
+  function sendDue() {
+    if (stopped) return;
+    // A message still waiting, or on its way, holds back the ones behind it.
+    // One that failed for good is no longer queued and blocks nothing.
+    for (const entry of firstInRoom(store.entries)) {
+      if (sending.has(entry.id) || entry.nextAttemptAt > now()) continue;
+      sending.set(entry.id, null); // taken before it starts: a send tells its caller, who may flush again
+      sending.set(entry.id, attempt(entry).finally(() => {
+        sending.delete(entry.id);
+        sendDue();
+      }));
+    }
+    arm();
   }
 
   /** Wake exactly when the earliest waiting entry comes due — no idle polling. */
@@ -483,13 +499,9 @@ function createOutbox({
     }
     // Only the first queued message in each room is eligible. Scheduling a
     // follower that is already due while its head backs off spins at 0ms.
-    const heads = new Map();
-    for (const entry of store.entries) {
-      if (entry.state !== "queued") continue;
-      const key = chatKeyOf(entry);
-      if (!heads.has(key)) heads.set(key, Number(entry.nextAttemptAt) || 0);
-    }
-    const due = [...heads.values()];
+    // One on its way arms again when it is done.
+    const due = firstInRoom(store.entries).filter((entry) => !sending.has(entry.id))
+      .map((entry) => Number(entry.nextAttemptAt) || 0);
     if (!due.length) return;
     const wait = Math.max(0, Math.min(...due) - now());
     timer = scheduleTimer(() => { timer = null; flush().catch(() => {}); }, wait);
@@ -565,7 +577,6 @@ module.exports = {
   createOutbox,
   classifySendError,
   backoffMs,
-  chatKeyOf,
   localIso,
   BACKOFF_MS,
   BACKOFF_CAP_MS,

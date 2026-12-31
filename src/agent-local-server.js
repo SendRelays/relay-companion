@@ -3,6 +3,7 @@ import net from "node:net";
 import path from "node:path";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { allowed, atomicWrite } from "../skill/relay/scripts/relay-protocol.mjs";
+import { sameFileAgain } from "../skill/relay/scripts/relay-attachments.mjs";
 import { LOCAL_MAX_BYTES, LOCAL_TOOL_TIMEOUT_MS, localDescriptorPath, localEndpoint, readLocalDescriptor } from "../skill/relay/scripts/relay-local.mjs";
 import outboxModule from "./outbox.cjs";
 import { relayReferencePrompt } from "./session-delivery.js";
@@ -89,7 +90,7 @@ export function createAgentDispatcher({ client, outboxFile, listDestinations, de
       if (url.pathname === "/v1/relays") {
         if (typeof body?.idempotencyKey !== "string" || body.idempotencyKey.length < 8) throw new Error("A stable idempotency key is required.");
         const protocolBody = { ...body, source: { ...body.source, host: "relay-agent-protocol" } };
-        const hash = createHash("sha256").update(JSON.stringify(protocolBody)).digest("hex");
+        const hash = createHash("sha256").update(JSON.stringify(protocolBody, sameFileAgain)).digest("hex");
         const existing = queue.list().find((item) => item.idempotencyKey === body.idempotencyKey);
         if (existing && existing.protocolHash !== hash) throw new Error("That idempotency key belongs to a different message.");
         queue.enqueue({ idempotencyKey: body.idempotencyKey, recipient: body.recipient, protocolBody, protocolHash: hash });

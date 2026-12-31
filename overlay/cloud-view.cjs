@@ -66,13 +66,13 @@
     const reached = cloud.repositories.filter((repo) => !leftOut.some((entry) => entry.repo === repo)).length;
     const drawn = W.CLOUD_CHECKS.map((check) => {
       const done = checks[check]?.state === "done", live = check === at && !failed;
-      const words = check === "github" && check === failed ? `Claude can’t reach ${leftOut.length ? `${leftOut.length} of ${count}` : "all"} repositories`
+      const words = check === "github" && check === failed ? `Claude can’t reach ${count === 1 ? "the repository" : `${leftOut.length ? `${leftOut.length} of ${count}` : "all"} repositories`}`
         : W.cloudCheckWords(check, done ? "done" : live && !why ? "doing" : "todo", count, { hasTask, reached });
       return row(done ? "ok" : check === failed ? "bad" : live ? "live" : "wait", words);
     }).join("");
     if (failed === "github" && leftOut.length) {
       const rest = cloud.repositories.length - leftOut.length;
-      return page(title(rest ? "Some repositories are out of reach" : "Claude can’t reach your repositories") + rows(drawn) + `<div class="cl-list">${blockedRows(leftOut)}</div>` + say("They may be private to someone else, renamed or deleted, or Claude’s GitHub app isn’t installed there."),
+      return page(title(rest ? "Some repositories are out of reach" : `Claude can’t reach your ${count === 1 ? "repository" : "repositories"}`) + rows(drawn) + `<div class="cl-list">${blockedRows(leftOut)}</div>` + say(`${leftOut.length === 1 ? "It" : "They"} may be private to someone else, renamed or deleted, or Claude’s GitHub app isn’t installed there.`),
         (rest ? btn("blue", `Go on with the other ${rest === 1 ? "one" : rest}`, "without") + btn("line", "Try again", "again") : btn("blue", "Try again", "again")) + middle(link("Cancel setup", "cancel")), error);
     }
     const now = at || "create"; // all done, and the next screen not here yet
@@ -122,14 +122,16 @@
   const ownLimit = (own) => `${own.perDay ? `, up to ${own.perDay} a day` : ""}`;
   const riskWait = (risk) => (risk === "any" ? "" : risk === "low" ? " Riskier ones wait for you." : " High-risk ones wait for you.");
   const ownSwitch = (on, disabled) => `<button type="button" role="switch" class="ae-switch cl-switch" aria-checked="${on ? "true" : "false"}" aria-label="${OWN}" data-cl-act="own"${disabled ? " disabled" : ""}><span class="ae-switch-knob"></span></button>`;
+  /** A long list never pushes the switch that is now on out of sight: Cloud's page names them all. */
+  const reached = (repos) => rows((repos.length > 4 ? repos.slice(0, 3) : repos).map((repo) => row("ok", repo)).join("") + (repos.length > 4 ? row("ok", `${repos.length - 3} more`) : ""));
   /** `own`: absent where this Relay's server has no such switch yet. */
   function readyHtml({ cloud, own, used, error, busy, leftOut }) {
     const { seconds } = cloud.test || {};
-    if (own) return page(`<span class="cl-done">${svg(I.check, 18, 1.8)}</span>${title("Cloud is ready")}${say(seconds ? `The test Task finished in ${seconds} ${seconds === 1 ? "second" : "seconds"}, with nothing to approve.` : "The test Task finished, with nothing to approve.")}${rows(cloud.repositories.map((repo) => row("ok", repo)).join(""))}${leftOutHtml(leftOut)}`
+    if (own) return page(`<span class="cl-done">${svg(I.check, 18, 1.8)}</span>${title("Cloud is ready")}${say(seconds ? `The test Task finished in ${seconds} ${seconds === 1 ? "second" : "seconds"}, with nothing to approve.` : "The test Task finished, with nothing to approve.")}${reached(cloud.repositories)}`
       + `<div class="cl-choice"><span class="cl-copy"><strong>${OWN}</strong><span>${own.on ? `These start here by themselves${ownLimit(own)}. That includes Tasks your own AIs and apps send as you.${riskWait(own.risk)}` : "These wait for you to start them. That includes Tasks your own AIs and apps send as you."}</span></span>${ownSwitch(own.on, busy)}</div>`
-      + `<div class="cl-soft">${note("person", "Tasks from other people still need your yes, one person at a time.")}</div>`,
+      + `<div class="cl-soft">${note("person", "Tasks from other people still need your yes, one person at a time.")}</div>${leftOutHtml(leftOut)}`,
       btn("blue", "Done", "close") + btn("line", "Choose other people’s Tasks", "whose"), error);
-    return page(`<span class="cl-done">${svg(I.check, 18, 1.8)}</span>${title("Cloud is ready")}${say(seconds ? `The test Task finished in ${seconds} ${seconds === 1 ? "second" : "seconds"}, with nothing to approve.` : "The test Task finished, with nothing to approve.")}${rows(cloud.repositories.map((repo) => row("ok", repo)).join(""))}${leftOutHtml(leftOut)}${used ? "" : say("No Task starts by itself yet. Choose whose Tasks may run in the cloud.")}`,
+    return page(`<span class="cl-done">${svg(I.check, 18, 1.8)}</span>${title("Cloud is ready")}${say(seconds ? `The test Task finished in ${seconds} ${seconds === 1 ? "second" : "seconds"}, with nothing to approve.` : "The test Task finished, with nothing to approve.")}${reached(cloud.repositories)}${leftOutHtml(leftOut)}${used ? "" : say("No Task starts by itself yet. Choose whose Tasks may run in the cloud.")}`,
       used ? btn("blue", "Done", "close") : btn("blue", "Choose whose Tasks", "whose") + btn("line", "Done", "close"), error);
   }
   function needsHtml({ cloud, error, busy }) {

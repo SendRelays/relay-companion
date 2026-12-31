@@ -36,6 +36,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { configDir } from "./config.js";
 
 // Big enough to hold days of ordinary daemon chatter (a quiet day is a few
 // hundred KB), small enough that reading one is still practical.
@@ -45,7 +46,7 @@ export const DEFAULT_MAX_LOG_BYTES = 8 * 1024 * 1024;
 // never is.
 export const DEFAULT_KEEP_BYTES = 1 * 1024 * 1024;
 
-// The always-on logs, all under ~/.relay. update.log is included because the
+// The always-on logs, nearly all under ~/.relay. update.log is included because the
 // same stuck-update loop that bloats daemon.log also appends to it every lap —
 // and so is update.native.log, which that loop feeds on Windows for the same reason.
 // application-update.log reached 3.3 MB on a Mac whose worker job launchd
@@ -60,6 +61,8 @@ export function defaultLogPaths(homeDir = os.homedir()) {
     path.join(dir, "application-update.log"),
     path.join(dir, "perf.log"),
     path.join(dir, "logs", "broker.log"),
+    // A line for every message found, filed, shown and read (local-trace.cjs), kept beside the inbox.
+    path.join(homeDir, ".relay-companion", "delivery-trace.jsonl"),
   ];
 }
 
@@ -196,6 +199,34 @@ export function rotateLogs({
   return results;
 }
 
+// Each background run (a Task, an @Claude or @Codex mention, a session check)
+// writes everything it did, tool output included, to a file of its own:
+// about 3 MB for 150 steps. Relay reads one back only to finish a run that a
+// restart cut off, so an old one is of no use, and nothing removed them.
+export const RUN_LOG_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export function runLogDir() {
+  return path.join(configDir(), "acp-operations");
+}
+export function removeOldRunLogs({ dir = runLogDir(), maxAgeMs = RUN_LOG_MAX_AGE_MS, now = Date.now, log = () => {} } = {}) {
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl")); } catch { return 0; }
+  let removed = 0;
+  let bytes = 0;
+  for (const name of names) {
+    const file = path.join(dir, name);
+    try {
+      // A run still going keeps writing, so its file is never old.
+      const { mtimeMs, size } = fs.statSync(file);
+      if (now() - mtimeMs <= maxAgeMs) continue;
+      fs.rmSync(file);
+      removed += 1;
+      bytes += size;
+    } catch {}
+  }
+  if (removed) log(`removed ${removed} old run log(s), ${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+  return removed;
+}
+
 /**
  * Check the logs periodically for the life of the daemon. Hourly is ample: these
  * files grow by megabytes per week in normal operation, and only a pathological
@@ -204,13 +235,17 @@ export function rotateLogs({
 export function startLogRotation({
   intervalMs = 60 * 60 * 1000,
   files = defaultLogPaths(),
+  runLogs = runLogDir(),
   maxBytes = DEFAULT_MAX_LOG_BYTES,
   keepBytes = DEFAULT_KEEP_BYTES,
   log = () => {},
   setIntervalImpl = setInterval,
   clearIntervalImpl = clearInterval,
 } = {}) {
-  const run = () => rotateLogs({ files, maxBytes, keepBytes, log });
+  const run = () => {
+    removeOldRunLogs({ dir: runLogs, log });
+    return rotateLogs({ files, maxBytes, keepBytes, log });
+  };
   run(); // reclaim immediately on boot — a stuck machine may already be at 40 MB
   const timer = setIntervalImpl(run, intervalMs);
   if (timer && typeof timer.unref === "function") timer.unref();

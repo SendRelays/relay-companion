@@ -86,11 +86,13 @@ try {
   // 340px short, the last message under the composer).
   await page.waitForTimeout(400);
   const gap = () => page.evaluate(() => { const el = roomScrollElement(); return Math.round(el.scrollHeight - el.clientHeight - el.scrollTop); });
+  // The room goes back when the browser gets round to it, which takes longer on a busy computer.
+  const backAtNewest = () => page.waitForFunction(() => { const el = roomScrollElement(); return el.scrollHeight - el.clientHeight - el.scrollTop <= 2; }).catch(() => {});
   await page.evaluate(() => { const late = document.createElement('div'); late.id = 'lateGrowth'; late.style.height = '1400px'; document.getElementById('thRows').prepend(late); });
-  await page.waitForTimeout(150);
+  await backAtNewest();
   assert.ok(await gap() <= 2, `late content left the room ${await gap()}px short of its newest message`);
   await page.evaluate(() => { roomScrollElement().scrollTop -= 101; });
-  await page.waitForTimeout(150);
+  await backAtNewest();
   assert.ok(await gap() <= 2, 'a layout nudge with no gesture goes back to the newest');
   await page.mouse.move(650, 400);
   await page.mouse.wheel(0, -300);

@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { storeDir } from "./host-paths.js";
+import fileName from "./file-name.cjs";
 
 // No size limit: files stream to disk and are hashed as they arrive. A
 // download fails only when it stalls, never because it is long.
@@ -11,7 +12,8 @@ function failure(code) { return Object.assign(new Error(code), { code }); }
 
 function safeName(name, index) {
   const leaf = String(name || "attachment").split(/[\\/]/).pop();
-  return `${String(index + 1).padStart(3, "0")}-${leaf.replace(/[<>:"|?*\x00-\x1f\x7f]/g, "_").replace(/[. ]+$/g, "").slice(0, 150) || "attachment"}`;
+  const clean = leaf.replace(/[<>:"|?*\x00-\x1f\x7f]/g, "_").replace(/[. ]+$/g, "");
+  return `${String(index + 1).padStart(3, "0")}-${fileName.cutFileName(clean, 150) || "attachment"}`;
 }
 
 /** Local MCP only: paths belong to this Companion's machine, never a cloud sandbox. */

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { prepareOrdinaryRelayAttachments } from "./relay-attachments.mjs";
+import { prepareAgentAttachments, sameFileAgain } from "./relay-attachments.mjs";
 import { uploadApiOver } from "./relay-upload.mjs";
 import { readLocalDescriptor, localRequest, LOCAL_TOOL_TIMEOUT_MS } from "./relay-local.mjs";
 import { spawnSync } from "node:child_process";
@@ -531,11 +531,11 @@ async function configureFromResponse(input, { expectedApiUrl } = {}) {
 async function prepareSendBody(body) {
   if (!body || typeof body !== "object") throw new Error("Relay send requires a message body.");
   const { files, trustedLocalRoot, ...rest } = body;
-  return { ...rest, attachments: await prepareOrdinaryRelayAttachments({ ...body, trustedLocalRoot: "" }, { upload: uploadApiOver(request) }) };
+  return { ...rest, attachments: await prepareAgentAttachments(body, { upload: uploadApiOver(request) }) };
 }
 
 function sendBodyHash(body) {
-  return createHash("sha256").update(JSON.stringify(body)).digest("hex");
+  return createHash("sha256").update(JSON.stringify(body, sameFileAgain)).digest("hex");
 }
 
 async function sendPersisted(body) {
@@ -832,7 +832,7 @@ async function directToolCommand(command, body, config) {
     value = await request("POST", `/v1/relays/${relayId}/forward`, forward);
   } else if (name === "relay_message_edit") {
     const { relayId, longForHumanConfirmed, files, attachments, removeAttachmentIds, ...edit } = args;
-    const added = await prepareOrdinaryRelayAttachments({ files, attachments, idempotencyKey: edit.idempotencyKey, trustedLocalRoot: "" }, { upload: uploadApiOver(request) });
+    const added = await prepareAgentAttachments({ files, attachments, idempotencyKey: edit.idempotencyKey }, { upload: uploadApiOver(request) });
     if (added.length) edit.attachments = added;
     if (Array.isArray(removeAttachmentIds) && removeAttachmentIds.length) edit.removeAttachmentIds = removeAttachmentIds.map(String);
     if (edit.forHuman === undefined && edit.forAgent === undefined && edit.nature === undefined && edit.asks === undefined && !edit.attachments && !edit.removeAttachmentIds) {

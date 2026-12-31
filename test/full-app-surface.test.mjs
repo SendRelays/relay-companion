@@ -292,7 +292,7 @@ test("off the Mac the full app is sized to the work area, clear of the taskbar",
   const start = html.indexOf("function wideSize() {");
   const body = html.slice(start, html.indexOf("\n  }\n", start) + 4);
   const wideSize = (platform) => Function("window", "navigator", `
-    const WIDE = { w: 1200, h: 800 }, READER = { w: 720, h: 600 }, EXPANDED = { w: 344, h: 524 };
+    const WIDE = { w: 1200, h: 800 }, READER = { w: 720, h: 600 }, EXPANDED = { w: 344, h: 524 }, FRAME_MIN = { small: { w: 344, h: 380 } };
     const payload = { features: { fullAppExpand: true } };
     const surfaceFullSize = null;
     ${body}

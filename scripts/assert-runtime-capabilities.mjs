@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 export const REQUIRED_RUNTIME_CAPABILITIES = {
   agentProtocol: {
-    "skill/relay/scripts/relay-protocol.mjs": ["prepareOrdinaryRelayAttachments", "localRequest", 'command === "destinations"', 'command === "tools"', 'command === "call"'],
+    "skill/relay/scripts/relay-protocol.mjs": ['from "./relay-attachments.mjs"', "localRequest", 'command === "destinations"', 'command === "tools"', 'command === "call"'],
     "skill/relay/scripts/relay-attachments.mjs": ["export async function prepareOrdinaryRelayAttachments"],
     "skill/relay/scripts/relay-upload.mjs": ["export async function uploadLocalFile"],
     "skill/relay/scripts/relay-local.mjs": ["export function localRequest"],

@@ -58,6 +58,8 @@ const LOOK_STALE_MS = 15_000;
 const HELD_FILE_MS = 15_000;
 // Output that is still arriving after the build has ended is read to its end.
 const LAST_OUTPUT_MS = 1_000;
+// A program left running that keeps printing never falls quiet, so not for longer than this.
+const MOST_LAST_OUTPUT_MS = 10_000;
 const ROOM_WAIT_MS = 10 * 60_000;
 /** Set for the build's own processes: a build script that asks again runs at once, or it would wait for itself. */
 export const INSIDE_BUILD_ENV = "RELAY_BUILD_ID";
@@ -164,8 +166,9 @@ function drop(entries, gone) {
 
 // ---- what makes two builds the same ----
 
-// Settings that change what a compiler makes or where it puts it.
-const BUILD_ENV = /^(?:CARGO_(?!PKG_|MANIFEST_|HOME$)|RUST|CC$|CXX$|C(?:PP|XX)?FLAGS$|LDFLAGS$|GO(?:FLAGS|OS|ARCH)$|CGO_|CMAKE_|MAKEFLAGS$|GRADLE_|ANDROID_|DOTNET_|MSBUILD|NODE_ENV$|NODE_OPTIONS$)/i;
+// Settings that change what a compiler makes or where it puts it. Web builds
+// write the ones with their framework's prefix into the pages they make.
+const BUILD_ENV = /^(?:CARGO_(?!PKG_|MANIFEST_|HOME$)|RUST|CC$|CXX$|C(?:PP|XX)?FLAGS$|LDFLAGS$|GO(?:FLAGS|OS|ARCH)$|CGO_|CMAKE_|MAKEFLAGS$|GRADLE_|ANDROID_|DOTNET_|MSBUILD|NODE_ENV$|NODE_OPTIONS$|VITE_|NEXT_PUBLIC_|NUXT_PUBLIC_|REACT_APP_|VUE_APP_|EXPO_PUBLIC_)/i;
 
 const programName = (command) => path.basename(String(command).replace(/\\/g, "/")).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, "");
 
@@ -182,11 +185,43 @@ function meaningfulArgs(command) {
   return kept;
 }
 
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+
+/** Windows cannot start the extensionless shell scripts npm puts beside its .cmd files. */
+function programFile(program, { cwd = process.cwd(), env, platform = process.platform, resolve = resolveCommand }) {
+  const extensions = platform !== "win32" || path.win32.extname(program) ? [""] : [".exe", ".com", ".cmd", ".bat"];
+  const named = /[\\/]/.test(program) ? path.resolve(cwd, program) : program;
+  for (const extension of extensions) {
+    const file = resolve(named + extension, { env, platform });
+    if (file) return file;
+  }
+  return null;
+}
+
+/** The program's real file: a name alone can be a different program in another folder, or another version. */
+function startedFile(program, { cwd, env }) {
+  let file = programFile(program, { cwd, env });
+  try { file = fs.realpathSync.native(file); } catch { /* not found, so its name is all there is */ }
+  return file && process.platform === "win32" ? file.toLowerCase() : file;
+}
+
+/**
+ * What makes two builds the same. The files of the checkout are compared on
+ * their own; a script a session keeps in a temporary folder is in none of
+ * them, so what is in it counts here.
+ */
 export function buildKey({ command, cwd, env = process.env }) {
+  const file = startedFile(command[0], { cwd, env });
+  const scripts = [file || command[0], ...command.slice(1)].flatMap((word) => [...String(word).matchAll(temporaryPaths())])
+    .map(([script]) => scriptText(script)).filter((text) => text !== null).map(digest);
+  return commandKey({ command, cwd, env, more: [...(file ? [file] : []), ...scripts] });
+}
+
+function commandKey({ command, cwd, env, more = [] }) {
   const folder = process.platform === "win32" ? path.resolve(cwd).toLowerCase() : path.resolve(cwd);
   const settings = Object.keys(env).filter((name) => BUILD_ENV.test(name)).sort().map((name) => [name, env[name]]);
   const [program, ...args] = meaningfulArgs(command);
-  return createHash("sha256").update(JSON.stringify([folder, programName(program), args, settings])).digest("hex").slice(0, 32);
+  return digest(JSON.stringify([folder, programName(program), args, settings, ...more])).slice(0, 32);
 }
 
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -203,6 +238,13 @@ function temporaryPaths() {
 const SCRIPT_FILE = /\.(?:ps1|sh|bash|bat|cmd|py|js|mjs|cjs|ts|rb|pl)$/i;
 const MOST_SCRIPT_BYTES = 1024 * 1024;
 
+function scriptText(file) {
+  try {
+    if (SCRIPT_FILE.test(file) && fs.statSync(file).size <= MOST_SCRIPT_BYTES) return fs.readFileSync(file, "utf8");
+  } catch { /* the build may write it itself */ }
+  return null;
+}
+
 /**
  * What a build's memory is remembered under. Sessions keep their logs, output
  * folders and scripts in temporary folders of their own, so the same build
@@ -214,15 +256,10 @@ export function memoryKey({ command, cwd, env = process.env }) {
   const temporary = temporaryPaths();
   const shorten = (text) => String(text).replace(temporary, (_, rest) => `<temp>/${rest.split(/[\\/]+/).pop()}`);
   const steady = command.map((word, at) => (at === 0 ? word : String(word).replace(temporary, (file, rest) => {
-    let inside = "";
-    if (SCRIPT_FILE.test(file)) {
-      try {
-        if (fs.statSync(file).size <= MOST_SCRIPT_BYTES) inside = `#${createHash("sha256").update(shorten(fs.readFileSync(file, "utf8"))).digest("hex").slice(0, 16)}`;
-      } catch { /* the build may write it itself */ }
-    }
-    return `<temp>/${rest.split(/[\\/]+/).pop()}${inside}`;
+    const text = scriptText(file);
+    return `<temp>/${rest.split(/[\\/]+/).pop()}${text === null ? "" : `#${digest(shorten(text)).slice(0, 16)}`}`;
   })));
-  return buildKey({ command: steady, cwd, env });
+  return commandKey({ command: steady, cwd, env });
 }
 
 const showCommand = (command) => command.map((word) => (/^[\w@%+=:,./\\-]+$/.test(word) ? word : JSON.stringify(word))).join(" ");
@@ -254,13 +291,11 @@ function cmdArgument(word) {
   return escape(escape(quoted));
 }
 
-export function launchPlan(command, { env = process.env, platform = process.platform, resolve = resolveCommand } = {}) {
+export function launchPlan(command, { cwd = process.cwd(), env = process.env, platform = process.platform, resolve = resolveCommand } = {}) {
   const [program, ...args] = command;
   if (platform !== "win32") return { file: program, args, options: { detached: true } };
-  // Windows cannot start the extensionless shell scripts npm puts beside its .cmd files.
-  const extensions = path.win32.extname(program) ? [""] : [".exe", ".com", ".cmd", ".bat"];
-  let file = null;
-  for (const extension of extensions) if ((file = resolve(program + extension, { env, platform }))) break;
+  // The whole path with backslashes: cmd.exe takes the "/" of ./build.cmd for an option.
+  const file = programFile(program, { cwd, env, platform, resolve });
   if (!file) throw new Error(`${program} was not found`);
   if (!/\.(?:cmd|bat)$/i.test(file)) return { file, args, options: {} };
   const program_ = file.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
@@ -275,7 +310,7 @@ function stopTree(child) {
 
 /** Run it with its output passed through and kept. Resolves to the exit code. */
 async function runCommand({ command, cwd, env, id, logPath, io, onStart }) {
-  const plan = launchPlan(command, { env });
+  const plan = launchPlan(command, { cwd, env });
   const log = fs.createWriteStream(logPath);
   const child = spawn(plan.file, plan.args, { cwd, env: { ...env, [INSIDE_BUILD_ENV]: id }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...plan.options });
   child.stdout.on("data", (chunk) => { io.out(chunk); log.write(chunk); });
@@ -296,9 +331,10 @@ async function runCommand({ command, cwd, env, id, logPath, io, onStart }) {
         const timer = quiet = setTimeout(() => setImmediate(() => { if (quiet === timer) done(); }), LAST_OUTPUT_MS);
       };
       wait();
+      const latest = setTimeout(done, MOST_LAST_OUTPUT_MS);
       child.stdout.on("data", wait);
       child.stderr.on("data", wait);
-      child.once("close", () => { clearTimeout(quiet); quiet = null; });
+      child.once("close", () => { clearTimeout(quiet); clearTimeout(latest); quiet = null; });
     });
   });
   try {
@@ -797,6 +833,8 @@ export function ensureBuildLauncher({ bin, node = process.execPath, platform = p
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   write(file, `#!/bin/sh\n# Written by Relay. Runs a build in this computer's build queue.\n${CALLERS_ELECTRON_ENV}="was:\${ELECTRON_RUN_AS_NODE-}" ELECTRON_RUN_AS_NODE=1 exec ${shQuote(slashes(node))} ${shQuote(slashes(bin))} build "$@"\n`);
   if (platform !== "win32") return { run: shQuote(file).replace(/^'([\w/.-]+)'$/, "$1") };
-  write(`${file}.cmd`, `@echo off\r\nsetlocal\r\nset "${CALLERS_ELECTRON_ENV}=was:%ELECTRON_RUN_AS_NODE%"\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" "${bin}" build %*\r\n`);
+  // cmd.exe goes on reading the file from where it was once the build ends. An
+  // update can have replaced it by then, so it has to leave on the same line.
+  write(`${file}.cmd`, `@echo off\r\nsetlocal\r\nset "${CALLERS_ELECTRON_ENV}=was:%ELECTRON_RUN_AS_NODE%"\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" "${bin}" build %* & call exit /b %%errorlevel%%\r\n`);
   return { run: `"${slashes(file)}"`, powershell: `& "${file}.cmd"` };
 }

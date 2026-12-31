@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hashFile, INLINE_FILE_MAX_BYTES, INLINE_TOTAL_MAX_BYTES, uploadLocalFile } from "./relay-upload.mjs";
@@ -28,8 +28,9 @@ const SECRET_DIR_SEGMENTS = new Set([
 // Basenames that are almost always key material — NOT broad extensions. Deliberately
 // excludes bare ".key" (Apple Keynote decks) and ".pem" (often public certs), and
 // "credentials.<doc>" (documents ABOUT credentials). Only names that are specifically
-// SSH/GPG private keys or clearly-secret credential stores.
-const SECRET_BASENAME_RE = /(^\.env($|\.local|\.[a-z]+$)|^id_(rsa|dsa|ecdsa|ed25519)$|^id_(rsa|dsa|ecdsa|ed25519)\.pem$|\.p12$|\.pfx$|\.keystore$|^credentials\.(json|ya?ml|toml|ini)$|^\.?secrets?\.(json|ya?ml|toml|env)$|^\.netrc$|^\.pgpass$)/i;
+// SSH/GPG private keys or clearly-secret credential stores. ".env.example" and its
+// like are the copies made to be shared.
+const SECRET_BASENAME_RE = /(^\.env($|\.(?!(?:[\w-]+\.)*(?:example|sample|template|dist)$))|^id_(rsa|dsa|ecdsa|ed25519)$|^id_(rsa|dsa|ecdsa|ed25519)\.pem$|\.p12$|\.pfx$|\.keystore$|^credentials\.(json|ya?ml|toml|ini)$|^\.?secrets?\.(json|ya?ml|toml|env)$|^\.netrc$|^\.pgpass$)/i;
 // Returns null if the path is a refused (secret) location; otherwise the resolved path.
 // Non-throwing so one bad path skips (with a logged warning) instead of failing the
 // whole batch.
@@ -39,19 +40,29 @@ function safeAttachmentPathOrNull(filePath, trustedLocalRoot = "", baseDir = pro
     const root = path.resolve(trustedLocalRoot);
     if (resolved === root || resolved.startsWith(root + path.sep)) return resolved;
   }
+  // A link in the folder an agent was given can point at the keys: what is read
+  // is the file behind it, so that is the one that must be allowed too.
+  return holdsSecrets(resolved) || holdsSecrets(fileBehindLinks(resolved)) ? null : resolved;
+}
+
+function fileBehindLinks(resolved) {
+  // A file that is not there is reported when it is read.
+  try { return realpathSync.native(resolved); } catch { return resolved; }
+}
+
+function holdsSecrets(resolved) {
   const home = os.homedir();
   const segments = resolved.split(path.sep).map((s) => s.toLowerCase());
   for (const seg of segments) {
-    if (SECRET_DIR_SEGMENTS.has(seg)) return null;
+    if (SECRET_DIR_SEGMENTS.has(seg)) return true;
   }
   // credential-bearing subtrees under ~/.config (but not the whole dir)
   const configRoot = path.join(home, ".config");
   if (resolved.startsWith(configRoot + path.sep)) {
     const rest = resolved.slice(configRoot.length + 1).toLowerCase();
-    if (/^(gh|gcloud|op|1password)[\\/]|^git[\\/]credentials/.test(rest)) return null;
+    if (/^(gh|gcloud|op|1password)[\\/]|^git[\\/]credentials/.test(rest)) return true;
   }
-  if (SECRET_BASENAME_RE.test(path.basename(resolved))) return null;
-  return resolved;
+  return SECRET_BASENAME_RE.test(path.basename(resolved));
 }
 
 const CONTENT_TYPES = new Map([
@@ -93,12 +104,60 @@ export function hasAttachmentPayload(value, depth = 0) {
   return Object.values(value).some((item) => item && typeof item === "object" && hasAttachmentPayload(item, depth + 1));
 }
 
+/** A list as an agent gave it: some hosts hand a list over as its JSON text, or one path on its own. */
+function agentList(value, field) {
+  if (value === undefined || value === null || value === "") return [];
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) return [];
+    if (!text.startsWith("[")) return [text];
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return parsed;
+    } catch { /* refused below */ }
+  }
+  throw new Error(`Nothing was sent: ${field} must be a list. Pass each file as one item, then retry with the same idempotencyKey.`);
+}
+
+/**
+ * The attachments of a send an agent asked for. A file that will not travel
+ * stops the send and is named: the message says "attached", so sending it
+ * without the file and calling that a success misleads both people. The list
+ * of places never to attach from cannot be switched off by the call itself.
+ */
+export async function prepareAgentAttachments(args = {}, options = {}) {
+  const files = agentList(args.files, "files");
+  const attachments = agentList(args.attachments, "attachments");
+  const unnamed = files.find((item) => !(typeof item === "string" ? item.trim() : item && (item.path || item.filePath)));
+  if (unnamed !== undefined) throw new Error("Nothing was sent: every item in files needs the path of a file on this computer.");
+  const refused = localAttachmentSpecs({ files, attachments }).map((spec) => spec.path)
+    .filter((filePath) => !safeAttachmentPathOrNull(filePath, "", options.baseDir));
+  if (refused.length) {
+    throw new Error(
+      `Nothing was sent: Relay does not attach files that usually hold passwords or keys (${refused.join(", ")}). `
+      + "Send again without them, and tell the person they were left out.",
+    );
+  }
+  return prepareOrdinaryRelayAttachments({ files, attachments, idempotencyKey: args.idempotencyKey }, options);
+}
+
 /**
  * The attachments a send carries. Files named by path travel inline when they
  * are small; larger ones are uploaded first with `upload` (see relay-upload.mjs)
  * and named by uploadId. Without an `upload` api every file goes inline, as
  * before, and the request body limit (about 18 MB in all) applies.
  */
+/**
+ * For JSON.stringify, when asking whether two sends are the same message: a
+ * retry uploads a large file again and gets a new upload id for the same file.
+ */
+export function sameFileAgain(key, value) {
+  if (!value || typeof value !== "object" || !value.uploadId || !value.sha256) return value;
+  const { uploadId: _uploadId, ...file } = value;
+  return file;
+}
+
 export async function prepareOrdinaryRelayAttachments(args = {}, { baseDir = process.cwd(), upload = null } = {}) {
   const passthrough = passthroughAttachments(args);
   const local = await readLocalAttachmentSpecs(localAttachmentSpecs(args), args.trustedLocalRoot, baseDir, { canUpload: Boolean(upload) });

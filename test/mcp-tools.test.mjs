@@ -200,7 +200,7 @@ test("startup teachings establish Relay as the default medium without losing the
     // Relay is named in progress updates too, not only the final answer (Shane, 2026-12-18).
     assert.match(instructions, /tell the person what Relay showed you, name Relay as its source in that sentence/);
     assert.match(instructions, /Say in one line when you act through Relay/);
-    assert.match(instructions, /in progress updates too \("Relay's session board shows…", never "the board"\)/);
+    assert.match(instructions, /name Relay as its source in that sentence, in progress updates too/);
     assert.match(instructions, /forHuman/i);
     assert.match(instructions, /forAgent/i);
     // The check-in: unconditional, at the start and the end of every piece of work.
@@ -674,6 +674,31 @@ function sentItem(overrides = {}) {
     ...overrides,
   };
 }
+
+test("relay_sent_list says when older sends were not searched", async () => {
+  const items = Array.from({ length: 200 }, (_, i) => sentItem({ relayId: `relay_${i}`, createdAt: new Date(Date.UTC(2026, 7, 6) - i * 60_000).toISOString() }));
+  const ask = async (sent, args) => JSON.parse((await handleCall({ async sent() { return { items: sent }; } }, "relay_sent_list", args, { mode: "full" })).content[0].text);
+  const none = await ask(items, { recipient: "sven" });
+  assert.deepEqual([none.items, none.matched, none.searchedNewest], [[], 0, 200]);
+  assert.equal(Date.parse(none.searchedBackToAt), Date.parse(items.at(-1).createdAt));
+  assert.match(none.note, /relay_chats_list/);
+  // The whole history was searched, or nobody was named: nothing to warn about.
+  assert.equal((await ask(items.slice(0, 199), { recipient: "sven" })).note, undefined);
+  assert.equal((await ask(items, {})).note, undefined);
+});
+
+test("a correction carries the time an agent was shown, whatever clock it was shown on", async () => {
+  const seen = [];
+  const client = {
+    async editMessage(_id, body) { seen.push(body.expectedUpdatedAt); return { ok: true }; },
+    async deleteMessage(_id, body) { seen.push(body.expectedUpdatedAt); return { ok: true }; },
+  };
+  const edit = { relayId: "relay_1", forHuman: "Tuesday.", idempotencyKey: "edit_clock_1" };
+  await handleCall(client, "relay_message_edit", { ...edit, expectedUpdatedAt: "2026-12-30T14:02:31.120+02:00" }, { mode: "full" });
+  await handleCall(client, "relay_message_delete", { relayId: "relay_1", idempotencyKey: "del_clock_1", expectedUpdatedAt: "2026-12-30T12:02:31Z" }, { mode: "full" });
+  await handleCall(client, "relay_message_edit", edit, { mode: "full" });
+  assert.deepEqual(seen, ["2026-12-30T12:02:31.120Z", "2026-12-30T12:02:31.000Z", undefined]);
+});
 
 test("relay_sent_list gives an agent ids without choosing a reply target", async () => {
   const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));

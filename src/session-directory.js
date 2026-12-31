@@ -790,10 +790,25 @@ export function sessionDirectoryStatePath() {
   return path.join(storeDir(), "session-directory.json");
 }
 
+// What was last written, and the file as it stood right after. The sweep comes
+// by every few seconds, mostly with the same sessions. Their times move each
+// time, but the only reader wants which id belongs to which native session.
+let lastCached = null;
+const fileMark = (filePath) => {
+  try {
+    const { ino, size, mtimeNs } = fs.statSync(filePath, { bigint: true });
+    return `${filePath}:${ino}:${size}:${mtimeNs}`;
+  } catch { return null; }
+};
+
 export function cachePublishedSessions(response) {
   const filePath = sessionDirectoryStatePath();
+  const bindings = JSON.stringify((response?.sessions || []).map(({ id, nativeId }) => [id, nativeId]));
+  const mark = fileMark(filePath);
+  if (mark && lastCached?.mark === mark && lastCached.bindings === bindings) return;
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(response, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, filePath);
+  lastCached = { mark: fileMark(filePath), bindings };
 }

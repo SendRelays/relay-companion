@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  createScanCache,
   editHistory,
   ownUncommittedEdits,
   resetSessionEditsCache,
@@ -429,4 +430,36 @@ test("a history is sent when it changes, for running and recently stopped sessio
   await pass(older, missing);
   assert.equal(asked, 1);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// Dropping the transcript used longest ago read all 620 again on every pass
+// once they outgrew the 600 kept (2026-12-31).
+test("more transcripts than are kept cost only about the ones that do not fit, and running sessions stay", () => {
+  let clock = 0;
+  const cache = createScanCache({ maxScans: 600, maxPaths: 5000, unusedAfterMs: 60_000, now: () => clock });
+  const scan = (live = false, paths = 1) => ({ files: new Map(Array.from({ length: paths }, (_, index) => [String(index), {}])), recent: [], changes: [], live });
+  const pass = (count, from = 0) => {
+    let reads = 0;
+    clock += 5000;
+    for (let index = from; index < from + count; index += 1) {
+      if (cache.get(`t${index}`)) continue;
+      reads += 1;
+      cache.set(`t${index}`, scan(index % 100 === 0));
+    }
+    return reads;
+  };
+  pass(620);
+  for (let round = 0; round < 10; round += 1) {
+    const reads = pass(620);
+    assert.ok(reads >= 20 && reads <= 45, `${reads} read again`);
+  }
+  for (let index = 0; index < 620; index += 100) assert.ok(cache.get(`t${index}`), `running session ${index} is kept`);
+  // Transcripts no pass asks for any more make room for the ones it does.
+  clock += 60_000;
+  pass(500, 1000);
+  assert.equal(pass(500, 1000), 0);
+  // The paths are bounded too, however few the transcripts.
+  cache.clear();
+  for (let index = 0; index < 10; index += 1) cache.set(`big${index}`, scan(false, 1000));
+  assert.equal(Array.from({ length: 10 }, (_, index) => cache.get(`big${index}`)).filter(Boolean).length, 5);
 });

@@ -11,12 +11,18 @@ const { fileCardCopy } = require("../overlay/file-card.cjs");
 
 const FILE = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
 
-function fakeClock() {
+// `seen` is the download's updates. The bytes go to a real disk, which a busy
+// build machine can keep waiting (2026-12-19, 2026-12-31), so settling lasts
+// until the download has stopped, failed or is waiting for its next attempt.
+function fakeClock(seen) {
   let now = 0;
   let timers = [];
   let next = 1;
   const settle = async () => {
-    for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 3));
+    const turn = () => new Promise((resolve) => setTimeout(resolve, 3));
+    for (let i = 0; i < 8; i++) await turn();
+    const giveUpAt = Date.now() + 20_000;
+    while (seen.at(-1)?.phase === "downloading" && Date.now() < giveUpAt) await turn();
   };
   return {
     now: () => now,
@@ -76,9 +82,9 @@ function folder() {
 
 test("a dropped connection resumes into the part file, and the whole file lands under its own name", async () => {
   const dir = folder();
-  const clock = fakeClock();
-  const { fetchImpl, requests } = server({ dropAfter: { 1: 400 } });
   const seen = [];
+  const clock = fakeClock(seen);
+  const { fetchImpl, requests } = server({ dropAfter: { 1: 400 } });
   startFileDownload({
     getUrl: async () => "https://storage/one",
     partPath: path.join(dir, "Relay.apk.part"),
@@ -104,11 +110,11 @@ test("a dropped connection resumes into the part file, and the whole file lands 
 
 test("an expired link is minted again and the download carries on", async () => {
   const dir = folder();
-  const clock = fakeClock();
+  const seen = [];
+  const clock = fakeClock(seen);
   const { fetchImpl, requests } = server({ dropAfter: { 1: 300 }, expired: ["https://storage/old"] });
   const links = ["https://storage/old", "https://storage/old", "https://storage/new"];
   const fresh = [];
-  const seen = [];
   startFileDownload({
     getUrl: async (isFresh) => { fresh.push(isFresh); return links.shift(); },
     partPath: path.join(dir, "a.zip.part"),
@@ -127,9 +133,9 @@ test("an expired link is minted again and the download carries on", async () => 
 
 test("five failed attempts in a row stop it; resume carries on from the bytes on disk", async () => {
   const dir = folder();
-  const clock = fakeClock();
-  const { fetchImpl, requests } = server({ dropAfter: { 1: 300 }, refuse: [2, 3, 4, 5] });
   const seen = [];
+  const clock = fakeClock(seen);
+  const { fetchImpl, requests } = server({ dropAfter: { 1: 300 }, refuse: [2, 3, 4, 5] });
   const control = startFileDownload({
     getUrl: async () => "https://storage/one",
     partPath: path.join(dir, "b.bin.part"),
@@ -144,8 +150,7 @@ test("five failed attempts in a row stop it; resume carries on from the bytes on
   assert.equal(requests.length, MAX_ATTEMPTS);
   assert.equal(fs.statSync(path.join(dir, "b.bin.part")).size, 300);
   control.resume();
-  // The bytes are written to a real disk, which a busy build machine can keep waiting (2026-12-19).
-  for (let i = 0; i < 400 && seen.at(-1).phase !== "done"; i += 1) await clock.settle();
+  await clock.settle();
   assert.equal(seen.at(-1).phase, "done");
   assert.equal(requests.at(-1).range, "bytes=300-");
   assert.deepEqual(fs.readFileSync(path.join(dir, "b.bin")), FILE);
@@ -155,13 +160,13 @@ test("five failed attempts in a row stop it; resume carries on from the bytes on
 // whole desktop app; and the wait for "drain" would never end.
 test("a folder that cannot be written fails the download, not the app", async () => {
   const dir = folder();
-  const clock = fakeClock();
+  const seen = [];
+  const clock = fakeClock(seen);
   const partPath = path.join(dir, "c.bin.part");
   fs.mkdirSync(partPath); // opening it for writing fails, as a full or blocked disk does
   const uncaught = [];
   const hear = (error) => uncaught.push(error);
   process.on("uncaughtException", hear);
-  const seen = [];
   startFileDownload({
     getUrl: async () => "https://storage/one",
     partPath,

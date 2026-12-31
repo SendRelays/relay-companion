@@ -42,9 +42,11 @@ const CHUNK_BYTES = 1024 * 1024;
 // A longer line is skipped: decoding and parsing it is what the heap cannot hold.
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const MAX_PATHS_PER_SESSION = 2000;
-// Helper agents have a transcript each: one session had 94.
-const MAX_CACHED_TRANSCRIPTS = 600;
+// Helper agents have a transcript each: one session had 94, and one computer's
+// passes went through 620 (2026-12-31). The paths are what takes the memory.
+const MAX_CACHED_TRANSCRIPTS = 3000;
 const MAX_CACHED_PATHS = 30_000;
+const UNUSED_AFTER_MS = 10 * 60_000;
 const MAX_PENDING_EDITS = 100;
 // Small transcripts are read again faster than their saved place is found.
 const SAVE_FROM_BYTES = 256 * 1024;
@@ -65,7 +67,6 @@ const WANTED = {
   claude: ['"tool_use"', '"is_error":true'].map((text) => Buffer.from(text)),
   codex: ["File: ", "Move to: ", '"FileChange"', '"CommandExecution"'].map((text) => Buffer.from(text)),
 };
-const scans = new Map();
 
 /** How long one pass over the transcripts may read, shared by all of them. */
 export function editReadBudget(ms = READ_BUDGET_MS, now = Date.now) {
@@ -77,18 +78,52 @@ function newScan() {
   return { offset: 0, skipping: false, anchor: "", files: new Map(), pending: [], open: new Map(), recent: [], changes: [], windows: [], records: false, items: false, helper: false, complete: false, live: false, size: -1, mtimeMs: -1, savedOffset: 0, savedAt: 0 };
 }
 
-function remember(key, value) {
-  scans.delete(key);
-  scans.set(key, value);
-  let paths = 0;
-  const size = (scan) => scan.files.size + scan.recent.length + scan.changes.length;
-  for (const scan of scans.values()) paths += size(scan);
-  for (const [oldest, scan] of scans) {
-    if (oldest === key || (scans.size <= MAX_CACHED_TRANSCRIPTS && paths <= MAX_CACHED_PATHS)) break;
-    paths -= size(scan);
-    scans.delete(oldest);
-  }
+/**
+ * What was read of each transcript, kept between passes. Every pass asks for
+ * the same transcripts in the same order, so when they do not all fit, dropping
+ * the one used longest ago drops the one asked for next: at 620 transcripts and
+ * room for 600, all of them were read again on every pass, 135 MB each time
+ * (2026-12-31). One no pass has used for a while goes first; after that the one
+ * used last, so a pass reads again only about as many as do not fit. A running
+ * session's own is kept longest: its claim is checked from it once it stops.
+ */
+export function createScanCache({ maxScans = MAX_CACHED_TRANSCRIPTS, maxPaths = MAX_CACHED_PATHS, unusedAfterMs = UNUSED_AFTER_MS, now = Date.now } = {}) {
+  // In order of use, the latest last.
+  const held = new Map();
+  const size = ({ scan }) => scan.files.size + scan.recent.length + scan.changes.length;
+  const use = (key, scan) => {
+    held.delete(key);
+    held.set(key, { scan, at: now() });
+  };
+  const nextToDrop = (keep) => {
+    const others = [...held].filter(([key]) => key !== keep);
+    if (!others.length) return undefined;
+    const [oldest, { at }] = others[0];
+    if (now() - at >= unusedAfterMs) return oldest;
+    return (others.findLast(([, { scan }]) => !scan.live) || others[0])[0];
+  };
+  return {
+    get(key) {
+      const scan = held.get(key)?.scan;
+      if (scan) use(key, scan);
+      return scan;
+    },
+    set(key, scan) {
+      use(key, scan);
+      let paths = 0;
+      for (const entry of held.values()) paths += size(entry);
+      while (held.size > maxScans || paths > maxPaths) {
+        const drop = nextToDrop(key);
+        if (drop === undefined) break;
+        paths -= size(held.get(drop));
+        held.delete(drop);
+      }
+    },
+    delete: (key) => held.delete(key),
+    clear: () => held.clear(),
+  };
 }
+const scans = createScanCache();
 
 function addEdit(scan, value, at, callId = "") {
   const text = typeof value === "string" ? value.trim() : "";
@@ -417,7 +452,7 @@ async function scanTranscript(provider, filePath, key, budget, helper = false) {
   scan.live = live;
   scan.size = stat.size;
   scan.mtimeMs = stat.mtimeMs;
-  remember(key, scan);
+  scans.set(key, scan);
   saveScan(key, scan);
   return scan;
 }

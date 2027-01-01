@@ -253,6 +253,14 @@ test("receipts, 'said' wording, proof and counts follow the website's rules", ()
   assert.equal(view.initials("Sven"), "SV", "a single name gives its first two letters");
 });
 
+test("the small card answers a posted question after the session's turn ends, and opens only a session on this computer", () => {
+  const page = (extra) => view.compactHtml({ now: { needsMe: [{ memberId: "m1", label: "Pricing", state: "idle", reasons: ["question"], lastActivityAt: new Date().toISOString(), boardId: "b1", ...extra }] }, boards: [{ boardId: "b1", name: "relay" }] }, { compact: { screen: "session:m1" } }).body;
+  assert.match(page({ pendingQuestion: "Which price?" }), /data-sx-field="answer\.m1"/);
+  const native = { provider: "codex", sessionId: "n1", deviceId: "dev_1" };
+  assert.doesNotMatch(page({ state: "needs_input", native }), /data-sx-open-native/);
+  assert.match(page({ state: "needs_input", native: { ...native, here: true } }), /data-sx-open-native="n1" data-sx-native-provider="codex">Open in Codex</);
+});
+
 test("people see significant posts by default; agents get every post", () => {
   for (const post of [{ nature: "decision" }, { nature: "finding" }, { nature: "question" }, { nature: "event" }, { nature: "plan", stateChange: "done" }, { nature: "plan", stateChange: "blocked" }]) {
     assert.equal(view.isSignificant(post), true, JSON.stringify(post));

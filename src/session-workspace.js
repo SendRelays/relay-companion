@@ -114,6 +114,12 @@ async function commitTimes(worktree) {
   return times || new Map();
 }
 
+/** The same, for a caller that asks once and has no next time: it waits for the whole reading. */
+export async function allCommitTimes(worktree) {
+  const times = await commitTimes(worktree);
+  return (await commitReadings.get(worktree)?.reading) || times;
+}
+
 /** The files staged in this checkout; null when git could not say. */
 export async function stagedFiles(worktree) {
   const output = await git(["diff", "--cached", "--name-only", "--no-renames", "-z"], worktree, 4_000, true);

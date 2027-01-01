@@ -128,6 +128,21 @@
     return { title: `${to} has not answered an urgent stop`, what: `Asked by ${from}`, said: "It has not answered" };
   }
 
+  /**
+   * The session a note's answer goes to. The API names it (it is the person's
+   * own even when the note went to someone else's); an older API leaves it out.
+   */
+  function noteAnswerTo(note) {
+    return note?.answerTo?.memberId ? note.answerTo : { memberId: note?.toMemberId || "", label: note?.to || "that session" };
+  }
+
+  /** Open a session's own conversation in its app: only for one on this computer (main marks it). */
+  function openNativeAttrs(native) {
+    if (!native?.here || !native.sessionId) return null;
+    return { "data-sx-open-native": native.sessionId, "data-sx-native-provider": native.provider === "codex" ? "codex" : "claude" };
+  }
+  function openNativeLabel(native) { return native?.provider === "codex" ? "Open in Codex" : "Open in Claude"; }
+
   /** The notes that need the person: all of them, or one board's and its sub-boards'. */
   function noteAlerts(overview, boardId = "") {
     const scope = boardId ? boardFamily(list(overview?.boards), boardId) : null;
@@ -842,11 +857,16 @@
     const where = board && board.boardId !== (ctx?.boardSelected || "") ? `${shortBoardName(board.name)} · ` : "";
     const key = `note:${note.noteId}`;
     const answer = clipText(note.responseText || noteHumanLine(note, 220).text, 220);
+    const to = noteAnswerTo(note);
+    const native = openNativeAttrs(to.native);
+    const busy = pending(ctx, key);
+    const draft = ctx?.answer?.memberId === key ? ctx.answer.text || "" : "";
     return `<div class="ag-ask ag-note">
       <span class="ag-ask-head"><span class="ag-ask-dot" aria-hidden="true"></span><span class="ag-ask-title" title="${esc(words.title)}">${esc(words.title)}</span></span>
       <span class="ag-ask-line">${esc(`${where}${words.what} · ${shortAgo(note.answeredAt || note.createdAt, now)}`)}</span>
       ${answer ? `<span class="ag-note-text">${esc(`“${answer}”`)}</span>` : ""}
-      <span class="ag-note-acts"><button type="button" class="ag-link" data-sx-open-session="${esc(note.toMemberId || "")}" data-sx-session-board="${esc(note.boardId || "")}">Open session</button><button type="button" class="ag-link" data-sx-note-dismiss="${esc(note.noteId)}"${pending(ctx, key) ? " disabled" : ""}>Dismiss</button></span>${errorText(ctx, key)}</div>`;
+      <div class="ag-note-answer">${field({ value: draft, rows: 2, bind: `answer.${key}`, placeholder: `Your answer to “${to.label}”…`, extra: { "aria-label": "Your answer" } })}</div>
+      <span class="ag-note-acts"><button type="button" class="ag-link" data-sx-note-answer="${esc(note.noteId)}"${busy || !draft.trim() ? " disabled" : ""}>Send</button>${native ? `<button type="button" class="ag-link"${attrs(native)}>${openNativeLabel(to.native)}</button>` : ""}<button type="button" class="ag-link" data-sx-open-session="${esc(note.toMemberId || "")}" data-sx-session-board="${esc(note.boardId || "")}">Open session</button><button type="button" class="ag-link" data-sx-note-dismiss="${esc(note.noteId)}"${busy ? " disabled" : ""}>Dismiss</button></span>${errorText(ctx, key)}</div>`;
   }
 
   /** The post opened from the feed, when it is on the board being shown. */
@@ -2193,10 +2213,11 @@
     }
     const boards = list(overview?.boards);
     const boardName = boards.find((board) => board.boardId === session.boardId)?.name || session.boardName || "";
-    const [stateText, tone] = C_STATE[session.state] || [String(session.state || ""), "muted"];
+    // A question posted to the board stands after the session's turn ends, so it is answered whatever the state.
+    const asking = Boolean(session.pendingQuestion) && !session.person;
+    const [stateText, tone] = C_STATE[asking ? "needs_input" : session.state] || [String(session.state || ""), "muted"];
     const files = Number(session.dirtyCount ?? list(session.dirtyFiles).length) || 0;
     const meta = [firstName(session.person), session.branch, boardName, files ? `${files} file${files === 1 ? "" : "s"} changed` : ""].filter(Boolean).join(" · ");
-    const asking = session.state === "needs_input" && session.pendingQuestion && !session.person;
     const key = `member:${session.memberId}`;
     const busy = pending(ctx, key);
     let page = `<p class="agc-kicker ${tone}">● ${esc(stateText)} · ${esc(postAge(session.lastActivityAt, now))}</p><h1 class="agc-title">${esc(session.label)}</h1><p class="agc-mono">${esc(meta)}</p>`;
@@ -2209,6 +2230,9 @@
     } else if (session.overviewLine) {
       page += `<p class="agc-text">${esc(session.overviewLine)}</p>`;
     }
+    // Waiting on something only its own window can take (a permission, a choice), or just easier there.
+    const native = session.person ? null : openNativeAttrs(session.native);
+    if (native) page += `${asking ? "" : `<p class="agc-text muted">${session.state === "needs_input" ? "It is waiting for you in its own window." : "Carry on with it in its own window."}</p>`}<div class="agc-actions top"><button type="button" class="agc-btn ${asking ? "line" : "primary roomy"}"${cAttrs(native)}>${openNativeLabel(session.native)}</button></div>${errorText(ctx, "open-native")}`;
     const overlap = list(session.overlaps)[0];
     if (overlap) {
       const file = list(overlap.editingNow)[0] || list(overlap.claimedPaths)[0] || "";
@@ -2217,14 +2241,19 @@
     return `${compactBackHtml(cFull("Full details", session.boardId || "", { "data-sx-cfull-session": session.memberId }))}<div class="agc-page">${page}</div>`;
   }
 
-  /** A note that needs the person: what was asked, what the session answered, and Dismiss. */
+  /** A note that needs the person: what was asked, what the session answered, and their answer to it. */
   function compactNoteHtml(overview, ctx, noteId) {
     const now = ctx?.now || Date.now();
     const note = list(overview?.now?.alerts).find((item) => item.noteId === noteId);
-    if (!note) return `${compactBackHtml()}<div class="agc-page"><p class="agc-text muted">This no longer needs you.</p></div>`;
+    const sent = ctx?.sent?.[`note:${noteId}`];
+    if (!note) return `${compactBackHtml()}<div class="agc-page"><p class="agc-text muted">${esc(sent ? `Sent to “${sent.to}”: “${sent.text}”` : "This no longer needs you.")}</p></div>`;
     const words = noteAlertWords(note);
     const boardName = list(overview?.boards).find((board) => board.boardId === note.boardId)?.name || "";
     const key = `note:${note.noteId}`;
+    const to = noteAnswerTo(note);
+    const native = openNativeAttrs(to.native);
+    const busy = pending(ctx, key);
+    const draft = ctx?.answer?.memberId === key ? ctx.answer.text || "" : "";
     const asked = noteHumanLine(note, 400).text;
     const parts = [];
     if (asked) parts.push(`<span class="agc-label">${esc(`${note.from || "Another session"} asked`)}</span><span class="agc-box-text">${esc(`“${asked}”`)}</span>`);
@@ -2233,9 +2262,9 @@
       <p class="agc-kicker amber">${esc(["Needs you", boardName, postAge(note.answeredAt || note.createdAt, now)].filter(Boolean).join(" · "))}</p>
       <h1 class="agc-title">${esc(words.title)}</h1>
       <div class="agc-box">${parts.join("")}</div>
-      <p class="agc-text muted">Tell that session what you decided, in its own window. Dismiss this once it no longer needs you.</p>
-      <div class="agc-actions top"><button type="button" class="agc-btn primary roomy" data-sx-note-dismiss="${esc(note.noteId)}"${pending(ctx, key) ? " disabled" : ""}>Dismiss</button></div>
-      ${errorText(ctx, key)}</div>`;
+      <div class="agc-ask-box"><p class="agc-ask-head">${esc(`Your answer to “${to.label}”`)}</p>
+        <textarea class="agc-answer" rows="2" aria-label="Your answer" data-sx-field="answer.${esc(key)}" placeholder="Write what you decided…">${esc(draft)}</textarea>
+        <div class="agc-actions"><button type="button" class="agc-btn primary roomy" data-sx-note-answer="${esc(note.noteId)}"${busy || !draft.trim() ? " disabled" : ""}>Send</button>${native ? `<button type="button" class="agc-btn amber"${cAttrs(native)}>${openNativeLabel(to.native)}</button>` : ""}<span class="agc-grow"></span><button type="button" class="agc-btn quiet" data-sx-note-dismiss="${esc(note.noteId)}"${busy ? " disabled" : ""}>Dismiss</button></div>${errorText(ctx, key)}${errorText(ctx, "open-native")}</div></div>`;
   }
 
   function compactChangeHtml(overview, ctx, boardId, changeId) {
@@ -2334,7 +2363,7 @@
   return {
     UNBOARDED, esc,
     providerLabel, stateLabel, stateTone, reasonLabel, saidVerb, receiptLadder, receiptReached, clipText, noteHumanLine,
-    authorityLabel, responseLabel, alertReason, noteAlertWords, noteAlerts, hasHiddenDirective, endeavourLabel, intentStateLabel, closeReasonLabel,
+    authorityLabel, responseLabel, alertReason, noteAlertWords, noteAlerts, noteAnswerTo, hasHiddenDirective, endeavourLabel, intentStateLabel, closeReasonLabel,
     proofLinks, overviewCounts, relativeTime, clockTime, dirtySummary,
     defaultBoardId, isSignificant, isPlanPost, boardSources, orgPrefixes, boardTree, parentBoard, initials, needsYourVote, otherPeople,
     workingNow, feedPosts, feedCards, filterCards, threadState, dayLabel, feedDays, FEED_FILTERS, WHO_FILTERS, orgAddress, classifySource, editPlan, shortSource, textDiff, postKind,

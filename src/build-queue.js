@@ -1,13 +1,18 @@
 // `relay build -- <command>`: no more heavy builds at once than this computer's
 // memory holds, whichever project or session asks, and no build at all when
 // another session made or is making the same one with this session's files in it.
-// A build runs alone until its memory has been measured; after that it may run
-// beside others that have been, when there is room for all of them.
+// Builds run side by side when there is room for all of them. One not measured
+// yet counts as the heaviest its repository has had, in any of its worktrees,
+// and runs alone when too little is known of that.
 //
 // On 2026-12-28 five sessions in one game folder compiled at once on a 16 GB
 // laptop: each compiler needed about 10 GB, two ran out of memory within eight
 // seconds of each other, and three sessions had copied the project to build it
 // apart, which made still more compiles.
+//
+// While other sessions work in the folder, a build runs from an exact copy of
+// it (build-copy.js), so what they go on editing neither breaks the build nor
+// gets into it, and what passed can be put on the branch as it is (build-land.js).
 //
 // The session runs this in its own shell, so its host's permission rules see
 // the real command. Relay never runs a build an agent did not start itself.
@@ -25,8 +30,11 @@ import os from "node:os";
 import path from "node:path";
 import { nativeIdentityBirth, nativeProcessIdentity } from "../bootstrap/recovery-launcher.cjs";
 import { TRANSIENT_RENAME_CODES, atomicWriteJsonSync, readJsonForUpdateSync } from "./atomic-json.cjs";
+import { cannotCopy, changedByBuild, commitVersions, handOver, insideCopy, makeCopy, namesFolder, tidyCopies } from "./build-copy.js";
 import { buildHolds, changedBetween, coveredBy, fileVersions, relativeToRoot } from "./build-files.js";
-import { memoryLeft, watchMemory } from "./build-memory.js";
+import { CannotLand, landBuild, markReady, parseLandArgs, readySessions, sessionName, unsettled } from "./build-land.js";
+import { memoryLeft, namesElsewhere, watchMemory } from "./build-memory.js";
+import { folderOwners, othersAtWork, sessionIn } from "./build-sessions.js";
 import { resolveCommand } from "./command-path.js";
 import { storeDir } from "./host-paths.js";
 import { sessionCheckout } from "./session-workspace.js";
@@ -46,6 +54,9 @@ const KEPT_MEMORY = 200;
 // A small change compiles less than a big one, so running beside another build
 // counts on the most of the last few runs, not on the last.
 const KEPT_RUNS = 5;
+// A repository's heaviest build says something about the next one only once
+// this many of its commands were measured: the first few can all be light checks.
+const ENOUGH_MEASURED = 5;
 // Free memory says little about room for a second build: idle programs fill it,
 // and the system moves them to disk when a build needs it. Builds that are
 // working cannot be moved out, so side by side they may together use this much
@@ -210,11 +221,11 @@ function startedFile(program, { cwd, env }) {
  * their own; a script a session keeps in a temporary folder is in none of
  * them, so what is in it counts here.
  */
-export function buildKey({ command, cwd, env = process.env }) {
+export function buildKey({ command, cwd, env = process.env, without = [] }) {
   const file = startedFile(command[0], { cwd, env });
   const scripts = [file || command[0], ...command.slice(1)].flatMap((word) => [...String(word).matchAll(temporaryPaths())])
     .map(([script]) => scriptText(script)).filter((text) => text !== null).map(digest);
-  return commandKey({ command, cwd, env, more: [...(file ? [file] : []), ...scripts] });
+  return commandKey({ command, cwd, env, more: [...(file ? [file] : []), ...scripts, ...(without.length ? [{ without: [...without].sort() }] : [])] });
 }
 
 function commandKey({ command, cwd, env, more = [] }) {
@@ -265,18 +276,19 @@ export function memoryKey({ command, cwd, env = process.env }) {
 const showCommand = (command) => command.map((word) => (/^[\w@%+=:,./\\-]+$/.test(word) ? word : JSON.stringify(word))).join(" ");
 
 export function parseBuildArgs(argv) {
-  const options = { mine: [], out: [], check: false, fresh: false, command: [] };
+  const options = { mine: [], out: [], without: [], check: false, fresh: false, copy: false, here: false, command: [] };
   for (let at = 0; at < argv.length; at += 1) {
     const word = argv[at];
     if (word === "--") { options.command = argv.slice(at + 1); break; }
-    if (word === "--fresh" || word === "--check") options[word.slice(2)] = true;
-    else if (word === "--mine" || word === "--out") {
+    if (["--fresh", "--check", "--copy", "--here"].includes(word)) options[word.slice(2)] = true;
+    else if (["--mine", "--out", "--without"].includes(word)) {
       const value = argv[at += 1];
       if (!value || value.startsWith("--")) throw new Error(`${word} needs a path after it`);
       options[word.slice(2)].push(value);
     } else throw new Error(`Unknown option ${word}. Put the build command after --`);
   }
-  if (!options.command.length) throw new Error("Usage: relay build [--mine <path>]... [--out <file>]... [--check] [--fresh] -- <build command>");
+  if (!options.command.length) throw new Error("Usage: relay build [--mine <path>]... [--out <file>]... [--check] [--fresh] [--copy | --here] [--without <path>]... -- <build command>");
+  if (options.here && (options.copy || options.without.length)) throw new Error("--here builds in the folder itself, so it cannot go with --copy or --without");
   return options;
 }
 
@@ -400,32 +412,95 @@ const memoryUsed = (read = readJson) => {
   return Array.isArray(saved) ? saved : [];
 };
 
+const folderName = (folder) => (process.platform === "win32" ? path.resolve(folder).toLowerCase() : path.resolve(folder));
+
+const repositories = new Map();
+
+/** The git directory all worktrees of one repository share, or the folder itself when it is not a checkout. */
+export function repositoryOf(folder) {
+  const known = repositories.get(folder);
+  if (known) return known;
+  let found = folder;
+  const dotGit = path.join(folder, ".git");
+  try {
+    let gitDir = dotGit;
+    // A linked worktree has a file here that says where its git directory is.
+    if (fs.statSync(dotGit).isFile()) gitDir = path.resolve(folder, /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"))[1].trim());
+    let common = ".";
+    try { common = fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim(); } catch { /* the main checkout has none */ }
+    found = fs.realpathSync.native(path.resolve(gitDir, common));
+  } catch { /* no checkout, or one that is gone */ }
+  const name = folderName(found);
+  repositories.set(folder, name);
+  return name;
+}
+
 /**
- * What this build used last time. For a command new to its project, the most
- * any of the project's other builds used. Null when nothing is known.
+ * What is remembered of a repository's builds. One an older Relay measured has
+ * no repository with it, so that is read from its folder while it exists. Null
+ * when one of them worked in a virtual machine or a service: nothing then tells
+ * whether the next one will.
  */
-function usedBefore({ key, project }) {
+function repositoryBuilds(saved, repository) {
+  const builds = saved.filter((build) => (build.repository || (build.project && repositoryOf(build.project))) === repository);
+  return builds.some((build) => build.elsewhere) ? null : builds;
+}
+
+/**
+ * What this build used last time. For a new command, the most any other build
+ * of its repository used. Null when nothing is known.
+ */
+function usedBefore({ key, repository, elsewhere }) {
   const saved = memoryUsed();
   const same = saved.find((build) => build.key === key);
-  if (same) return same.bytes;
-  const others = saved.filter((build) => build.project === project).map((build) => build.bytes);
-  return others.length ? Math.max(...others) : null;
+  if (same) return same.elsewhere ? null : same.bytes;
+  const others = (!elsewhere && repositoryBuilds(saved, repository)) || [];
+  return others.length ? Math.max(...others.map((build) => build.bytes)) : null;
 }
 
-/** The most this build used in its last few runs. Null when not measured: it then runs alone. */
-function measuredPeak(key) {
-  const recent = memoryUsed().find((build) => build.key === key)?.recent;
-  return recent?.length ? Math.max(...recent) : null;
+/** What a build of this repository that was never measured counts as. Null when too little is known. */
+function assumedPeak(saved, repository) {
+  const measured = (repositoryBuilds(saved, repository) || []).filter((build) => build.recent?.length);
+  if (measured.length < ENOUGH_MEASURED) return null;
+  // Those can all have been light, so never less than a build nobody knows is given.
+  return Math.max(roomNeeded(null), ...measured.flatMap((build) => build.recent));
 }
 
-/** Builds can end together, so this is called with the queue held. */
-function rememberMemory({ key, project, bytes, complete }) {
+/** The most this build used in its last few runs, or what it is assumed to need. Null when neither is known: it then runs alone. */
+function expectedPeak({ key, repository, elsewhere }) {
+  const saved = memoryUsed();
+  const recent = saved.find((build) => build.key === key)?.recent;
+  if (recent?.length) return Math.max(...recent);
+  return elsewhere ? null : assumedPeak(saved, repository);
+}
+
+/** Put one build first in what is remembered. Builds can end together, so this is called with the queue held. */
+function keepMemory(saved, build) {
+  atomicWriteJsonSync(memoryPath(), { builds: [build, ...saved.filter((one) => one.key !== build.key)].slice(0, KEPT_MEMORY) });
+}
+
+function rememberMemory({ key, project, repository, bytes, complete }) {
   const saved = memoryUsed(readJsonForUpdateSync);
   const before = saved.find((build) => build.key === key);
-  // A build that failed, or had nothing new to compile, says only what it needed at least.
-  if (!complete && !(bytes > before?.bytes)) return;
-  atomicWriteJsonSync(memoryPath(), { builds: [{ key, project, bytes, recent: [bytes, ...(before?.recent || [])].slice(0, KEPT_RUNS) }, ...saved.filter((build) => build !== before)].slice(0, KEPT_MEMORY) });
+  // A build that failed, or had nothing new to compile, says only what it needed
+  // at least. That counts when it is more than the next one would be given.
+  if (!complete && !(bytes > (before?.bytes ?? assumedPeak(saved, repository) ?? Infinity))) return;
+  keepMemory(saved, { key, project, repository, bytes, recent: [bytes, ...(before?.recent || [])].slice(0, KEPT_RUNS) });
 }
+
+/** An older Relay reads this as a build it has not measured, in need of as much as any. */
+function rememberElsewhere({ key, project, repository }) {
+  keepMemory(memoryUsed(readJsonForUpdateSync), { key, project, repository, bytes: ROOM_BYTES, recent: [], elsewhere: true });
+}
+
+/** The command, and what is in the scripts it names. */
+function commandTexts({ command, cwd }) {
+  const text = command.join(" ");
+  return [text, ...(text.match(/[^\s"'`;|&<>()]+/g) || []).map((word) => scriptText(path.resolve(cwd, word)) || "")];
+}
+
+/** Whether the command, or a script it names, says it hands its work to a virtual machine or a service. */
+const goesElsewhere = (asked) => commandTexts(asked).some(namesElsewhere);
 
 function roomNeeded(used) {
   const most = Math.min(ROOM_BYTES, os.totalmem() / 4);
@@ -464,7 +539,8 @@ export function turnFor(entries, id, { total = os.totalmem(), look = lastLook } 
   if (left === Infinity) return null;
   const growth = active.reduce((sum, entry, at) => sum + Math.max(0, reserved(entry) - (looks[at]?.using || 0)), 0);
   const room = Math.min(
-    total * BUILDS_SHARE - active.reduce((sum, entry) => sum + reserved(entry), 0),
+    // One can turn out to need more than it counted as.
+    total * BUILDS_SHARE - active.reduce((sum, entry, at) => sum + Math.max(reserved(entry), looks[at]?.using || 0), 0),
     left - growth - total * SPARE_SHARE,
   );
   const main = active.some((entry) => !entry.side);
@@ -509,7 +585,7 @@ const defaultIo = {
  * { exitCode, how: "reused" | "joined" | "built" | "inside" }.
  */
 export async function requestBuild(options, {
-  cwd = process.cwd(), env = process.env, io = defaultIo, bytesLeft = memoryLeft, roomWaitMs = ROOM_WAIT_MS, roomPollMs = ROOM_POLL_MS, onStopper = () => {}, watch = watchMemory,
+  cwd = process.cwd(), env = process.env, io = defaultIo, bytesLeft = memoryLeft, roomWaitMs = ROOM_WAIT_MS, roomPollMs = ROOM_POLL_MS, onStopper = () => {}, watch = watchMemory, others: countOthers = othersAtWork,
 } = {}) {
   const say = (line) => io.err(`Relay: ${line}\n`);
   const { command, fresh } = options;
@@ -522,9 +598,20 @@ export async function requestBuild(options, {
 
   const { worktree = "", repo = "", folder = path.basename(cwd) } = await sessionCheckout(cwd);
   const outputs = options.out.map((file) => path.resolve(cwd, file));
+  if ((options.copy || options.without?.length) && !worktree) throw new Error("--copy and --without need a git checkout");
+  const without = options.without?.length ? relativeToRoot(options.without, { root: worktree, cwd }) : [];
+  if (without.includes("")) throw new Error("--without cannot leave out the whole project");
+  /** The folder as this build is to see it: what is left out counts as it was last committed. */
+  const readFolder = async () => {
+    const files = await fileVersions(worktree);
+    if (!without.length) return files;
+    for (const name of [...files.keys()]) if (coveredBy(name, without)) files.delete(name);
+    for (const [name, version] of await commitVersions("HEAD", worktree)) if (coveredBy(name, without)) files.set(name, version);
+    return files;
+  };
   let asked = null;
   if (worktree) {
-    try { asked = await fileVersions(worktree); } catch (error) { say(`could not read this folder's files (${String(error.message).split("\n")[0]}), so this build is not shared.`); }
+    try { asked = await readFolder(); } catch (error) { say(`could not read this folder's files (${String(error.message).split("\n")[0]}), so this build is not shared.`); }
   }
   let mine = null;
   if (options.mine.length) {
@@ -539,12 +626,13 @@ export async function requestBuild(options, {
         if (!known) say(`${name} is not in this folder, so it only matches a build made without it.`);
       }
     }
-    mine = [...new Set([...mine, ...(await editedBySession({ worktree, cwd, env }))])];
+    mine = [...new Set([...mine, ...(await editedBySession({ worktree, cwd, env }))])].filter((name) => !coveredBy(name, without));
   }
-  const key = buildKey({ command, cwd, env });
-  const memoryName = memoryKey({ command, cwd, env });
-  const root = worktree || path.resolve(cwd);
-  const project = process.platform === "win32" ? path.resolve(root).toLowerCase() : root;
+  const key = buildKey({ command, cwd, env, without });
+  // Two worktrees of one repository are two projects, each with a folder of its own to lock.
+  const project = folderName(worktree || cwd);
+  const remembered = { key: memoryKey({ command, cwd, env }), project, repository: repositoryOf(project) };
+  const wanted = { ...remembered, elsewhere: goesElsewhere({ command, cwd }) };
 
   const others = (names) => {
     if (names.length) say(`it does not have the latest of: ${listed(names)}. If you need any of those, ask again with --fresh.`);
@@ -555,6 +643,8 @@ export async function requestBuild(options, {
     try { text = fs.readFileSync(logPath, "utf8"); } catch {}
     io.out(`${text.trimEnd().split(/\r?\n/).slice(-LOG_TAIL_LINES).join("\n")}\n`);
     say(`whole output: ${logPath}`);
+    const build = buildRecord(buildId);
+    if (build?.copy && build.exitCode === 0) say(`this is build ${buildId}, made in ${build.copy.root}. When your own work in it is good, say so: relay-build ready ${buildId}`);
   };
 
   let toldOut = false;
@@ -581,11 +671,37 @@ export async function requestBuild(options, {
     return null;
   };
 
+  /** A copy to build in when others work in this folder, or the session asked for one. Null to build in the folder itself. */
+  const copyIfShared = async () => {
+    const wanted = options.copy || without.length > 0;
+    const count = await countOthers(worktree, { env }).catch(() => 0);
+    if (!wanted && !count) return null;
+    const why = await cannotCopy(worktree) || (namesFolder(commandTexts({ command, cwd }), worktree) ? "the command names the shared folder itself; with paths inside the project written from its top folder it could" : "");
+    try {
+      if (why) throw new Error(why);
+      say(`${count ? `${count === 1 ? "another session is" : `${count} other sessions are`} working in this folder, so this build is made from` : "making this build from"} an exact copy of it as it is now. Edits from here on are not in it.`);
+      const copy = await makeCopy({ worktree, without, scratch: recordDir(id) });
+      if (copy.missed.length) say(`these files git ignores could not be copied: ${listed(copy.missed)}.`);
+      return copy;
+    } catch (error) {
+      if (wanted) throw new Error(`no copy of this folder could be made: ${error.message}`);
+      say(`this build runs in the shared folder itself, because ${why || `no copy could be made (${error.message})`}. Edits made while it runs can get into it, and it cannot be landed.`);
+      return null;
+    }
+  };
+  /** The files named with --out, put where a build in the shared folder would have made them. */
+  const bringBack = async (copy) => {
+    for (const file of outputs) {
+      const from = insideCopy(copy.root, worktree, file);
+      if (!path.relative(worktree, file).startsWith("..") && fs.existsSync(from) && !(fs.statSync(from).isFile() && await handOver(from, file))) say(`${file} could not be replaced, because it is a folder or in use. The new one is ${from}.`);
+    }
+  };
+
   const server = await announce(id);
   const request = {
     id, pid: process.pid, socket: socketPath(id), key, state: "waiting", shares: Boolean(asked), askedAt: Date.now(),
     command: showCommand(command).slice(0, 300), folder, cwd, ...(repo ? { repo } : {}),
-    project, peak: null,
+    project, repository: remembered.repository, peak: null,
     session: String(env.CODEX_THREAD_ID || env.CLAUDE_CODE_SESSION_ID || ""),
   };
   // An older Relay with another temporary folder can take this request for
@@ -612,7 +728,7 @@ export async function requestBuild(options, {
       const gone = await goneEntries(queue, id);
       let candidate = null;
       if (asked && !fresh) {
-        const now = await fileVersions(worktree).catch(() => asked);
+        const now = await readFolder().catch(() => asked);
         for (const entry of queue) {
           if (entry.key !== key || gone.has(entry.id) || refused.has(entry.id) || !entry.shares) continue;
           if (entry.state === "running") {
@@ -632,7 +748,7 @@ export async function requestBuild(options, {
         // Another request can have come in, or started, since the queue was read.
         const missed = asked && !fresh && entries.find((entry) => entry.key === key && entry.shares && !refused.has(entry.id));
         if (missed) return missed.state === "running" ? { again: true } : { ...missed };
-        ownIn(entries).peak = measuredPeak(memoryName);
+        ownIn(entries).peak = expectedPeak(wanted);
         return null;
       });
       if (joined?.again) continue;
@@ -650,7 +766,7 @@ export async function requestBuild(options, {
       refused.add(joined.id);
       if (!build?.finishedAt) { say("that build was stopped before it finished, so I'm asking again."); continue; }
       const built = versionsOf(joined.id);
-      const current = await fileVersions(worktree).catch(() => asked);
+      const current = await readFolder().catch(() => asked);
       const held = built ? buildHolds({ built, unsteady: build.unsteady, asked, current, mine }) : { holds: false, lacking: [] };
       if (!held.holds) { say(`that build missed some of ${mine ? "your" : "the"} files, which changed around it: ${listed(held.lacking)}. Asking again.${mine ? "" : " With --mine <path>, only your own files have to match."}`); continue; }
       // The caller we joined may only have wanted a check, or another
@@ -675,8 +791,8 @@ export async function requestBuild(options, {
         drop(entries, gone);
         const own = ownIn(entries);
         const at = entries.indexOf(own);
-        // The same build can have been measured while this one waited.
-        own.peak = measuredPeak(memoryName);
+        // The same build, or others of its repository, can have been measured while this one waited.
+        own.peak = expectedPeak(wanted);
         turn = turnFor(entries, id);
         if (turn) {
           own.state = "starting";
@@ -690,7 +806,7 @@ export async function requestBuild(options, {
       if (!ahead) break;
       if (stopped) return { exitCode: 130, how: "stopped" };
       const { first, count } = ahead;
-      const line = `waiting for a turn. ${count === 1 ? "One build is" : `${count} builds are`} ahead; ${first.state === "waiting" ? "first" : "running now"} is ${first.command} in ${first.folder}${first.startedAt ? `, running for ${minutes(Date.now() - first.startedAt)}` : ""}.${!told && ahead.unmeasured ? " Relay has not measured this build yet, so it will run alone." : ""}`;
+      const line = `waiting for a turn. ${count === 1 ? "One build is" : `${count} builds are`} ahead; ${first.state === "waiting" ? "first" : "running now"} is ${first.command} in ${first.folder}${first.startedAt ? `, running for ${minutes(Date.now() - first.startedAt)}` : ""}.${!told && ahead.unmeasured ? " Relay has not measured this build yet, so for now it can only run alone." : ""}`;
       if (told !== `${first.id}:${count}`) say(line);
       told = `${first.id}:${count}`;
       await sleep(POLL_MS);
@@ -701,12 +817,12 @@ export async function requestBuild(options, {
     // the hard limit is worth waiting for: past it the build fails.
     if (turn === "alone") {
       const from = Date.now();
-      const used = usedBefore({ key: memoryName, project });
+      const used = usedBefore(wanted);
       const needed = roomNeeded(used);
       // A computer that does not say is not waited for.
       const short = async () => { const left = await bytesLeft(); return left !== null && left < needed ? left : null; };
       let left = await short();
-      if (left !== null) say(`only ${gigabytes(left)} of memory and swap file is left, so waiting for ${gigabytes(needed)} before starting${used === null ? ", as it has not measured this project yet" : ""}.`);
+      if (left !== null) say(`only ${gigabytes(left)} of memory and swap file is left, so waiting for ${gigabytes(needed)} before starting${used === null ? ", as it does not know yet what this build needs" : ""}.`);
       while (left !== null && Date.now() - from < roomWaitMs && !stopped) {
         await sleep(roomPollMs);
         left = await short();
@@ -718,7 +834,14 @@ export async function requestBuild(options, {
     // ---- build ----
     fs.mkdirSync(recordDir(id), { recursive: true, mode: 0o700 });
     let memory = null;
-    const built = asked ? await fileVersions(worktree).catch(() => null) : null;
+    let wentElsewhere = null;
+    const copy = worktree && !options.here ? await copyIfShared() : null;
+    if (stopped) return { exitCode: 130, how: "stopped" };
+    const runIn = copy ? insideCopy(copy.root, worktree, path.join(worktree, relativeToRoot([cwd], { root: worktree, cwd })[0])) : cwd;
+    if (copy) fs.mkdirSync(runIn, { recursive: true });
+    // Read while the build runs: it says whose work this build holds.
+    const owners = copy ? folderOwners(worktree, { env }).catch(() => []) : null;
+    const built = copy ? await commitVersions(copy.commit, worktree) : asked ? await readFolder().catch(() => null) : null;
     if (built) atomicWriteJsonSync(path.join(recordDir(id), "files.json"), [...built]);
     const last = built && finishedBuilds().find((build) => build.key === key && build.exitCode === 0);
     const lastFiles = last && versionsOf(last.id);
@@ -727,13 +850,21 @@ export async function requestBuild(options, {
     let exitCode;
     try {
       exitCode = await runCommand({
-        command, cwd, env, id, logPath: path.join(recordDir(id), "output.log"), io,
+        command, cwd: runIn, env: copy ? { ...env, PWD: runIn } : env, id, logPath: path.join(recordDir(id), "output.log"), io,
         onStart: async (started) => {
           child = started;
           memory = watch(started.pid, {
-            onLook: (using, left) => {
+            onLook: (using, left, elsewhere) => {
               // Missing one only keeps others waiting.
               try { atomicWriteJsonSync(lookPath(id), { using, left, at: Date.now() }); } catch {}
+              if (!elsewhere || wentElsewhere) return;
+              // What it needs cannot be seen, so nothing more starts beside it.
+              wentElsewhere = withQueue((entries) => {
+                request.peak = null;
+                const own = entries.find((entry) => entry.id === id);
+                if (own) own.peak = null;
+                rememberElsewhere(remembered);
+              }).catch(() => {});
             },
           });
           if (stopped) return stopTree(child);
@@ -747,18 +878,29 @@ export async function requestBuild(options, {
       exitCode = 127;
     }
     const bytes = memory ? memory.stop() : null;
+    await wentElsewhere;
     if (stopped) return { exitCode: 130, how: "stopped" };
     const finishedAt = Date.now();
-    if (bytes !== null) await withQueue(() => rememberMemory({ key: memoryName, project, bytes, complete: exitCode === 0 && !nothingNew })).catch(() => {});
-    const after = built ? await fileVersions(worktree).catch(() => null) : null;
+    if (bytes !== null) await withQueue(() => rememberMemory({ ...remembered, bytes, complete: exitCode === 0 && !nothingNew })).catch(() => {});
+    // Nobody else writes in a copy, so what it was made from is what the build read.
+    const after = copy ? built : built ? await readFolder().catch(() => null) : null;
+    const changed = copy ? await changedByBuild(copy.root).catch(() => ["(Relay could not tell)"]) : [];
+    if (copy && exitCode === 0) await bringBack(copy);
     const stamps = Object.fromEntries(outputs.map((file) => [file, fileStamp(file)]).filter(([, stamp]) => stamp));
     if (built && after) {
       atomicWriteJsonSync(path.join(recordDir(id), "build.json"), {
         id, key, command: showCommand(command), folder, cwd, startedAt, finishedAt, exitCode, unsteady: changedBetween(built, after), outputs: stamps,
+        ...(copy ? { copy: { worktree, root: copy.root, base: copy.base, branch: copy.branch, commit: copy.commit, changed, without }, owners: await owners } : {}),
       });
     }
-    if (exitCode === 0) for (const file of outputs) if (!stamps[file]) say(`the build finished, but ${file} is not there. Check the path given with --out.`);
+    if (copy) {
+      if (changed.length) say(`the build changed files of the project, in its copy only: ${listed(changed)}. Copy them from ${copy.root} if they belong in the project.`);
+      if (exitCode === 0) say(`this was build ${id}, made in ${runIn}, where the next build will replace it. When your own work in it is good, say so: relay-build ready ${id}`);
+      else say(`this was build ${id}, made in ${runIn}. If it failed only because it needs something outside the project folder, ask again with --here.`);
+    }
+    if (exitCode === 0) for (const file of outputs) if (!stamps[file]) if (!fs.existsSync(copy ? insideCopy(copy.root, worktree, file) : file)) say(`the build finished, but ${file} is not there. Check the path given with --out.`);
     tidy();
+    await tidyCopies((await currentQueue()).map((entry) => entry.project)).catch(() => {});
     return { exitCode, how: "built", buildId: id };
   } finally {
     // Once it no longer answers, the others drop it themselves.
@@ -776,8 +918,64 @@ export function sessionEnv(env = process.env) {
   return before ? { ...own, ELECTRON_RUN_AS_NODE: before } : own;
 }
 
+const buildRecord = (id) => readJson(path.join(recordDir(id), "build.json"));
+
+/** `relay build ready <build>`: this session's own work in that build is good to land. */
+async function readyCommand([id = "", ...more], { env = process.env } = {}) {
+  const session = sessionIn(env);
+  const build = /^[0-9a-f]{12}$/.test(id) && !more.length ? buildRecord(id) : null;
+  if (!build) { console.error("Relay: Usage: relay build ready <build>. The build's name is in its output."); return 2; }
+  if (!session) { console.error("Relay: only an AI session can say this, and Relay cannot tell which one this is."); return 2; }
+  if (!build.copy || build.exitCode !== 0) { console.error(`Relay: ${build.copy ? "that build failed" : "that build was not made from a copy"}, so it cannot be landed.`); return 2; }
+  await markReady(recordDir(id), session);
+  console.error(`Relay: noted that your work in build ${id} is ready.`);
+  return 0;
+}
+
+/** Run `work` while no build works in this project's build folder. */
+async function holdProject(worktree, work) {
+  const id = randomBytes(6).toString("hex");
+  const project = folderName(worktree);
+  const server = await announce(id);
+  const entry = { id, pid: process.pid, socket: socketPath(id), key: `land-${id}`, state: "running", shares: false, askedAt: Date.now(), startedAt: Date.now(), command: "relay land", folder: path.basename(worktree), cwd: worktree, project, peak: LEAST_ROOM_BYTES, session: "" };
+  try {
+    for (let told = false; ; told = true) {
+      const gone = await goneEntries(await currentQueue(), id);
+      const busy = await withQueue((entries) => {
+        drop(entries, gone);
+        const other = entries.find((one) => one.state !== "waiting" && one.project === project);
+        if (!other) entries.push(entry);
+        return other;
+      });
+      if (!busy) break;
+      if (!told) console.error(`Relay: this project checks commits with a hook, which runs in the build folder. Waiting for ${busy.command} to finish there.`);
+      await sleep(POLL_MS);
+    }
+    return await work();
+  } finally {
+    await withQueue((entries) => drop(entries, new Set([id]))).catch(() => {});
+    server.close();
+  }
+}
+
+/** `relay land`. A command of its own, so that allowing builds does not allow commits. */
+export async function landCommand(argv) {
+  try {
+    const { id, message, allowed } = parseLandArgs(argv);
+    const build = buildRecord(id);
+    const landed = await landBuild({ build, recordDir: recordDir(id), message, allowed, env: sessionEnv(), hold: (work) => holdProject(build.copy.worktree, work) });
+    atomicWriteJsonSync(path.join(recordDir(id), "build.json"), { ...build, landed: { commit: landed.commit, at: Date.now() } });
+    console.error(`Relay: ${landed.branch} is now ${landed.commit.slice(0, 10)}, exactly what build ${id} was made from: ${listed(landed.files)}. Nothing was pushed.`);
+    return 0;
+  } catch (error) {
+    console.error(`Relay: ${error instanceof CannotLand ? `not landed, and nothing was changed.\n${error.message}` : error.message}`);
+    return error instanceof CannotLand ? 1 : 2;
+  }
+}
+
 /** The command line's way in. */
 export async function buildCommand(argv) {
+  if (argv[0] === "ready") return readyCommand(argv.slice(1), { env: sessionEnv() });
   let options;
   try { options = parseBuildArgs(argv); } catch (error) { console.error(`Relay: ${error.message}`); return 2; }
   let stop = null;
@@ -812,6 +1010,26 @@ export async function currentBuilds({ cwd = "", session = "" } = {}) {
   }));
 }
 
+const SHOWN_COPIES = 3;
+
+/** The last builds made from copies of this folder: what passed, whose work is in it and who has not called theirs ready. */
+export async function folderBuilds({ worktree, session = "" }) {
+  const own = folderName(worktree);
+  const builds = finishedBuilds().filter((build) => build.copy && folderName(build.copy.worktree) === own).slice(0, SHOWN_COPIES);
+  return Promise.all(builds.map(async (build) => {
+    const names = [...new Set((build.owners || []).flatMap((owner) => owner.files || []))];
+    const { quiet } = unsettled({ paths: names, owners: build.owners || [], ready: await readySessions(recordDir(build.id)), self: "" });
+    return {
+      build: build.id,
+      command: build.command.slice(0, 300),
+      passed: build.exitCode === 0,
+      finishedAt: new Date(build.finishedAt).toISOString(),
+      ...(build.landed ? { landedAs: build.landed.commit } : {}),
+      ...(build.exitCode === 0 && !build.landed && quiet.size ? { notReady: [...quiet].map(([owner, files]) => ({ session: sessionName(owner), files: files.slice(0, LISTED_FILES), ...(session && owner.session === session ? { yours: true } : {}) })) } : {}),
+    };
+  }));
+}
+
 const shQuote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
@@ -831,10 +1049,16 @@ export function ensureBuildLauncher({ bin, node = process.execPath, platform = p
     fs.renameSync(temporary, target);
   };
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  write(file, `#!/bin/sh\n# Written by Relay. Runs a build in this computer's build queue.\n${CALLERS_ELECTRON_ENV}="was:\${ELECTRON_RUN_AS_NODE-}" ELECTRON_RUN_AS_NODE=1 exec ${shQuote(slashes(node))} ${shQuote(slashes(bin))} build "$@"\n`);
-  if (platform !== "win32") return { run: shQuote(file).replace(/^'([\w/.-]+)'$/, "$1") };
+  const landFile = path.join(directory, "relay-land");
+  const script = (what, command) => `#!/bin/sh\n# Written by Relay. ${what}\n${CALLERS_ELECTRON_ENV}="was:\${ELECTRON_RUN_AS_NODE-}" ELECTRON_RUN_AS_NODE=1 exec ${shQuote(slashes(node))} ${shQuote(slashes(bin))} ${command} "$@"\n`;
+  write(file, script("Runs a build in this computer's build queue.", "build"));
+  write(landFile, script("Commits exactly what a passing build was made from.", "land"));
+  const plain = (value) => shQuote(value).replace(/^'([\w/.-]+)'$/, "$1");
+  if (platform !== "win32") return { run: plain(file), land: plain(landFile) };
   // cmd.exe goes on reading the file from where it was once the build ends. An
   // update can have replaced it by then, so it has to leave on the same line.
-  write(`${file}.cmd`, `@echo off\r\nsetlocal\r\nset "${CALLERS_ELECTRON_ENV}=was:%ELECTRON_RUN_AS_NODE%"\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" "${bin}" build %* & call exit /b %%errorlevel%%\r\n`);
-  return { run: `"${slashes(file)}"`, powershell: `& "${file}.cmd"` };
+  for (const [target, command] of [[file, "build"], [landFile, "land"]]) {
+    write(`${target}.cmd`, `@echo off\r\nsetlocal\r\nset "${CALLERS_ELECTRON_ENV}=was:%ELECTRON_RUN_AS_NODE%"\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" "${bin}" ${command} %* & call exit /b %%errorlevel%%\r\n`);
+  }
+  return { run: `"${slashes(file)}"`, powershell: `& "${file}.cmd"`, land: `"${slashes(landFile)}"`, landPowershell: `& "${landFile}.cmd"` };
 }

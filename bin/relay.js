@@ -1306,7 +1306,9 @@ const USAGE = [
   "  relay <command> --claim                               Let this tree take over the machine's autostart even when it is not the canonical runtime",
   "  relay env [dev|staging|prod] [--api URL]              Switch API + release channel together",
   "  relay whoami                                          Show the paired account",
-  "  relay build [--mine PATH] [--out FILE] [--check] [--fresh] -- COMMAND  Run a build in this computer's build queue, or reuse one that has your files",
+  "  relay build [--mine PATH] [--out FILE] [--check] [--fresh] [--copy | --here] [--without PATH] -- COMMAND  Run a build in this computer's build queue, or reuse one that has your files",
+  "  relay build ready BUILD                               Say that this session's own work in a build is good to land",
+  "  relay land BUILD (--message TEXT | --message-file FILE) [--with PATH]  Commit exactly what a passing build was made from",
 ].join("\n");
 
 // Set when this process is the trampoline's hop target (see main()).
@@ -1509,6 +1511,8 @@ async function main() {
     case "build":
       // Everything after -- is the build's own, so it is never read as Relay's flags.
       return import("../src/build-queue.js").then(async ({ buildCommand }) => { process.exitCode = await buildCommand(rest); });
+    case "land":
+      return import("../src/build-queue.js").then(async ({ landCommand }) => { process.exitCode = await landCommand(rest); });
     case undefined:
       console.log(USAGE);
       return;

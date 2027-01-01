@@ -72,7 +72,7 @@ function basenameProject(cwd) {
   return value ? path.basename(value) : "";
 }
 
-function claudeProjectKey(cwd) {
+export function claudeProjectKey(cwd) {
   return String(cwd || "").replace(/[^a-zA-Z0-9]/g, "-");
 }
 

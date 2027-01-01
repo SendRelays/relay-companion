@@ -8,8 +8,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildHolds, relativeToRoot } from "../src/build-files.js";
-import { memoryLeft, memoryTally, watchMemory } from "../src/build-memory.js";
-import { buildKey, currentBuilds, ensureBuildLauncher, launchPlan, memoryKey, parseBuildArgs, turnFor } from "../src/build-queue.js";
+import { memoryLeft, memoryTally, namesElsewhere, watchMemory } from "../src/build-memory.js";
+import { buildKey, currentBuilds, ensureBuildLauncher, launchPlan, memoryKey, parseBuildArgs, repositoryOf, turnFor } from "../src/build-queue.js";
 
 const queueModule = new URL("../src/build-queue.js", import.meta.url).href;
 const relayBin = fileURLToPath(new URL("../bin/relay.js", import.meta.url));
@@ -52,17 +52,22 @@ function workspace(t, name = "game") {
     fs.writeFileSync(path.join(root, "b.txt"), "b1");
     git("add", ".");
     git("commit", "-qm", "start");
-    return { root, git, write: (file, text) => fs.writeFileSync(path.join(root, file), text) };
+    const worktree = (name) => {
+      const at = path.join(base, name);
+      git("worktree", "add", "-q", "--detach", at);
+      return { root: at, write: (file, text) => fs.writeFileSync(path.join(at, file), text) };
+    };
+    return { root, git, worktree, write: (file, text) => fs.writeFileSync(path.join(root, file), text) };
   };
   const env = { ...process.env, RELAY_HOME: home, TEST_LOG: log };
   for (const key of Object.keys(env)) if (/^(?:CLAUDE|CODEX|RELAY_BUILD)/.test(key)) delete env[key];
   /** Ask as a session would. Memory is reported as left, so the test does not depend on this computer's. */
-  const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, roomWaitMs = 600_000, extraEnv = {} } = {}) => {
+  const ask = (root, options = [], { ms = 0, free = 64 * 1024 ** 3, used = null, elsewhere = false, args = [], roomWaitMs = 600_000, extraEnv = {} } = {}) => {
     const script = `import { requestBuild, parseBuildArgs } from ${JSON.stringify(queueModule)};
       const free = JSON.parse(process.env.TEST_FREE);
-      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { roomPollMs: 100, bytesLeft: async () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: (pid, { onLook }) => { onLook(${used}, 64 * 1024 ** 3); return { stop: () => ${used} }; } });
+      const result = await requestBuild(parseBuildArgs(process.argv.slice(1)), { roomPollMs: 100, bytesLeft: async () => (Array.isArray(free) ? (free.length > 1 ? free.shift() : free[0]) : free), roomWaitMs: ${roomWaitMs}, watch: (pid, { onLook }) => { onLook(${used}, 64 * 1024 ** 3, ${elsewhere}); return { stop: () => ${elsewhere ? null : used} }; } });
       process.stderr.write("RESULT " + JSON.stringify(result) + "\\n");`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms)], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free), ...extraEnv }, windowsHide: true });
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...options, "--", process.execPath, "compile.cjs", String(ms), ...args], { cwd: root, env: { ...env, TEST_FREE: JSON.stringify(free), ...extraEnv }, windowsHide: true });
     running.add(child);
     let output = "";
     child.stdout.on("data", (chunk) => { output += chunk; });
@@ -82,7 +87,16 @@ function workspace(t, name = "game") {
     }
     assert.fail(`never happened: ${what}`);
   };
-  return { base, home, env, project, ask, events, until, first: project(name) };
+  const memoryFile = path.join(home, "builds", "memory.json");
+  const memory = () => JSON.parse(fs.readFileSync(memoryFile, "utf8")).builds;
+  /** Builds measured in a folder by a Relay that did not write down the repository. */
+  const measured = (root, sizes) => {
+    fs.mkdirSync(path.dirname(memoryFile), { recursive: true });
+    const folder = process.platform === "win32" ? root.toLowerCase() : root;
+    const before = fs.existsSync(memoryFile) ? memory() : [];
+    fs.writeFileSync(memoryFile, JSON.stringify({ builds: [...sizes.map((bytes, at) => ({ key: `${folder}-${before.length + at}`, project: folder, bytes, recent: [bytes] })), ...before] }));
+  };
+  return { base, home, env, project, ask, events, until, memory, measured, first: project(name) };
 }
 
 const starts = (events) => events.filter((line) => line.startsWith("start")).length;
@@ -405,7 +419,7 @@ test("a failed build does not lower what the next one waits for", noMac, async (
   assert.match((await ask(first.root, ["--fresh"], { free: GB, roomWaitMs: 0 }).done).output, /still short/);
 });
 
-test("measured builds of different projects overlap when both fit, and one not measured runs alone", noMac, async (t) => {
+test("measured builds of different projects overlap when both fit, and one whose project is hardly known runs alone", noMac, async (t) => {
   const { first, project, ask, events, until } = workspace(t);
   const second = project("other");
   const order = () => events().map((line) => line.split(" ")[0]);
@@ -415,13 +429,117 @@ test("measured builds of different projects overlap when both fit, and one not m
   const results = await Promise.all(pair.map((one) => one.done));
   assert.deepEqual(order().slice(from), ["start", "start", "end", "end"]);
   assert.ok(results.some((result) => /beside what is running/.test(result.output)));
-  // Another command in the same project has not been measured.
+  // Another command in the same project, where one measured build says too little.
   const big = ask(first.root, ["--fresh"], { ms: 3_000, used: GB });
   await until(() => order().length === from + 5, "the big build starting");
   const fresh = await ask(second.root, ["--fresh"], { ms: 10, used: GB }).done;
   await big.done;
   assert.deepEqual(order().slice(from + 4), ["start", "end", "start", "end"]);
   assert.match(fresh.output, /has not measured this build yet/);
+});
+
+const LIGHT = [GB, GB, GB, GB, GB];
+/** Whether the second build started while the first, which is measured, still ran. */
+async function besideFirst({ ask, events, until }, big, asked) {
+  const from = events().length;
+  const running = ask(big.root, ["--fresh"], { ms: 6_000, used: GB });
+  await until(() => events().length === from + 1, "the first build starting");
+  const result = await asked();
+  await running.done;
+  const order = events().slice(from).map((line) => line.split(" ")[0]).join();
+  assert.ok(["start,start,end,end", "start,end,start,end"].includes(order), order);
+  return { beside: order.startsWith("start,start"), output: result.output };
+}
+
+test("a build not measured yet counts as its repository's heaviest, whichever worktree that was in", noMac, async (t) => {
+  const space = workspace(t);
+  const { first, project, ask, memory, measured } = space;
+  const other = project("other");
+  const [one, two] = [first.worktree("one"), first.worktree("two")];
+  await ask(other.root, ["--fresh"], { ms: 6_000, used: GB }).done;
+  measured(one.root, LIGHT);
+
+  const sibling = await besideFirst(space, other, () => ask(two.root, ["--fresh"], { ms: 10, used: 2 * GB }).done);
+  assert.equal(sibling.beside, true, sibling.output);
+  assert.doesNotMatch(sibling.output, /not measured this build/);
+  assert.equal(memory()[0].bytes, 2 * GB);
+  assert.equal(memory()[0].repository, repositoryOf(first.root));
+  // The same folder, and the same command but for a number in it.
+  const reworded = await besideFirst(space, other, () => ask(two.root, ["--fresh"], { ms: 11, used: GB }).done);
+  assert.equal(reworded.beside, true, reworded.output);
+  // Too heavy for any room beside another.
+  measured(one.root, [1e15]);
+  assert.equal((await besideFirst(space, other, () => ask(two.root, ["--fresh"], { ms: 12, used: GB }).done)).beside, false);
+});
+
+test("two worktrees overlap, and two builds of one worktree never do", noMac, async (t) => {
+  const space = workspace(t);
+  const { first, ask, measured } = space;
+  const [one, two] = [first.worktree("one"), first.worktree("two")];
+  measured(first.root, LIGHT);
+  assert.equal((await besideFirst(space, one, () => ask(two.root, ["--fresh"], { ms: 10, used: GB }).done)).beside, true);
+  assert.equal((await besideFirst(space, one, () => ask(one.root, ["--fresh"], { ms: 11, used: GB }).done)).beside, false);
+});
+
+test("a build runs alone when its repository's history says too little", noMac, async (t) => {
+  const space = workspace(t);
+  const { first, project, ask, measured } = space;
+  const other = project("other");
+  const copy = first.worktree("copy");
+  await ask(other.root, ["--fresh"], { ms: 6_000, used: GB }).done;
+  const alone = async (ms) => {
+    const result = await besideFirst(space, other, () => ask(copy.root, ["--fresh"], { ms, used: null }).done);
+    assert.equal(result.beside, false);
+    assert.match(result.output, /has not measured this build yet, so for now it can only run alone/);
+  };
+  measured(other.root, LIGHT);
+  await alone(10);
+  measured(first.root, LIGHT.slice(1));
+  await alone(11);
+});
+
+test("a build that hands its work to a service is not taken for measured, nor is a new one in its repository", noMac, async (t) => {
+  const space = workspace(t);
+  const { first, project, ask, memory, measured } = space;
+  const other = project("other");
+  const copy = first.worktree("copy");
+  await ask(other.root, ["--fresh"], { ms: 6_000, used: GB }).done;
+  measured(first.root, LIGHT);
+  // The command says so itself, or a script it names does.
+  copy.write("images.sh", "docker build .");
+  for (const word of ["docker", "images.sh"]) {
+    assert.equal((await besideFirst(space, other, () => ask(copy.root, ["--fresh"], { ms: 10, args: [word], used: null }).done)).beside, false, word);
+  }
+  // Seen only once it runs: nothing may start beside it, and it is remembered.
+  const from = space.events().length;
+  const hidden = ask(copy.root, ["--fresh"], { ms: 3_000, used: GB, elsewhere: true });
+  await space.until(() => memory().some((build) => build.elsewhere), "it being noticed");
+  const next = await ask(other.root, ["--fresh"], { ms: 6_000, used: GB }).done;
+  await hidden.done;
+  assert.deepEqual(space.events().slice(from).map((line) => line.split(" ")[0]), ["start", "end", "start", "end"], next.output);
+  for (const [root, ms] of [[copy.root, 3_000], [first.root, 10]]) {
+    assert.equal((await besideFirst(space, other, () => ask(root, ["--fresh"], { ms, used: GB, elsewhere: true }).done)).beside, false);
+  }
+});
+
+test("a first run that failed is remembered only when it needed more than was assumed", noMac, async (t) => {
+  const { first, ask, memory, measured } = workspace(t);
+  first.write("a.txt", "broken");
+  await ask(first.root, ["--fresh"], { ms: 10, used: 9 * GB }).done;
+  measured(first.root, LIGHT);
+  await ask(first.root, ["--fresh"], { ms: 11, used: GB }).done;
+  assert.equal(memory().length, LIGHT.length);
+  await ask(first.root, ["--fresh"], { ms: 12, used: 9 * GB }).done;
+  assert.equal(memory()[0].bytes, 9 * GB);
+});
+
+test("all worktrees are one repository, and a folder outside git is its own", (t) => {
+  const { base, first, project } = workspace(t);
+  const copy = first.worktree("copy");
+  assert.equal(repositoryOf(copy.root), repositoryOf(first.root));
+  assert.notEqual(repositoryOf(project("other").root), repositoryOf(first.root));
+  const plain = path.join(base, "plain");
+  assert.equal(repositoryOf(plain), process.platform === "win32" ? plain.toLowerCase() : plain);
 });
 
 test("whose turn it is", () => {
@@ -440,6 +558,8 @@ test("whose turn it is", () => {
   assert.equal(turn([big, small], "small", 9, { big: 4 }), "side");
   assert.equal(turn([big, small], "small", 8.9, { big: 4 }), null);
   assert.equal(turn([big, small], "small", null), null);
+  // The running one turned out to need more than it counted as.
+  assert.equal(turn([big, small], "small", 64, { big: 8.5 }), null);
   // Past one that does not fit, but not past one that does.
   assert.equal(turn([big, huge, small], "small", 64), "side");
   assert.equal(turn([big, build("tiny", "waiting", GB), small], "small", 64), null);
@@ -462,6 +582,8 @@ test("a build that works in a virtual machine or a service is not measured by it
   assert.equal(tally.elsewhere(), false);
   tally.look([{ pid: 10, ppid: 1, bytes: 5, name: "bash.exe" }, { pid: 11, ppid: 10, bytes: 5, name: "wsl.exe" }]);
   assert.equal(tally.elsewhere(), true);
+  for (const text of ["docker compose up", "sh -c \"wsl.exe make\"", "/usr/bin/podman build ."]) assert.equal(namesElsewhere(text), true, text);
+  assert.equal(namesElsewhere("cargo build --release"), false);
 });
 
 test("this computer says what it can still promise, and one that cannot is not waited for", async (t) => {
@@ -589,9 +711,10 @@ test("a build is known by its memory whatever temporary folder a session keeps i
 });
 
 test("the build's own options are never read as Relay's", () => {
-  assert.deepEqual(parseBuildArgs(["--mine", "a", "--mine", "b", "--", "cargo", "build", "--fresh"]), { mine: ["a", "b"], out: [], check: false, fresh: false, command: ["cargo", "build", "--fresh"] });
+  assert.deepEqual(parseBuildArgs(["--mine", "a", "--mine", "b", "--", "cargo", "build", "--fresh"]), { mine: ["a", "b"], out: [], without: [], check: false, fresh: false, copy: false, here: false, command: ["cargo", "build", "--fresh"] });
   assert.throws(() => parseBuildArgs(["cargo", "build"]), /after --/);
   assert.throws(() => parseBuildArgs(["--"]), /Usage/);
+  assert.throws(() => parseBuildArgs(["--here", "--without", "a", "--", "make"]), /cannot go with/);
 });
 
 test("either version of its own file will do for a session that went on editing while it waited", () => {

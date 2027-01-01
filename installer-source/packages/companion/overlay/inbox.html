@@ -3418,7 +3418,9 @@
   .ag-note .ag-ask-head { align-items:flex-start; } .ag-note .ag-ask-dot { margin-top:6px; }
   .ag-note .ag-ask-title { font-size:13px; line-height:1.35; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .ag-note-text { padding-left:15px; font-size:12px; line-height:1.45; color:var(--ag-soft); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
-  .ag-note-acts { display:flex; gap:14px; padding:3px 0 0 15px; font-size:12px; }
+  .ag-note-answer { padding:5px 0 2px 15px; } .ag-note-answer .ag-field { padding:7px 9px; font-size:12px !important; }
+  .ag-note-acts .ag-link:disabled { opacity:.5; }
+  .ag-note-acts { display:flex; flex-wrap:wrap; gap:4px 14px; padding:3px 0 0 15px; font-size:12px; }
   .ag-rail-group { display:flex; flex-direction:column; gap:2px; }
   .ag-rail-label { margin:10px 10px 2px !important; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px !important; letter-spacing:.06em; text-transform:uppercase; color:var(--ag-muted); }
   .ag-rail-row { display:flex; min-width:0; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; color:var(--ag-text); }
@@ -12111,6 +12113,27 @@
     if (sessionsState.compact.screen === `session:${memberId}`) sessionsState.compact.screen = null;
     await sessionsAfterWrite();
   }
+  // The answer to a note that needs the person: their words, in that note's own
+  // conversation, to the session that said it needs them. That settles the note.
+  async function sessionsAnswerNote(noteId) {
+    const s = sessionsState;
+    const key = `note:${noteId}`;
+    const note = (s.overview?.now?.alerts || []).find((item) => item.noteId === noteId);
+    const text = s.answer?.memberId === key ? String(s.answer.text || "").trim() : "";
+    if (!note || !text || s.pending.has(key)) return;
+    const to = SessionsView.noteAnswerTo(note);
+    // One key for the same words, so pressing Send again after a lost reply sends them once.
+    if (s.noteAnswer?.noteId !== noteId || s.noteAnswer.text !== text) s.noteAnswer = { noteId, text, key:sessionsNoteKey() };
+    const done = await sessionsWrite(key, window.relay.sessionsPersonNote, { toMemberId:to.memberId, message:text, conversationId:note.conversationId || "", idempotencyKey:s.noteAnswer.key });
+    if (!done) return;
+    s.sent[key] = { to:to.label, text };
+    s.noteAnswer = null;
+    if (s.answer?.memberId === key) s.answer = null;
+    if (s.overview?.now?.alerts) s.overview.now.alerts = s.overview.now.alerts.filter((item) => item.noteId !== noteId);
+    syncSessionsBadge();
+    renderSessions({ force:true });
+    await sessionsAfterWrite();
+  }
   async function sessionsCreate(form, parentId) {
     const s = sessionsState;
     const draft = sessionsDraftOf(form);
@@ -12261,6 +12284,12 @@
       const changeId = el.getAttribute("data-sx-cvote-change");
       const vote = el.getAttribute("data-sx-cvote") === "no" ? "no" : "yes";
       if (await sessionsBoardAct(`change:${changeId}`, el.getAttribute("data-sx-cvote-board"), "vote", { changeId, vote })) { s.compact.screen = null; await sessionsAfterWrite(); sessionsScrollTop(); }
+      return;
+    }
+    if ((el = hit("data-sx-note-answer"))) { await sessionsAnswerNote(el.getAttribute("data-sx-note-answer")); return; }
+    if ((el = hit("data-sx-open-native"))) {
+      await sessionsWrite("open-native", window.relay.sessionsOpenNative, { provider:el.getAttribute("data-sx-native-provider"), sessionId:el.getAttribute("data-sx-open-native") });
+      renderSessions({ force:true });
       return;
     }
     if ((el = hit("data-sx-note-dismiss"))) {
@@ -12471,7 +12500,7 @@
     if (event.target.closest("[data-sx-create], [data-sx-invite-send], [data-sx-edit-save], [data-sx-edit-add]")) event.preventDefault();
   });
   sessionsViewEl.addEventListener("mousedown", (event) => {
-    if (event.target.closest("[data-sx-proposal-send], [data-sx-review-send], [data-sx-answer-send], [data-sx-create], [data-sx-propose]")) event.preventDefault();
+    if (event.target.closest("[data-sx-proposal-send], [data-sx-review-send], [data-sx-answer-send], [data-sx-note-answer], [data-sx-create], [data-sx-propose]")) event.preventDefault();
   });
   function onSessionsInput(event) {
     const field = event.target;

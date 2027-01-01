@@ -5,7 +5,7 @@ import TASK_PROGRESS from "./task-progress.cjs";
 import { sessionWorkspace, stagedFiles } from "./session-workspace.js";
 import { claudeTranscriptPath, sessionPlacement } from "./session-directory.js";
 import { codexRolloutPath, sessionOwnEdits } from "./session-edits.js";
-import { currentBuilds, ensureBuildLauncher } from "./build-queue.js";
+import { currentBuilds, ensureBuildLauncher, folderBuilds } from "./build-queue.js";
 import { classificationArguments, classificationToolProperties } from "./message-classification.js";
 import { RELAY_MCP_ESSENTIALS, RELAY_COMPOSITION_SUMMARY, RELAY_MILESTONE_GUIDE, RELAY_BOARD_GUIDE, RELAY_ALWAYS_ON_VARIANTS, RELAY_TASK_COMPLETION_RULE, RELAY_TASK_START_GUIDE, RELAY_TASK_OPENED_RULE } from "./agent-instructions.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -259,7 +259,8 @@ function withoutMilestoneRelays(tool) {
 // mandates and sharing moved onto session boards, so no startup text, tool or
 // check-in field names it any more, whatever the account.
 export const TOPICS_RETIRED = true;
-// The always-on block is the hosted connector's, word for word: both servers
+// The always-on block is the hosted connector's, and one line on working in a
+// folder other sessions share, which a cloud session does not: both servers
 // serve relayAlwaysOnInstructions from packages/shared/src/agent-guide.ts,
 // generated here as one string per feature combination. It names exactly the
 // features the account has: an account without Tasks or boards is never told
@@ -1542,12 +1543,18 @@ async function boardBuilds(sessionContext, session) {
   if (session.placement !== "local") return {};
   try {
     const launcher = ensureBuildLauncher({ bin: fileURLToPath(new URL("../bin/relay.js", import.meta.url)) });
+    const cwd = String(sessionContext.cwd || "");
+    const { worktree } = await sessionWorkspace(cwd);
+    const recent = worktree ? await folderBuilds({ worktree, session: session.nativeSessionId }) : [];
     return {
       builds: {
         ...launcher,
-        usage: "[--mine <your file or folder>]... [--out <file the build makes>]... [--check] -- <build or test command>",
-        now: await currentBuilds({ cwd: String(sessionContext.cwd || ""), session: session.nativeSessionId }),
+        usage: "[--mine <your file or folder>]... [--out <file the build makes>]... [--check] [--without <file or folder>]... -- <build or test command>",
+        now: await currentBuilds({ cwd, session: session.nativeSessionId }),
+        ...(recent.length ? { recent } : {}),
         agentInstruction: BOARD_CONTRACT.BUILD_QUEUE_RULE,
+        // A folder that is not a git checkout has no branch to share.
+        ...(worktree ? { sharedFolder: BOARD_CONTRACT.SHARED_FOLDER_RULE, landInstruction: BOARD_CONTRACT.BUILD_LAND_RULE } : {}),
       },
     };
   } catch {

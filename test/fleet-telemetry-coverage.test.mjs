@@ -278,6 +278,9 @@ const NOT_FAILURE_RECORDS = [
   // build, its exit code and the memory it used. A failed build is the project's, and whoever asked
   // for it is told; it is not a Relay failure.
   "queue.json", "files.json", "build.json", "memory.json",
+  // A project's build folder (build-copy.js): what the last copy took. The
+  // other is npm's own record of what is installed, read to see if it changed.
+  "copy.json", ".package-lock.json",
 ];
 
 function sourceFiles(directory) {

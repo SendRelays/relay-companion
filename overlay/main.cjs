@@ -10961,7 +10961,26 @@ const orgRepoSync = createOrgRepoSync({
   send: async (boardId, payload) => (await relayClient()).sessionBoardOrgRepos(boardId, payload),
   log: (line) => console.warn(`[relay] ${line}`),
 });
-ipcMain.handle("relay:sessionsOverview", (_e, timeZone) => sessionBoardCall((c) => c.sessionOverview({ timeZone: String(timeZone || "").slice(0, 64) }).then((overview) => { orgRepoSync.afterOverview(overview).catch(() => {}); return overview; })));
+// A session's own window can be opened only on the computer it runs on: mark
+// the ones that are here, so the others get no button that would do nothing.
+function markSessionsHere(overview) {
+  const deviceId = String(readConfigFile().deviceId || "");
+  const mark = (native) => (native && deviceId && native.deviceId === deviceId ? { ...native, here: true } : native);
+  const now = overview?.now;
+  if (now) {
+    now.needsMe = (now.needsMe || []).map((session) => (session.native ? { ...session, native: mark(session.native) } : session));
+    now.alerts = (now.alerts || []).map((note) => (note.answerTo?.native ? { ...note, answerTo: { ...note.answerTo, native: mark(note.answerTo.native) } } : note));
+  }
+  return overview;
+}
+ipcMain.handle("relay:sessionsOpenNative", async (event, session) => {
+  if (!fromRelayWindow(event)) return { ok: false, error: "Not the Relay window." };
+  const id = String(session?.sessionId || "").trim();
+  if (!/^[A-Za-z0-9._:-]{1,240}$/.test(id)) return { ok: false, error: "This session cannot be opened from here." };
+  const url = session?.provider === "codex" ? `codex://threads/${encodeURIComponent(id)}` : `claude://resume?session=${encodeURIComponent(id)}`;
+  try { await openExternalOrTestSeam(url); return { ok: true, result: { opened: true } }; } catch (error) { return { ok: false, error: (error && error.message) || String(error) }; }
+});
+ipcMain.handle("relay:sessionsOverview", (_e, timeZone) => sessionBoardCall((c) => c.sessionOverview({ timeZone: String(timeZone || "").slice(0, 64) }).then((overview) => { orgRepoSync.afterOverview(overview).catch(() => {}); return markSessionsHere(overview); })));
 ipcMain.handle("relay:sessionsBoard", (_e, boardId) => sessionBoardCall((c) => c.sessionBoard(String(boardId || ""))));
 ipcMain.handle("relay:sessionsMemberEdits", (_e, memberId) => sessionBoardCall((c) => c.sessionMemberEdits(String(memberId || ""))));
 ipcMain.handle("relay:sessionsBoardUpdate", (_e, boardId, input) => sessionBoardCall((c) => c.updateSessionBoard(String(boardId || ""), {
@@ -10978,6 +10997,7 @@ ipcMain.handle("relay:sessionsMemberUpdate", (_e, memberId, input) => sessionBoa
 ipcMain.handle("relay:sessionsPersonNote", (_e, input) => sessionBoardCall((c) => c.personSessionNote({
   toMemberId: String(input?.toMemberId || ""),
   message: String(input?.message || ""),
+  ...(input?.conversationId ? { conversationId: String(input.conversationId).slice(0, 200) } : {}),
   idempotencyKey: String(input?.idempotencyKey || `pill_session_note_${randomUUID()}`).slice(0, 200),
 })));
 // The person clears a note between their sessions from what needs them.

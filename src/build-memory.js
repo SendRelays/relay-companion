@@ -15,6 +15,9 @@ const SMALL_BUILD_MS = 5_000;
 // in the build's own processes: such a build would look small and is not.
 const ELSEWHERE = /^(?:wsl|docker|docker-compose|docker-buildx|podman|buildctl|nerdctl)(?:\.exe)?$/i;
 
+/** Whether a command, or a script it runs, names one of those programs. */
+export const namesElsewhere = (text) => /\b(?:wsl|docker|podman|buildctl|nerdctl)\b/i.test(text);
+
 // Memory and swap file not yet promised to a program, in kilobytes.
 const WINDOWS_LEFT = "(Get-CimInstance -Query 'SELECT FreeVirtualMemory FROM Win32_OperatingSystem').FreeVirtualMemory";
 
@@ -79,7 +82,8 @@ export function memoryTally(root) {
 /**
  * Watch the build whose first process is `pid`. `stop()` gives the most it
  * used, or null when this computer could not say. `onLook` gets what it holds
- * now, and what the computer can still promise, every couple of seconds.
+ * now, what the computer can still promise, and whether its work has gone to a
+ * virtual machine or a service, every couple of seconds.
  */
 export function watchMemory(pid, { platform = process.platform, now = Date.now, onLook = () => {} } = {}) {
   // macOS builds do not wait for memory, so there is nothing to know.
@@ -102,7 +106,7 @@ export function watchMemory(pid, { platform = process.platform, now = Date.now, 
         tally.look(processes);
         processes = [];
         const left = Number(line.slice(1)) * 1024;
-        onLook(tally.using(), left > 0 ? left : null);
+        onLook(tally.using(), left > 0 ? left : null, tally.elsewhere());
         continue;
       }
       const [, id, ppid, amount, name] = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/) || [];

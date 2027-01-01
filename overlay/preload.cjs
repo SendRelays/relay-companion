@@ -93,6 +93,11 @@ contextBridge.exposeInMainWorld("relay", {
   sessionsIntentOverride: (intentId) => ipcRenderer.invoke("relay:sessionsIntentOverride", String(intentId || "")),
   sessionsMemberUpdate: (memberId, input = {}) => ipcRenderer.invoke("relay:sessionsMemberUpdate", String(memberId || ""), input || {}),
   sessionsPersonNote: (input = {}) => ipcRenderer.invoke("relay:sessionsPersonNote", input || {}),
+  // A session's own conversation, in Claude or Codex on this computer.
+  sessionsOpenNative: (session = {}) => ipcRenderer.invoke("relay:sessionsOpenNative", {
+    provider: session?.provider === "codex" ? "codex" : "claude",
+    sessionId: String(session?.sessionId || "").slice(0, 240),
+  }),
   sessionsNoteDismiss: (noteId) => ipcRenderer.invoke("relay:sessionsNoteDismiss", String(noteId || "")),
   // Shared boards: a new board defined by a mandate, invitations, and the
   // person's acts on a board (invites, answer, leave, mandate, accept-terms,

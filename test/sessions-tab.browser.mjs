@@ -29,7 +29,8 @@ function fixtureScript() {
         // A note one session answered "needs_owner": the person has to decide, and no session is asking them.
         now:{ needsMe:alert ? [] : [asking], alerts:alert ? [{ noteId:'nt_alert', boardId:'brd_other', from:'Picture overlays', fromMemberId:'m_from', to:'Image fullscreen scrolling in the editor', toMemberId:'m_to', authority:'peer', delivery:'note',
           message:'Please commit and push your viewer work so I can rebase on it.', conversationId:'c9', turnNumber:1, maxTurns:6, state:'answered', response:'needs_owner',
-          responseText:`I was stopped mid-run, so I cannot commit without the person. ${evil}`, receipt:{ accepted:true, delivered:true, seen:true, acted:true }, createdAt:ago(190), answeredAt:ago(185) }] : [], working:[session('m_work')], done:[] },
+          responseText:`I was stopped mid-run, so I cannot commit without the person. ${evil}`, receipt:{ accepted:true, delivered:true, seen:true, acted:true }, createdAt:ago(190), answeredAt:ago(185),
+          answerTo:{ memberId:'m_to', label:'Image fullscreen scrolling in the editor', native:{ provider:'claude', sessionId:'native-to', deviceId:'dev_1', here:true } } }] : [], working:[session('m_work')], done:[] },
         today:[],
         boards:[
           { boardId:'brd_relay', name:'relay', key:'repo:github.com/SendRelays/relay', kind:'repo', endeavour:'Relay', live:2, sessions:3, updatedAt:ago(1), shared:true, openChanges:[{ changeId:'chg_1', status:'open', proposedBy:'Sven Wellmann', votes:[{ name:'Sven Wellmann', vote:'yes' }], yes:1, people:2, needed:2, proposedAt:ago(20), description:{ from:'', to:'Only the release pipeline.' }, reason:'Mobile has its own board now.' }],
@@ -132,7 +133,8 @@ function fixtureScript() {
       sessionsLocalRepos:async()=>{ record('localRepos'); return {ok:true,result:{repos:[{ key:'repo:github.com/SendRelays/relay', name:'github.com/SendRelays/relay', onThisComputer:true, lastSeenAt:ago(5) }]}}; },
       sessionsOpenFolder:async(name)=>{ record('openFolder', name); return window.folderGone ? {ok:false,error:`Relay couldn’t find ${name} on this computer.`} : {ok:true,result:{path:`/work/${name}`}}; },
       sessionsNoteDismiss:async(id)=>{ record('noteDismiss', id); window.fixture.overview.now.alerts = window.fixture.overview.now.alerts.filter(n => n.noteId !== id); return {ok:true,result:{ok:true,noteId:id}}; },
-      sessionsPersonNote:async(input)=>{ record('note', input); return {ok:true,result:{note:{noteId:'nt_new',receipt:{wake:'Woken through the Relay app on this computer.'}}}}; },
+      sessionsPersonNote:async(input)=>{ record('note', input); if (input.conversationId === 'c9') window.fixture.overview.now.alerts = []; return {ok:true,result:{note:{noteId:'nt_new',receipt:{wake:'Woken through the Relay app on this computer.'}}}}; },
+      sessionsOpenNative:async(input)=>{ record('openNative', input); return {ok:true,result:{opened:true}}; },
       sessionsMemberUpdate:async(id,input)=>{ record('member', id, input); return {ok:true,result:{memberId:id}}; },
       sessionsIntentOverride:async(id)=>{ record('override', id); return {ok:true,result:{intentId:id,state:'closed'}}; },
       sessionsBoardUpdate:async(id,input)=>{ record('boardUpdate', id, input); window.fixture.board.board.name = input.name; window.fixture.overview.boards[0].name = input.name; return {ok:true,result:{board:{boardId:id,...input}}}; },
@@ -278,15 +280,25 @@ try {
     await small.locator('[data-sx-cpick]').click();
     await small.locator('.agc-menu [data-sx-cboard=""]').click();
     await small.locator('.agc-filter-btn', { hasText:'All boards' }).waitFor();
-    // The note's screen: what was asked, what the session answered, and Dismiss.
+    // The note's screen: what was asked, what the session answered, and their answer to it.
     await small.locator('[data-sx-cscreen="note:nt_alert"]').click();
     assert.match(await small.locator('.agc-page').innerText(), /Needs you · Other project[\s\S]*Image fullscreen scrolling in the editor needs you to decide[\s\S]*Picture overlays asked[\s\S]*Please commit and push[\s\S]*It answered that only you can decide[\s\S]*I was stopped mid-run[\s\S]*Dismiss/i);
     assert.equal(await small.evaluate(() => window.__xss), undefined, 'a session\'s words are text, never markup');
     assert.equal(await small.locator('[data-sx-cfull-session="m_to"]').count(), 1, 'the session that answered opens on the full page');
     if (shots) await small.locator('#card').screenshot({ path:`${shots}/agents-small-note.png` });
-    await small.locator('[data-sx-note-dismiss="nt_alert"]').click();
+    // Their answer goes to that session, in the note's own conversation, and the note is gone.
+    await small.locator('[data-sx-open-native="native-to"]').click();
+    assert.deepEqual((await callsOf(small, 'openNative')).map(c => c[1]), [{ provider:'claude', sessionId:'native-to' }]);
+    assert.equal(await small.locator('[data-sx-note-answer="nt_alert"]').isDisabled(), true, 'nothing to send yet');
+    await small.locator('[data-sx-field="answer.note:nt_alert"]').fill('Yes, commit it.');
+    if (shots) await small.locator('#card').screenshot({ path:`${shots}/agents-small-note-answer.png` });
+    await small.locator('[data-sx-note-answer="nt_alert"]').click();
+    await small.locator('.agc-page', { hasText:'Sent to “Image fullscreen scrolling in the editor”: “Yes, commit it.”' }).waitFor();
+    const [answered] = (await callsOf(small, 'note')).map(c => c[1]);
+    assert.deepEqual({ ...answered, idempotencyKey:'' }, { toMemberId:'m_to', message:'Yes, commit it.', conversationId:'c9', idempotencyKey:'' });
+    assert.deepEqual(await callsOf(small, 'noteDismiss'), []);
+    await small.locator('[data-sx-cback]').click();
     await small.locator('.agc-filter').waitFor();
-    assert.deepEqual((await callsOf(small, 'noteDismiss')).map(c => c[1]), ['nt_alert']);
     assert.deepEqual(await small.locator('.agc-ask-title').allInnerTexts(), ['Sven proposes a change to relay', 'Kiara invited you to Design']);
     await small.waitForFunction(() => document.getElementById('sessionsBadge').textContent === '2');
     await small.close();
@@ -297,7 +309,7 @@ try {
     await wide.waitForFunction(() => appExpanded);
     const card = wide.locator('.ag-working .ag-note');
     await card.waitFor();
-    assert.match(await card.innerText(), /Image fullscreen scrolling in the editor needs you to decide[\s\S]*Other project · Asked by Picture overlays · 3h[\s\S]*I was stopped mid-run[\s\S]*Open session[\s\S]*Dismiss/);
+    assert.match(await card.innerText(), /Image fullscreen scrolling in the editor needs you to decide[\s\S]*Other project · Asked by Picture overlays · 3h[\s\S]*I was stopped mid-run[\s\S]*Send[\s\S]*Open in Claude[\s\S]*Open session[\s\S]*Dismiss/);
     if (shots) await wide.screenshot({ path:`${shots}/agents-wide-note.png` });
     await card.locator('[data-sx-note-dismiss="nt_alert"]').click();
     await wide.waitForFunction(() => !document.querySelector('.ag-working .ag-note'));
